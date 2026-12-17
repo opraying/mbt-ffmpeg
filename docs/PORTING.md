@@ -52,6 +52,10 @@ are reported to the coordinator, who lifts them once.
    `FFmpegError` raising (never negative-code leakage except `code`).
    Public signatures must not expose raw pointers: borrowed C pointers
    become handles or `Bytes`/`String` values at the boundary.
+   Mirror rust-ffmpeg's safe layer, not a flat 1:1 dump: `Drop`-owned
+   handles, typestate for codec contexts (`Opened` gating
+   send/receive), typed frame newtypes (`Video`/`Audio`), and a
+   borrowed/owning constructor pair (`wrap`/`empty`) per handle.
 4. **Tests.** Port the interesting cases: upstream header examples,
    rust-ffmpeg test scenarios (decode a generated WAV/MP4 fixture,
    probe streams, rescale/filter round-trips), and error paths (missing
