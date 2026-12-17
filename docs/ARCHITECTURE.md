@@ -103,6 +103,29 @@ machine paths; the same consumer build works against Homebrew, Nix, or
 system FFmpeg by only changing discovery. Missing FFmpeg ⇒
 `FFMPEG_FOUND=0` + loud link failure (by design).
 
+Two deliberate deviations from the mbt-linux schema, recorded here so
+future ports do not "fix" them blindly:
+
+- **`link.json` has no `soname`.** Linux pins sonames for its zig
+  cross-build ELF stubs; libav sonames vary by FFmpeg version
+  (libavutil `.61` on FFmpeg 9.x, `.56` on 4.x), so a pinned soname
+  would lie. Host `pkg-config` discovery is the contract; a future
+  cross mode reintroduces sonames per-target.
+- **Glue includes libav headers** (unlike linux's headerless stubs).
+  Field accessors and `static inline` shims (`av_rescale_q`) cannot be
+  written headerless — there is no symbol to link and no layout to
+  trust without the header. Host-only discovery is the price.
+
+**Generated-submodule decision (deferred to the generator milestone).**
+The ten codegen repos keep `*.generated.*` in the `opraying/mbt-generated`
+submodule (branch per repo). This repo has no generated content yet, so
+`generated/` currently holds only `link.json`. When `FfmpegTools` lands,
+the coordinator (not a package agent) creates branch `ffmpeg` in
+`opraying/mbt-generated`, moves generated stubs there, adds tracked
+relative symlinks `<Pkg>/*.generated.*`, and bumps the submodule pointer
+per regenerate — until then the pointer would dangle at an unpushed
+commit. See `PORTING.md` coordinator steps.
+
 ## Prior Rust art: rust-ffmpeg (`zmwangx/rust-ffmpeg` + `rust-ffmpeg-sys`)
 
 Verified against the sources (FFmpeg itself is C + hand-written asm —

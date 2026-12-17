@@ -19,6 +19,12 @@ A porting agent ports **exactly one** `Av*`/`Sw*` package, then stops.
 | 7 | `AvDevice` | libavdevice | AvFormat, AvCodec | not started (optional) |
 
 Agents for #4/#5 may run once #1 is accepted; #6 needs #2+#3 accepted.
+
+**Coordinator step 0 (before the first generated package):** create
+branch `ffmpeg` in `opraying/mbt-generated`, push it, add it here as a
+submodule (`generated/`), and move stub generation into it — symlinks +
+pointer bumps per regenerate (`docs/ARCHITECTURE.md` "Generated-submodule
+decision"). Package agents never touch the submodule pointer.
 The coordinator owns `FfmpegRuntime/`, `FfmpegTools/`, `scripts/`,
 catalogs, and `moon.mod` — package agents never edit those; shared holes
 are reported to the coordinator, who lifts them once.

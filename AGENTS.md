@@ -25,6 +25,7 @@ MoonBit bindings for FFmpeg's libav* C libraries, module `opraying/ffmpeg`, **na
 - **Single-process checking & loop bans**: always `./scripts/ffmpeg-build.sh check|test` (one `moon` process). Never loop `for p in ...; moon check "$p"`, never `rm -rf _build`/`_cache` as a first move (use `--force`-style cache bypass via `moon` flags), never run a full test sweep per file save.
 - **No machine-local paths or credentials**: resolve FFmpeg via `pkg-config` candidates in the prebuild (`FFMPEG_PKG_CONFIG_PATH`, `brew --prefix ffmpeg`, standard prefixes, Nix/system paths). `check-tree.sh` bans user-home and Nix-store paths in committed sources.
 - **Zero hardcoded machine paths in `moon.mod`/`moon.pkg`/`AGENTS.md`**; registry pins live only in `moon.mod` (here: none — `moonbitlang/core` only).
+- **No Rust dependency**: rust-ffmpeg is a reference for API shape only. Nothing here calls rustc/bindgen or vendors Rust sources; generated facades come from C headers via `FfmpegTools` (same convention as mbt-objc2/mbt-linux/mbt-win32).
 
 ## Forced Recipes
 
@@ -35,13 +36,16 @@ MoonBit bindings for FFmpeg's libav* C libraries, module `opraying/ffmpeg`, **na
 | R3 | Whole-module 0-warning check | `./scripts/ffmpeg-build.sh check` | `for p in ...; moon check` |
 | R4 | Unit tests | `./scripts/ffmpeg-build.sh test [Pkg ...]` | bare `moon test` without `--target native` |
 | R5 | Tree invariants | `./scripts/check-tree.sh` | skipping after touching `generated/*/link.json` or scripts |
-| R6 | End-to-end smoke | `./scripts/ffmpeg-build.sh probe` | hand-running the probe binary from a guessed `_build` path |
+| R6 | Full CI gate (**once** at end) | `./scripts/ci.sh` (check + test + tree + probe) | running `ci.sh` per save; hand-running the probe binary from a guessed `_build` path |
 | R7 | Consumer SDK tarball | mbt-workspace milestone flow (see `BUILD.md`) | manual `moon publish` / version bumps |
+| R14 | Bypass generate caches | `./scripts/ffmpeg-build.sh generate --force` (once `FfmpegTools` lands; today: re-run `generate` — it is a pure inventory read) | deleting `_build` / `_cache` first |
+| R15 | Targeted refresh | `./scripts/ffmpeg-build.sh check <Pkg>` then `test <Pkg>` | full regenerate for a one-package edit |
 
 ## Guardrails
 
 - **Generated bindings**: once `FfmpegTools` lands, stubs live in `generated/` (symlinked `<Pkg>/*.generated.*`, mbt-objc2/mbt-linux pattern). Never edit generated files by hand; fix the manifest/generator, regenerate, and keep `generated/<Pkg>/link.json` in sync (`check-tree.sh`).
-- **Regression check**: after editing `scripts/prebuild.mbtx`, `FfmpegTools`, or `FfmpegRuntime`, re-run the probe (`R6`) plus `check`/`test` for every already-accepted package — a runtime/tools lift rewrites everyone's glue. Then run `../../mbt-platforms/verify-script-ux.sh` (path relative to a platforms checkout) when script UX changes.
+- **Write-if-changed**: generators/formatters only write when content differs and preserve `<Pkg>/*.generated.*` symlinks (`readlink` check) so warm `moon check` stays incremental. Stamps/caches stay intact; bypass with `--force` (R14), never by deleting cache dirs.
+- **Regression check**: after editing `scripts/prebuild.mbtx`, `FfmpegTools`, or `FfmpegRuntime`, re-run `./scripts/ci.sh` (R6) plus `check`/`test` for every already-accepted package — a runtime/tools lift rewrites everyone's glue. Then run `../../mbt-platforms/verify-script-ux.sh` and `../../mbt-platforms/bench-platforms.py --only ffmpeg` (paths relative to a platforms checkout) when script UX changes.
 - **Port-status markers**: every package file head carries `// port-status: smoke|accepted`; `accepted` requires the package's upstream-derived tests passing (see `docs/PORTING.md`), not just compilation.
 
 ## Workspace & Temporary Files
