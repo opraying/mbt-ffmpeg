@@ -1,0 +1,4 @@
+{
+  "package": "AvUtil",
+  "pkg_config": ["libavutil"]
+}

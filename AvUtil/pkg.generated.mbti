@@ -1,0 +1,33 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/ffmpeg/AvUtil"
+
+// Values
+pub const AV_TIME_BASE : Int32 = 1_000_000
+
+pub const AV_TIME_BASE_Q_DEN : Int64 = 1_000_000
+
+pub const AV_TIME_BASE_Q_NUM : Int64 = 1
+
+pub fn configuration() -> Bytes
+
+pub fn configuration_string() -> String
+
+pub fn error_message(Int32) -> String
+
+pub fn rescale_from_microseconds(Int64, Int64, Int64) -> Int64
+
+pub fn rescale_q(Int64, Int64, Int64, Int64, Int64) -> Int64
+
+pub fn version_major() -> UInt32
+
+pub fn version_micro() -> UInt32
+
+pub fn version_minor() -> UInt32
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits

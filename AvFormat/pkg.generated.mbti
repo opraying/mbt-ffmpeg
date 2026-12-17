@@ -1,0 +1,23 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/ffmpeg/AvFormat"
+
+import {
+  "opraying/ffmpeg/FfmpegRuntime",
+}
+
+// Values
+pub fn open_input(Bytes) -> FormatContext raise @FfmpegRuntime.FFmpegError
+
+// Errors
+
+// Types and methods
+pub type FormatContext
+pub fn FormatContext::close(Self) -> Unit
+pub fn FormatContext::duration(Self) -> Int64?
+pub fn FormatContext::stream_codec_name(Self, Int32) -> String?
+pub fn FormatContext::stream_count(Self) -> Int32
+pub fn FormatContext::stream_duration(Self, Int32) -> Int64?
+
+// Type aliases
+
+// Traits

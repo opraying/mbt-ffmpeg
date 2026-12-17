@@ -1,0 +1,12 @@
+// ffprobe-style smoke example over the day-one probe slice.
+import {
+  "opraying/ffmpeg/AvUtil",
+  "opraying/ffmpeg/AvCodec",
+  "opraying/ffmpeg/AvFormat",
+  "moonbitlang/core/env",
+  "moonbitlang/core/encoding/utf8",
+}
+
+pkgtype(kind: "executable")
+
+supported_targets = "native"

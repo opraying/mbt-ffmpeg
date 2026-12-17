@@ -1,0 +1,396 @@
+----
+import {
+  "moonbitlang/core/async",
+  "moonbitlang/core/env",
+  "moonbitlang/core/json",
+  "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/async/process",
+}
+----
+// ffmpeg pre-build config script (moon.mod: "--moonbit-unstable-prebuild").
+//
+// moon compiles and runs this before every build/test, for this module and
+// for any module that depends on it. It prints one JSON object on stdout:
+//
+//   vars:         FFMPEG_HOST, FFMPEG_FOUND ("1"/"0"), and
+//                 FFMPEG_STUB_CC_FLAGS (pkg-config --cflags for every libav*
+//                 module, consumed as ${build.FFMPEG_STUB_CC_FLAGS} in
+//                 per-package moon.pkg stub-cc-flags).
+//   link_configs: one entry per package in generated/<Pkg>/link.json with
+//                 that package's `pkg-config --libs` flags. moon propagates
+//                 flags to every executable/test transitively importing the
+//                 package, so moon.pkg files carry NO link flags and NO
+//                 machine-local paths (no user-home paths, no fixed install prefixes).
+//
+// Discovery order for the libav* .pc directory (first containing
+// libavcodec.pc wins):
+//   1. $FFMPEG_PKG_CONFIG_PATH
+//   2. entries of $PKG_CONFIG_PATH
+//   3. `brew --prefix ffmpeg` + "/lib/pkgconfig"   (macOS)
+//   4. /opt/homebrew/opt/ffmpeg/lib/pkgconfig, /usr/local/opt/ffmpeg/lib/pkgconfig
+//   5. /opt/homebrew/lib/pkgconfig, /usr/local/lib/pkgconfig,
+//      /usr/lib/pkgconfig, /usr/lib/x86_64-linux-gnu/pkgconfig,
+//      /usr/lib/aarch64-linux-gnu/pkgconfig
+//   6. plain `pkg-config` default search path (Nix dev shells, system pkgs)
+// If nothing is found we emit FFMPEG_FOUND=0 with empty link_configs and a
+// warning on stderr; linking then fails loudly with undefined av_* symbols
+// instead of a cryptic prebuild crash (pure-logic packages still check).
+//
+// Host-only for now (darwin/linux). Windows is a silent no-op (future:
+// vcpkg/NuGet discovery), as is any non-native backend.
+
+///|
+fn env_or(name : String, default : String) -> String {
+  match @env.get_env_var(name) {
+    Some(v) => v
+    None => default
+  }
+}
+
+///|
+fn log(msg : String) -> Unit {
+  eprintln("ffmpeg-prebuild: \{msg}")
+}
+
+///|
+fn join_path(dir : String, name : String) -> String {
+  if dir.has_suffix("/") || dir.has_suffix("\\") {
+    dir + name
+  } else {
+    dir + "/" + name
+  }
+}
+
+///|
+fn dirname(p : String) -> String {
+  let mut i = p.length() - 1
+  while i > 0 && p[i] != '/' && p[i] != '\\' {
+    i = i - 1
+  }
+  if i <= 0 {
+    if p.length() > 0 && (p[0] == '/' || p[0] == '\\') {
+      "/"
+    } else {
+      "."
+    }
+  } else {
+    p[0:i].to_owned()
+  }
+}
+
+///|
+fn trim(s : String) -> String {
+  s.trim().to_owned()
+}
+
+///|
+fn split_ws(s : String) -> Array[String] {
+  let out : Array[String] = []
+  let mut start = -1
+  let mut i = 0
+  while i < s.length() {
+    let c = s[i].to_int()
+    if c == 32 || c == 9 || c == 10 || c == 13 {
+      if start >= 0 {
+        out.push(s[start:i].to_owned())
+        start = -1
+      }
+    } else if start < 0 {
+      start = i
+    }
+    i = i + 1
+  }
+  if start >= 0 {
+    out.push(s[start:s.length()].to_owned())
+  }
+  out
+}
+
+///|
+fn json_field(doc : Json, key : String) -> Json? {
+  match doc {
+    Object(m) => m.get(key)
+    _ => None
+  }
+}
+
+///|
+async fn file_exists(p : String) -> Bool {
+  try @fs.kind(p, follow_symlink=true) == Regular catch {
+    _ => false
+  }
+}
+
+///|
+fn link_config(package_ : String, link_flags : String) -> Json {
+  { "package": Json::string(package_), "link_flags": Json::string(link_flags) }
+}
+
+///|
+fn emit(
+  host : String,
+  found : Bool,
+  stub_cc_flags : String,
+  configs : Array[Json],
+) -> Unit {
+  let out : Json = {
+    "vars": {
+      "FFMPEG_HOST": Json::string(host),
+      "FFMPEG_FOUND": Json::string(if found { "1" } else { "0" }),
+      "FFMPEG_STUB_CC_FLAGS": Json::string(stub_cc_flags),
+    },
+    "link_configs": Json::array(configs),
+  }
+  println(out.stringify())
+}
+
+///|
+///
+/// Per-package `pkg_config` modules come from `generated/<Pkg>/link.json`
+/// (written by FfmpegTools / check-tree.sh audits them).
+async fn load_link_docs(root : String) -> Array[(String, Array[String])] {
+  let docs = []
+  let gen = join_path(root, "generated")
+  let entries = @fs.readdir(gen, include_hidden=true) catch { _ => return docs }
+  let sorted = entries.copy()
+  sorted.sort()
+  for entry in sorted {
+    let link_path = join_path(join_path(gen, entry), "link.json")
+    let doc = try {
+      if @fs.kind(link_path, follow_symlink=true) != Regular {
+        continue
+      }
+      @json.parse(@fs.read_text(link_path))
+    } catch {
+      _ => continue
+    }
+    let modules = match json_field(doc, "pkg_config") {
+      Some(Array(xs)) =>
+        xs.map(fn(x) {
+          match x {
+            String(s) => s
+            other => other.stringify()
+          }
+        })
+      _ => []
+    }
+    if modules.length() == 0 {
+      continue
+    }
+    let pkg = match json_field(doc, "package") {
+      Some(String(s)) if s != "" => s
+      _ => entry
+    }
+    docs.push((pkg, modules))
+  }
+  docs
+}
+
+///|
+async fn uname(flag : String) -> String? {
+  try {
+    let res = @process.run(
+      "uname",
+      [flag],
+      stdout=Collect,
+      stderr=Discard,
+      stdin=Empty,
+      accepted_exit_code=fn(code) { code == 0 },
+    )
+    Some(trim(@utf8.decode_lossy(res.stdout_binary())))
+  } catch {
+    _ => None
+  }
+}
+
+///|
+async fn host_platform() -> String {
+  let os = trim(env_or("MOON_HOST_OS", "")).to_lower()
+  match os {
+    "macos" | "darwin" => return "darwin"
+    "windows" | "win32" => return "win32"
+    "" => ()
+    other => return other
+  }
+  match uname("-s") {
+    Some(s) => {
+      let s = s.to_lower()
+      if s.has_prefix("linux") {
+        "linux"
+      } else if s.has_prefix("darwin") {
+        "darwin"
+      } else if s.has_prefix("mingw") || s.has_prefix("msys") {
+        "win32"
+      } else {
+        s
+      }
+    }
+    None => os
+  }
+}
+
+///|
+async fn brew_prefix() -> String? {
+  try {
+    let res = @process.run(
+      "brew",
+      ["--prefix", "ffmpeg"],
+      stdout=Collect,
+      stderr=Discard,
+      stdin=Empty,
+      accepted_exit_code=fn(code) { code == 0 },
+    )
+    let p = trim(@utf8.decode_lossy(res.stdout_binary()))
+    if p == "" { None } else { Some(p) }
+  } catch {
+    _ => None
+  }
+}
+
+///|
+/// First candidate directory containing libavcodec.pc, if any.
+async fn find_pc_dir() -> String? {
+  let candidates : Array[String] = []
+  let explicit = trim(env_or("FFMPEG_PKG_CONFIG_PATH", ""))
+  if explicit != "" {
+    candidates.push(explicit)
+  }
+  for part in env_or("PKG_CONFIG_PATH", "").split(":") {
+    let p = trim(part.to_owned())
+    if p != "" {
+      candidates.push(p)
+    }
+  }
+  match brew_prefix() {
+    Some(p) => candidates.push(join_path(join_path(p, "lib"), "pkgconfig"))
+    None => ()
+  }
+  for p in [
+    "/opt/homebrew/opt/ffmpeg/lib/pkgconfig",
+    "/usr/local/opt/ffmpeg/lib/pkgconfig",
+    "/opt/homebrew/lib/pkgconfig",
+    "/usr/local/lib/pkgconfig",
+    "/usr/lib/pkgconfig",
+    "/usr/lib/x86_64-linux-gnu/pkgconfig",
+    "/usr/lib/aarch64-linux-gnu/pkgconfig",
+  ] {
+    candidates.push(p)
+  }
+  for dir in candidates {
+    if file_exists(join_path(dir, "libavcodec.pc")) {
+      return Some(dir)
+    }
+  }
+  None
+}
+
+///|
+async fn pkg_config(
+  args : Array[String],
+  pc_path : String?,
+) -> String? {
+  let env : Map[String, String] = Map([])
+  match pc_path {
+    Some(dir) => {
+      let cur = env_or("PKG_CONFIG_PATH", "")
+      env["PKG_CONFIG_PATH"] = if cur == "" {
+        dir
+      } else {
+        dir + ":" + cur
+      }
+    }
+    None => ()
+  }
+  try {
+    let res = @process.run(
+      "pkg-config",
+      args,
+      extra_env=env,
+      stdout=Collect,
+      stderr=Discard,
+      stdin=Empty,
+      accepted_exit_code=fn(code) { code == 0 },
+    )
+    Some(@utf8.decode_lossy(res.stdout_binary()))
+  } catch {
+    _ => None
+  }
+}
+
+///|
+fn filter_link_flags(out : String) -> String {
+  split_ws(out)
+  .filter(fn(t) {
+    t != "-Wl,--export-dynamic" && t != "--export-dynamic" && t != "-rdynamic"
+  })
+  .join(" ")
+}
+
+///|
+async fn run() -> Unit {
+  let backend = env_or("MOON_BACKEND", "")
+  if backend != "" && backend != "native" && backend != "llvm" {
+    emit("", false, "", [])
+    return
+  }
+  let platform = host_platform()
+  if platform == "win32" {
+    emit(platform, false, "", [])
+    return
+  }
+  let root = match @env.get_env_var("MOON_MOD") {
+    Some(m) if m != "" => dirname(m)
+    _ =>
+      match @env.current_dir() {
+        Some(d) => d
+        None => "."
+      }
+  }
+  let root = @fs.realpath(root) catch { _ => root }
+  let pc_dir = find_pc_dir()
+  // Probe: even without a found directory, the default search path may work
+  // (Nix dev shells / system packages).
+  let probe = pkg_config(["--exists", "libavcodec"], pc_dir)
+  if probe is None {
+    log(
+      "libavcodec.pc not found via pkg-config; set FFMPEG_PKG_CONFIG_PATH " +
+      "(e.g. $(brew --prefix ffmpeg)/lib/pkgconfig) or install FFmpeg dev " +
+      "libraries. Packages will fail to link until then.",
+    )
+    emit(platform, false, "", [])
+    return
+  }
+  let docs = load_link_docs(root)
+  let configs = []
+  let all_modules : Array[String] = []
+  for (pkg, modules) in docs {
+    for m in modules {
+      if !all_modules.contains(m) {
+        all_modules.push(m)
+      }
+    }
+    match pkg_config(["--libs", ..modules], pc_dir) {
+      Some(out) =>
+        configs.push(
+          link_config("opraying/ffmpeg/\{pkg}", filter_link_flags(out)),
+        )
+      None => log("pkg-config --libs \{modules.join(" ")} failed for \{pkg}")
+    }
+  }
+  let stub_flags = match pkg_config(["--cflags", ..all_modules], pc_dir) {
+    Some(out) => "-O2 -DNDEBUG " + filter_link_flags(out)
+    None => "-O2 -DNDEBUG"
+  }
+  emit(platform, true, stub_flags, configs)
+}
+
+///|
+async fn main {
+  run() catch {
+    err => {
+      log("\{err}")
+      @env.exit(1)
+    }
+  }
+}

@@ -1,0 +1,61 @@
+# Filter for `moon package` / `moon publish`.
+#
+# In this directory `.moonignore` replaces `.gitignore` (they are not merged).
+# Git still ignores generated FFI stubs. This file must not, or a registry
+# archive would ship a module that cannot link.
+#
+# Dotfiles (`.git`, `.direnv`, …) and `/_build/` are dropped by moon itself.
+# A leading `/` anchors to the repo root.
+
+# Build products and tool caches
+/_cache/
+/_release/
+/target/
+.build/
+**/.moon/
+*.o
+*.a
+*.dSYM/
+**/pkg.generated.mbti
+/scripts/logs/
+/scratchpad/**
+# Script build dirs from `moon run`/`moon fmt` on .mbtx files (e.g. scripts/_build/).
+**/_build/
+
+# The prebuild hook must ship: moon compiles and runs it for every consumer.
+!/scripts/prebuild.mbtx
+
+# Keep `generated/*/link.json` (used by `scripts/prebuild.mbtx` at consumer
+# build time); header/reference material never ships.
+/reference/
+**/src/**/*.rs
+**/tests/**/*.rs
+**/Cargo.toml
+**/Cargo.lock
+**/build.rs
+!/generated/*/link.json
+
+# Generator toolchain and standalone examples do not ship in the registry archive.
+/FfmpegTools/
+/examples/
+
+# Release packaging policy (checked by `mbt-workspace ci package-audit` in the
+# release gate): the archive root holds only moon.mod, README / CHANGELOG /
+# AGENTS / LICENSE / NOTICE and packages. Dev scripts, generator configs and
+# env files never ship.
+/BUILD.md
+/AGENTS.public.md
+/flake.nix
+/flake.lock
+/moon.work*
+/docs/
+**/translation-config.toml
+*.sh
+*.py
+*.mjs
+*.patch
+*.yml
+*.yaml
+/scripts/*
+!/scripts/prebuild.mbtx
+/.github/

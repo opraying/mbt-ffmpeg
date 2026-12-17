@@ -1,0 +1,125 @@
+# Architecture: `opraying/ffmpeg`
+
+FFmpeg itself is a suite of C libraries. The bindings mirror that split —
+one MoonBit package per C library — with a shared runtime underneath and
+idiomatic overlays on top. The reference points are rust-ffmpeg
+(`zmwangx/rust-ffmpeg`, the Rust bindings: generated low-level `ffmpeg-sys`
+FFI under a safe high-level API) and the existing MoonBit package
+`NoahLiu/ffmpeg-mbt` (consulted for MoonBit-side link/API choices; this
+repo is an independent `opraying/*` implementation, not a fork).
+
+## Layers
+
+```
+examples/            ffprobe-style smoke + consumer-shaped usage
+  ▲
+<Pkg> overlays        hand-written idiomatic API (builders, RAII helpers)
+  ▲
+<Pkg> *.generated.*   generated facades from FfmpegTools manifests
+  ▲                    (direct externs + glue shims for inline/variadic)
+FfmpegRuntime          FFmpegError, av_strerror, bytes/cstring/path helpers
+  ▲
+libav* (system)        discovered by pkg-config, linked via prebuild
+```
+
+- **`FfmpegRuntime`** — errors and cross-package C helpers. Every package
+  imports it (which also pulls its stub object into the link closure).
+- **Generated facades** (`<Pkg>/*.generated.{mbt,c}`, symlinks into
+  `generated/`) — mechanical transliteration of curated header manifests:
+  direct `extern "C"` for exported symbols, C glue for `static inline`,
+  variadic, and pointer-out-parameter shapes, struct-field accessors in C.
+- **Overlays** (`<Pkg>/*.mbt` next to `moon.pkg`, tagged
+  `/// - **Overlay**: <role>`) — the rust-ffmpeg-style safe layer:
+  builders for codec/format contexts, iterator-shaped packet/frame loops,
+  `String`-path and `Bytes`-payload conveniences.
+- **Day-one slices** (`avutil.mbt`, `avcodec.mbt`, `avformat.mbt` +
+  `glue.c`) are hand-written in exactly the generated shape, so the
+  generator replacing them later is a mechanical swap, not a redesign.
+
+## Ownership model (the short version)
+
+| C type | MoonBit handle | Free (explicit / finalizer) |
+| --- | --- | --- |
+| `AVFormatContext*` | `FormatContext` (external object) | `avformat_close_input` |
+| `AVCodecContext*` | (AvCodec milestone) | `avcodec_free_context` |
+| `AVFrame*` | (AvUtil milestone) | `av_frame_free` |
+| `AVPacket*` | (AvCodec milestone) | `av_packet_free` |
+| `AVBufferRef*`, `AVDictionary*` | (AvUtil milestone) | refcount unref / `av_dict_free` |
+| `const AVCodec*`, `const char*` | borrowed; never freed, copied out if stringified | — |
+
+Rules (from the mbt-jni/mbt-linux 4-tier finalizer law):
+
+1. Handles are **external-object payloads**, never `#external` types —
+   `#external` on native suppresses the decref that runs the finalizer.
+   Nullable C results cross as a `#external` `Nullable*` pointer and are
+   adopted (`None` iff NULL) in MoonBit.
+2. Finalizers are **Class A**: direct, non-blocking close/free calls on
+   the finalizing thread. No GIL release, no MoonBit upcall, no I/O wait.
+   Every handle also exposes an explicit idempotent `close()` for
+   deterministic release; close-then-drop is safe (slot nulled in C).
+3. Every `extern "C"` GC parameter is annotated `#borrow` (read-only,
+   never retained by C) or `#owned` (C consumes exactly one reference on
+   every path). Borrowed `Bytes` are read through
+   `mbt_ffmpeg_bytes_ptr/len`; C never mutates MoonBit memory.
+4. **Struct fields are read in C accessors.** libav struct layouts vary
+   across FFmpeg versions and ABIs; a MoonBit-side repr(C) mirror would
+   silently rot. The generator emits accessors for exactly the fields an
+   overlay needs.
+5. Strings: C-owned strings are copied into fresh MoonBit `Bytes` and
+   decoded lossily at the overlay boundary. Paths are UTF-8 `Bytes`
+   without interior NUL (`EINVAL` otherwise); `String` conversion happens
+   in MoonBit (`@utf8.encode`), never UTF-16→UTF-8 in C glue.
+
+## Error model
+
+libav reports failures as negative `AVERROR` codes. `FFmpegError(code,
+message)` (`pub(all) suberror` in `FfmpegRuntime`) carries the raw code
+plus `av_strerror(code)`. `check(code)` raises iff `code < 0` — the exact
+libav convention — and APIs whose success values can be negative (e.g.
+`av_read_frame` at EOF returns `AVERROR_EOF`) must not use `check`; they
+map codes explicitly in the overlay. EOF is a value, not an error, in the
+packet-reading overlay.
+
+## Linking model
+
+`scripts/prebuild.mbtx` (the mbt-linux/mbt-webgpu pattern) runs before
+every consumer build:
+
+- reads `generated/<Pkg>/link.json` (`pkg_config` modules per package),
+- discovers the `.pc` directory (`FFMPEG_PKG_CONFIG_PATH` →
+  `$PKG_CONFIG_PATH` → `brew --prefix ffmpeg` → standard prefixes →
+  `pkg-config` defaults),
+- emits per-package `link_configs` (`opraying/ffmpeg/<Pkg>` →
+  `pkg-config --libs …`) and the `FFMPEG_STUB_CC_FLAGS` var
+  (`-O2 -DNDEBUG ` + `pkg-config --cflags …`) consumed whole-string as
+  `"stub-cc-flags": "${build.FFMPEG_STUB_CC_FLAGS}"`.
+
+Consequences: `moon.pkg` files carry **no** link flags and **no**
+machine paths; the same consumer build works against Homebrew, Nix, or
+system FFmpeg by only changing discovery. Missing FFmpeg ⇒
+`FFMPEG_FOUND=0` + loud link failure (by design).
+
+## What transfers from mbt-objc2 / mbt-linux — and what does not
+
+Transfers: manifest-driven generation into `generated/` symlinks,
+skip triage (Cannot / Not yet / glue), `port-status: smoke|accepted`
+markers, per-package verifier + regression sets, prebuild link injection,
+"fix shared holes in the runtime/tools, never copy-paste workarounds into
+the next package".
+
+Does not transfer: ObjC runtime semantics (retain/release, classes,
+selectors, blocks), GIR (Linux) or Rust-crate (objc2) input formats.
+FFmpeg's input is plain C99 headers; the manifest is curated from those
+headers (`scripts/inventory-headers.sh` seeds it), and the hard problems
+are different: `static inline`/macro APIs that cannot link, struct-by-value
+and variadic functions, and callback-heavy APIs (AVIOContext, filter
+graphs) whose MoonBit closures need the usual upcall discipline.
+
+## Platform notes
+
+- Native-only module (`supported_targets = "native"` in `moon.mod`).
+- Windows discovery is a silent no-op today; set
+  `FFMPEG_PKG_CONFIG_PATH` (vcpkg/NuGet prefix) once available.
+- Licensing posture mirrors rust-ffmpeg: bindings Apache-2.0, FFmpeg
+  LGPLv2.1+ (GPLv3 in `--enable-gpl` builds such as Homebrew's); the
+  consumer owns that compliance surface.

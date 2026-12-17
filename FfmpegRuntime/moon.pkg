@@ -1,0 +1,16 @@
+// Shared runtime for the libav* bindings: FFmpegError, av_strerror, and the
+// C helpers (bytes access, cstring copy, path conversion) every other
+// package's glue.c links against. Link flags come from
+// scripts/prebuild.mbtx (generated/FfmpegRuntime/link.json), never here.
+import {
+  "moonbitlang/core/encoding/utf8",
+}
+
+pkgtype(kind: "library")
+
+supported_targets = "native"
+
+options(
+  "native-stub": [ "runtime.c" ],
+  link: { "native": { "stub-cc-flags": "${build.FFMPEG_STUB_CC_FLAGS}" } },
+)

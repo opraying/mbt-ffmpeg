@@ -1,0 +1,4 @@
+{
+  "package": "AvFormat",
+  "pkg_config": ["libavformat", "libavcodec", "libavutil"]
+}

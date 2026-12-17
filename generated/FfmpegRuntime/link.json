@@ -1,0 +1,4 @@
+{
+  "package": "FfmpegRuntime",
+  "pkg_config": ["libavutil"]
+}

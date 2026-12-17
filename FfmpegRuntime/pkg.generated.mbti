@@ -1,0 +1,30 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/ffmpeg/FfmpegRuntime"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn check(Int32) -> Unit raise FFmpegError
+
+pub fn check_opt(Int32) -> String?
+
+pub fn error_message(Int32) -> String
+
+// Errors
+#derive(Eq, @debug.Debug)
+pub(all) suberror FFmpegError {
+  FFmpegError(code~ : Int32, message~ : String)
+}
+pub fn FFmpegError::equal(Self, Self) -> Bool
+pub fn FFmpegError::not_equal(Self, Self) -> Bool
+pub fn FFmpegError::output(Self, &Logger) -> Unit
+pub fn FFmpegError::to_string(Self) -> String
+pub impl Show for FFmpegError
+
+// Types and methods
+
+// Type aliases
+
+// Traits

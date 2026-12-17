@@ -1,0 +1,19 @@
+.direnv/
+.DS_Store
+target/
+_build/
+.mooncakes/
+**/.moon/
+*.o
+*.a
+*.dSYM/
+.build/
+# `pkg.generated.mbti` is tracked (public interface from `moon check`).
+scratchpad/**
+!scratchpad/.gitkeep
+scripts/logs/
+# Local-only reference clones (rust-ffmpeg, gtk-rs-style) — never commit.
+/reference/
+# Ephemeral workspace pointers / trial dirs.
+**/*-ws-*/
+moon.work
