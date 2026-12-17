@@ -10,11 +10,11 @@ A porting agent ports **exactly one** `Av*`/`Sw*` package, then stops.
 | # | Package | C library | Depends on | State |
 | --- | --- | --- | --- | --- |
 | 0 | `FfmpegRuntime` | — (shared) | libavutil (error strings) | accepted (bootstrap) |
-| 1 | `AvUtil` | libavutil | FfmpegRuntime | smoke slice → full port |
-| 2 | `AvCodec` | libavcodec | AvUtil, FfmpegRuntime | smoke slice → full port |
-| 3 | `AvFormat` | libavformat | AvCodec, AvUtil | smoke slice → full port |
-| 4 | `SwScale` | libswscale | AvUtil | not started |
-| 5 | `SwResample` | libswresample | AvUtil | not started |
+| 1 | `AvUtil` | libavutil | FfmpegRuntime | **accepted** (Frame/Rational/Dictionary) |
+| 2 | `AvCodec` | libavcodec | AvUtil, FfmpegRuntime | decode milestone (smoke; CodecParameters-from-stream + encoder pending) |
+| 3 | `AvFormat` | libavformat | AvCodec, AvUtil | read milestone (smoke; custom AVIO + muxing pending) |
+| 4 | `SwScale` | libswscale | AvUtil | created (smoke; pixel-value verify + dynamic sws API pending) |
+| 5 | `SwResample` | libswresample | AvUtil | created (smoke; `prepare_audio_frame` lift to AvUtil pending) |
 | 6 | `AvFilter` | libavfilter | AvFormat, AvCodec, AvUtil | not started |
 | 7 | `AvDevice` | libavdevice | AvFormat, AvCodec | not started (optional) |
 

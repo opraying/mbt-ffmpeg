@@ -30,7 +30,7 @@ if [[ -z "${FFMPEG_PKG_CONFIG_PATH:-}" ]]; then
 fi
 
 # Default package set for whole-module check/test (linkable on this host).
-ALL_PACKAGES="FfmpegRuntime AvUtil AvCodec AvFormat"
+ALL_PACKAGES="FfmpegRuntime AvUtil AvCodec AvFormat SwScale SwResample"
 
 usage() {
   cat <<'EOF'
