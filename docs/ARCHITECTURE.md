@@ -80,7 +80,9 @@ plus `av_strerror(code)`. `check(code)` raises iff `code < 0` — the exact
 libav convention — and APIs whose success values can be negative (e.g.
 `av_read_frame` at EOF returns `AVERROR_EOF`) must not use `check`; they
 map codes explicitly in the overlay. EOF is a value, not an error, in the
-packet-reading overlay.
+packet-reading overlay — rust-ffmpeg's typed `Error` enum makes this
+explicit with an `Eof` variant; our raw-code model keeps the same
+information (`code` field) without an enum fork per package.
 
 ## Linking model
 
@@ -100,6 +102,44 @@ Consequences: `moon.pkg` files carry **no** link flags and **no**
 machine paths; the same consumer build works against Homebrew, Nix, or
 system FFmpeg by only changing discovery. Missing FFmpeg ⇒
 `FFMPEG_FOUND=0` + loud link failure (by design).
+
+## Prior Rust art: rust-ffmpeg (`zmwangx/rust-ffmpeg` + `rust-ffmpeg-sys`)
+
+Verified against the sources (FFmpeg itself is C + hand-written asm —
+3,293 `.c` / 1,173 `.h` / 384 asm files at `release/8.0`; the hostname
+`ffmpeg` CLI is a thin C front-end over the same seven libraries):
+
+- **Two crates, two repos.** `ffmpeg-sys-next` (bindgen 0.73 over the
+  system headers, handwritten supplements for inline/macro gaps like
+  `rational`/`error`/`pixfmt`, discovery: build-from-source →
+  `$FFMPEG_DIR` → vcpkg → pkg-config) under the safe `ffmpeg-next`.
+  Our stack maps 1:1 in shape: generated `<Pkg>/*.generated.*` facades
+  are the `-sys` layer; hand-written overlays are the safe layer. The
+  sys crate's own handwritten-supplement files validate our
+  glue-shim triage for inline APIs.
+- **Feature → C-lib mapping = our package split.** `codec→avcodec`,
+  `format→avformat+codec`, `device→avdevice+format`, `filter→avfilter`,
+  `software-scaling→swscale`, `software-resampling→swresample`;
+  `libavutil` is always bound (not feature-gated) — same reason
+  `AvUtil` is milestone 1 and `FfmpegRuntime` links it.
+- **Ownership patterns to mirror in overlays** (see `PORTING.md`):
+  `Drop` = the C free function on every wrapper; typestate codec
+  lifecycle (`Context → Decoder → Opened`, only `Opened` may
+  send/receive/flush — impossible states unrepresentable); typed
+  newtypes over one C struct (`Video(Frame)`/`Audio(Frame)` with typed
+  plane accessors, `decoder::{Video,Audio,Subtitle}`) via checked
+  downcasts; `wrap`(borrowed)/`empty`(owning)/`disown` triad for
+  crossing FFI boundaries; custom `AVIOContext` bridging where the
+  format context *owns* the foreign object (the owner-outlives-pointer
+  problem) — our AvFormat milestone must solve AVIO the same way.
+- **Version handling**: compile-time probe (`pkg-config --modversion`
+  + header guards → `ffmpeg_<x>_<y>` cfgs), crate versions track
+  FFmpeg `major.minor`. We record host versions per test run
+  (`PORTING.md`) and never hardcode an FFmpeg version feature.
+- **Licensing correction to earlier drafts**: FFmpeg is mostly
+  LGPL-2.1+; only optional parts pull GPLv2+/GPLv3 (`--enable-gpl`,
+  certain filters/asm, libx264). Homebrew's build enables GPLv3, so
+  consumers linking it inherit GPLv3 terms for the combined binary.
 
 ## Prior MoonBit art: `NoahLiu/ffmpeg-mbt@0.3.0`
 
