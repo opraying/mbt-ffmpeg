@@ -59,12 +59,29 @@ strip_pkg_prefix() {
   echo "${p}"
 }
 
+# `moon -p` filters are canonicalized relative to the MOON_WORK root, not
+# the repo root, so a bare package name fails from an out-of-repo
+# (ephemeral) workspace. Translate to a workspace-root-relative path.
+pkg_filter() {
+  local pkg_name="$1"
+  if [[ -n "${MOON_WORK:-}" ]]; then
+    local ws_root
+    ws_root="$(cd "$(dirname "${MOON_WORK}")" && pwd)"
+    if [[ "${ws_root}" != "${REPO_ROOT}" ]]; then
+      python3 -c 'import os,sys; print(os.path.relpath(sys.argv[1], sys.argv[2]))' \
+        "${REPO_ROOT}/${pkg_name}" "${ws_root}"
+      return
+    fi
+  fi
+  echo "${pkg_name}"
+}
+
 cmd_check() {
   if [[ $# -eq 0 ]]; then
     moon check --deny-warn --target native
   else
     local pkgs=()
-    for p in "$@"; do pkgs+=(-p "$(strip_pkg_prefix "$p")"); done
+    for p in "$@"; do pkgs+=(-p "$(pkg_filter "$(strip_pkg_prefix "$p")")"); done
     moon check --deny-warn --target native "${pkgs[@]}"
   fi
 }
