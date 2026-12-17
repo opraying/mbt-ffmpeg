@@ -1,0 +1,15 @@
+// libswscale facade. Link flags come from scripts/prebuild.mbtx
+// (generated/SwScale/link.json); include flags from ${build.FFMPEG_STUB_CC_FLAGS}.
+import {
+  "opraying/ffmpeg/AvUtil",
+  "opraying/ffmpeg/FfmpegRuntime",
+}
+
+pkgtype(kind: "library")
+
+supported_targets = "native"
+
+options(
+  "native-stub": [ "glue.c" ],
+  link: { "native": { "stub-cc-flags": "${build.FFMPEG_STUB_CC_FLAGS}" } },
+)

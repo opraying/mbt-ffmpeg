@@ -1,0 +1,4 @@
+{
+  "package": "SwScale",
+  "pkg_config": ["libswscale", "libavutil"]
+}
