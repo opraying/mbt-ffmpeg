@@ -1,12 +1,29 @@
 // Generated using `moon info`, DON'T EDIT IT
 package "opraying/ffmpeg/AvUtil"
 
+import {
+  "moonbitlang/core/debug",
+  "opraying/ffmpeg/FfmpegRuntime",
+}
+
 // Values
+pub const AV_NUM_DATA_POINTERS : Int32 = 8
+
 pub const AV_TIME_BASE : Int32 = 1_000_000
 
 pub const AV_TIME_BASE_Q_DEN : Int64 = 1_000_000
 
 pub const AV_TIME_BASE_Q_NUM : Int64 = 1
+
+pub const PIX_FMT_GRAY8 : Int32 = 8
+
+pub const PIX_FMT_NONE : Int32 = -1
+
+pub const PIX_FMT_NV12 : Int32 = 23
+
+pub const PIX_FMT_RGB24 : Int32 = 2
+
+pub const PIX_FMT_YUV420P : Int32 = 0
 
 pub fn configuration() -> Bytes
 
@@ -18,6 +35,10 @@ pub fn rescale_from_microseconds(Int64, Int64, Int64) -> Int64
 
 pub fn rescale_q(Int64, Int64, Int64, Int64, Int64) -> Int64
 
+pub fn rescale_q_rational(Int64, Rational, Rational) -> Int64
+
+pub fn time_base_q() -> Rational
+
 pub fn version_major() -> UInt32
 
 pub fn version_micro() -> UInt32
@@ -27,6 +48,48 @@ pub fn version_minor() -> UInt32
 // Errors
 
 // Types and methods
+pub type Dictionary
+pub fn Dictionary::close(Self) -> Unit
+pub fn Dictionary::count(Self) -> Int32
+pub fn Dictionary::get(Self, String) -> String?
+pub fn Dictionary::new() -> Self
+pub fn Dictionary::set(Self, String, String) -> Unit raise @FfmpegRuntime.FFmpegError
+
+#alias(AVFrame)
+pub type Frame
+pub fn Frame::close(Self) -> Unit
+pub fn Frame::format(Self) -> Int32
+pub fn Frame::get_buffer(Self, Int32) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn Frame::height(Self) -> Int32
+pub fn Frame::is_closed(Self) -> Bool
+pub fn Frame::is_writable(Self) -> Bool
+pub fn Frame::make_writable(Self) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn Frame::nb_samples(Self) -> Int32
+pub fn Frame::new() -> Self raise @FfmpegRuntime.FFmpegError
+pub fn Frame::plane_data(Self, Int32) -> FrameRawPtr
+pub fn Frame::plane_linesize(Self, Int32) -> Int32
+pub fn Frame::ref_from(Self, Self) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn Frame::sample_rate(Self) -> Int32
+pub fn Frame::set_format(Self, Int32) -> Unit
+pub fn Frame::set_height(Self, Int32) -> Unit
+pub fn Frame::set_nb_samples(Self, Int32) -> Unit
+pub fn Frame::set_sample_rate(Self, Int32) -> Unit
+pub fn Frame::set_width(Self, Int32) -> Unit
+pub fn Frame::unref(Self) -> Unit
+pub fn Frame::width(Self) -> Int32
+
+#external
+pub type FrameRawPtr
+pub fn FrameRawPtr::is_null(Self) -> Bool
+
+#derive(Eq, @debug.Debug)
+pub struct Rational {
+  num : Int64
+  den : Int64
+}
+pub fn Rational::is_valid(Self) -> Bool
+pub fn Rational::new(Int64, Int64) -> Self
+pub fn Rational::rescale(Self, Int64, Self) -> Int64
 
 // Type aliases
 
