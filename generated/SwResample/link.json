@@ -1,0 +1,4 @@
+{
+  "package": "SwResample",
+  "pkg_config": ["libswresample", "libavutil"]
+}

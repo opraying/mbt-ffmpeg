@@ -1,0 +1,65 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/ffmpeg/SwResample"
+
+import {
+  "opraying/ffmpeg/AvUtil",
+  "opraying/ffmpeg/FfmpegRuntime",
+}
+
+// Values
+pub const CHANNEL_LAYOUT_MONO : UInt64 = 4
+
+pub const CHANNEL_LAYOUT_STEREO : UInt64 = 3
+
+pub const SAMPLE_FMT_FLT : Int32 = 3
+
+pub const SAMPLE_FMT_FLTP : Int32 = 8
+
+pub const SAMPLE_FMT_NONE : Int32 = -1
+
+pub const SAMPLE_FMT_S16 : Int32 = 1
+
+pub const SAMPLE_FMT_S32 : Int32 = 2
+
+pub const SAMPLE_FMT_U8 : Int32 = 0
+
+pub fn configuration() -> Bytes
+
+pub fn configuration_string() -> String
+
+pub fn error_message(Int32) -> String
+
+pub fn open(Params) -> Context raise @FfmpegRuntime.FFmpegError
+
+pub fn prepare_audio_frame(@AvUtil.Frame, UInt64) -> Unit raise @FfmpegRuntime.FFmpegError
+
+pub fn version_major() -> UInt32
+
+pub fn version_micro() -> UInt32
+
+pub fn version_minor() -> UInt32
+
+// Errors
+
+// Types and methods
+pub type Context
+pub fn Context::close(Self) -> Unit
+pub fn Context::convert(Self, @AvUtil.Frame) -> @AvUtil.Frame? raise @FfmpegRuntime.FFmpegError
+pub fn Context::estimate_out_samples(Self, Int32) -> Int32 raise @FfmpegRuntime.FFmpegError
+pub fn Context::flush(Self) -> @AvUtil.Frame? raise @FfmpegRuntime.FFmpegError
+pub fn Context::get_delay(Self, Int64) -> Int64
+pub fn Context::get_out_samples(Self, Int32) -> Int32 raise @FfmpegRuntime.FFmpegError
+
+pub struct Params {
+  in_layout : UInt64
+  in_fmt : Int32
+  in_rate : Int32
+  out_layout : UInt64
+  out_fmt : Int32
+  out_rate : Int32
+}
+pub fn Params::new(UInt64, Int32, Int32, UInt64, Int32, Int32) -> Self
+
+// Type aliases
+
+// Traits
