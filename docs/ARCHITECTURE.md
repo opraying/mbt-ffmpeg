@@ -4,9 +4,11 @@ FFmpeg itself is a suite of C libraries. The bindings mirror that split —
 one MoonBit package per C library — with a shared runtime underneath and
 idiomatic overlays on top. The reference points are rust-ffmpeg
 (`zmwangx/rust-ffmpeg`, the Rust bindings: generated low-level `ffmpeg-sys`
-FFI under a safe high-level API) and the existing MoonBit package
-`NoahLiu/ffmpeg-mbt` (consulted for MoonBit-side link/API choices; this
-repo is an independent `opraying/*` implementation, not a fork).
+FFI under a safe high-level API, with modules mirroring the C libraries:
+`util`, `format`, `codec`, `device`, `filter`, `software`) and the
+existing MoonBit package `NoahLiu/ffmpeg-mbt@0.3.0` (inspected from
+mooncakes; see "Prior MoonBit art" below). This repo is an independent
+`opraying/*` implementation, not a fork of either.
 
 ## Layers
 
@@ -98,6 +100,39 @@ Consequences: `moon.pkg` files carry **no** link flags and **no**
 machine paths; the same consumer build works against Homebrew, Nix, or
 system FFmpeg by only changing discovery. Missing FFmpeg ⇒
 `FFMPEG_FOUND=0` + loud link failure (by design).
+
+## Prior MoonBit art: `NoahLiu/ffmpeg-mbt@0.3.0`
+
+Verified by inspecting the published package (single module, single
+`src/` package, MIT-licensed package over LGPLv3 vendor FFmpeg):
+
+- **Decode-only.** Its vendor builds pass `--disable-encoders
+  --disable-muxers --disable-avdevice --disable-avfilter` (despite the
+  registry description mentioning transcoding/muxing). The API is a
+  `Demuxer` (probe + `decode_rgba`/`decode_pcm` + seek, one stream of
+  each kind, fixed RGBA/BGRA/s16 output), subtitle cues, and a
+  `RawVideoDecoder` for bare h264/h265/AV1 packets. No packet-level API,
+  no encode/mux/filter/device, no stream-index selection, stringly-typed
+  3-variant errors.
+- **Linking independently validates our model**: a
+  `--moonbit-unstable-prebuild` hook emitting vars + `link_configs`,
+  pkg-config-first on Linux/macOS, with an additional sha256-checked
+  vendor-archive fallback (per-OS, `-Wl,-rpath`) that this repo
+  deliberately does **not** adopt — system discovery only keeps our
+  builds reproducible and license-clean (no downloaded binaries).
+- **Handle pattern differs, on purpose**: it uses `#external` opaque
+  types boxed immediately to dodge GC `mi_free` crashes. We use
+  external-object payloads with Class-A finalizers instead (see
+  Ownership) — both are legitimate; ours gives deterministic
+  finalizer-driven close for `AVFormatContext`-class handles.
+- Notable extras worth porting as overlay ideas (not code): honest
+  hardware-decode fallback reporting (`hw_status` 0/1/2 + reason),
+  subtitle cue normalization, and a 1-second-clip test corpus
+  (`testdata/`: mp3/ogg/m4a/wav/mp4/avi/raw streams) — our `PORTING.md`
+  fixture approach follows this precedent.
+- Cautionary notes: its README example omits the required
+  `open_video_decoder()` call (decode returns `None` without it), and
+  vendor fallback archives exist only for Linux x86_64 / macOS arm64.
 
 ## What transfers from mbt-objc2 / mbt-linux — and what does not
 
