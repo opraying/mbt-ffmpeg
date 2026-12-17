@@ -2,8 +2,13 @@
 // (generated/AvFormat/link.json); include flags from ${build.FFMPEG_STUB_CC_FLAGS}.
 import {
   "opraying/ffmpeg/FfmpegRuntime",
+  "opraying/ffmpeg/AvCodec",
   "moonbitlang/core/encoding/utf8",
 }
+
+import {
+  "opraying/ffmpeg/AvUtil",
+} for "wbtest"
 
 pkgtype(kind: "library")
 

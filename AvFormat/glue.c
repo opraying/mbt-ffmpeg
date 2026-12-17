@@ -1,5 +1,15 @@
 /*
- * AvFormat glue (day-one slice) — probe-only surface.
+ * AvFormat glue — probe + READ surface.
+ *
+ * Not-yet (recorded, deliberately unimplemented in this milestone):
+ *  - Custom AVIOContext / `open_input_from_bytes`: needs an AVIO
+ *    read/seek callback bridge (MoonBit upcalls) plus owner-outlives-
+ *    pointer management for the foreign buffer object — a later
+ *    milestone, not a plain accessor.
+ *  - Muxing/output contexts (`avformat_alloc_output_context2`,
+ *    `avio_open`, `av_write_header`, `av_interleaved_write_frame`,
+ *    `av_write_trailer`): out of scope for the READ milestone; muxing
+ *    additionally needs stream/encoder creation owned by AvCodec.
  *
  * `AVFormatContext*` ownership follows the mbt-linux GObject law:
  * the MoonBit value is a `moonbit_make_external_object` payload holding
@@ -154,4 +164,86 @@ int64_t mbt_avformat_stream_duration(moonbit_value_t obj, int32_t index) {
 int64_t mbt_avformat_duration(moonbit_value_t obj) {
   AVFormatContext *ctx = mbt_unwrap(obj);
   return ctx == NULL ? -1 : ctx->duration;
+}
+
+/*
+ * codecpar->codec_id for stream `index`; -1 (no such valid id) when the
+ * context/stream/codecpar is missing. The overlay bounds-checks first,
+ * so -1 only surfaces for a present-but-unparsed stream.
+ */
+int32_t mbt_avformat_stream_codec_id(moonbit_value_t obj, int32_t index) {
+  AVFormatContext *ctx = mbt_unwrap(obj);
+  if (ctx == NULL || index < 0 || (unsigned)index >= ctx->nb_streams ||
+      ctx->streams[index] == NULL || ctx->streams[index]->codecpar == NULL) {
+    return -1;
+  }
+  return (int32_t)ctx->streams[index]->codecpar->codec_id;
+}
+
+/*
+ * codecpar->codec_type (raw AVMEDIA_TYPE_*) for stream `index`.
+ * -1000 is the internal "no such stream" sentinel only (real media
+ * types are -1..AVMEDIA_TYPE_NB); a genuine AVMEDIA_TYPE_UNKNOWN (-1)
+ * is returned as-is. The overlay bounds-checks first and maps the
+ * sentinel to None.
+ */
+int32_t mbt_avformat_stream_media_type(moonbit_value_t obj, int32_t index) {
+  AVFormatContext *ctx = mbt_unwrap(obj);
+  if (ctx == NULL || index < 0 || (unsigned)index >= ctx->nb_streams ||
+      ctx->streams[index] == NULL || ctx->streams[index]->codecpar == NULL) {
+    return -1000;
+  }
+  return (int32_t)ctx->streams[index]->codecpar->codec_type;
+}
+
+/*
+ * av_find_best_stream with automatic wanted/related selection (-1, -1).
+ * The decoder out-param is requested (per the porting brief) and then
+ * discarded: this accessor returns only the stream index. Note the
+ * libav consequence of a non-NULL decoder_ret: streams with no
+ * registered decoder are ignored, so a present-but-undecodable stream
+ * yields AVERROR_DECODER_NOT_FOUND here.
+ */
+int32_t mbt_avformat_find_best_stream(moonbit_value_t obj,
+                                      int32_t media_type) {
+  AVFormatContext *ctx = mbt_unwrap(obj);
+  if (ctx == NULL) {
+    return -22; /* AVERROR(EINVAL) */
+  }
+  const AVCodec *decoder = NULL;
+  int32_t idx = av_find_best_stream(ctx, (enum AVMediaType)media_type, -1,
+                                    -1, &decoder, 0);
+  (void)decoder;
+  return idx;
+}
+
+/*
+ * av_read_frame into a raw AVPacket allocated by AvCodec's
+ * `mbt_avcodec_packet_new_raw` contract. Returns the raw libav code:
+ * >= 0 success (packet ownership passes to AvCodec's
+ * `mbt_avcodec_wrap_packet`), AVERROR_EOF at end of stream (EOF is a
+ * value, not an error — the overlay maps it to None), < 0 otherwise
+ * (the overlay frees the raw packet and raises FFmpegError).
+ */
+int32_t mbt_avformat_read_frame(moonbit_value_t obj, void *raw_pkt) {
+  AVFormatContext *ctx = mbt_unwrap(obj);
+  if (ctx == NULL || raw_pkt == NULL) {
+    return -22; /* AVERROR(EINVAL) */
+  }
+  return av_read_frame(ctx, (AVPacket *)raw_pkt);
+}
+
+/* AVERROR_EOF as a plain code, so the overlay never hardcodes the tag. */
+int32_t mbt_avformat_eof_code(void) {
+  return AVERROR_EOF;
+}
+
+/*
+ * Free a raw packet that was never wrapped (EOF/error paths in
+ * `read_packet`): the packet data, if any partial frame was read, is
+ * released here and the allocation is gone — no Packet handle is made.
+ */
+void mbt_avformat_free_raw_packet(void *raw_pkt) {
+  AVPacket *pkt = (AVPacket *)raw_pkt;
+  av_packet_free(&pkt);
 }
