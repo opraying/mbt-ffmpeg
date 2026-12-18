@@ -1040,3 +1040,151 @@ void mbt_avutil_hwdevice_close(moonbit_value_t obj) {
     h->ref = NULL;
   }
 }
+
+/* Cross-package HwDeviceContext unwrap contract (consumed by AvCodec/glue.c). */
+void *mbt_avutil_hwdevice_ref(moonbit_value_t obj) {
+  mbt_hwdevice_t *h = (mbt_hwdevice_t *)obj;
+  return h == NULL ? NULL : h->ref;
+}
+
+/* ------------------------------------------------------------------ */
+/* HwFramesContext handle: owning AVBufferRef* (AVHWFramesContext)     */
+/* ------------------------------------------------------------------ */
+
+typedef struct {
+  AVBufferRef *ref;
+} mbt_hwframes_t;
+
+static void mbt_hwframes_finalize(void *p) {
+  mbt_hwframes_t *h = (mbt_hwframes_t *)p;
+  if (h != NULL && h->ref != NULL) {
+    av_buffer_unref(&h->ref);
+    h->ref = NULL;
+  }
+}
+
+moonbit_value_t mbt_avutil_wrap_hwframes(void *raw_ref) {
+  AVBufferRef *ref = (AVBufferRef *)raw_ref;
+  if (ref == NULL) {
+    return NULL;
+  }
+  mbt_hwframes_t *h = (mbt_hwframes_t *)moonbit_make_external_object(
+      mbt_hwframes_finalize, sizeof(mbt_hwframes_t));
+  h->ref = ref;
+  return (moonbit_value_t)h;
+}
+
+void *mbt_avutil_hwframes_ref(moonbit_value_t obj) {
+  mbt_hwframes_t *h = (mbt_hwframes_t *)obj;
+  return h == NULL ? NULL : h->ref;
+}
+
+static AVHWFramesContext *mbt_unwrap_hwframes_ctx(moonbit_value_t obj) {
+  mbt_hwframes_t *h = (mbt_hwframes_t *)obj;
+  if (h == NULL || h->ref == NULL || h->ref->data == NULL) {
+    return NULL;
+  }
+  return (AVHWFramesContext *)h->ref->data;
+}
+
+void *mbt_avutil_hwframes_create(moonbit_value_t dev_obj, int32_t format,
+                                 int32_t sw_format, int32_t width,
+                                 int32_t height, int32_t initial_pool_size,
+                                 void *errbuf) {
+  AVBufferRef *dev_ref = (AVBufferRef *)mbt_avutil_hwdevice_ref(dev_obj);
+  AVBufferRef *fref = NULL;
+  AVHWFramesContext *fctx = NULL;
+  int rc;
+  if (errbuf != NULL && Moonbit_array_length(errbuf) > 0) {
+    ((int32_t *)errbuf)[0] = 0;
+  }
+  if (dev_ref == NULL || format < 0 || sw_format < 0 || width <= 0 ||
+      height <= 0 || initial_pool_size < 0) {
+    if (errbuf != NULL && Moonbit_array_length(errbuf) > 0) {
+      ((int32_t *)errbuf)[0] = AVERROR(EINVAL);
+    }
+    return NULL;
+  }
+  fref = av_hwframe_ctx_alloc(dev_ref);
+  if (fref == NULL) {
+    if (errbuf != NULL && Moonbit_array_length(errbuf) > 0) {
+      ((int32_t *)errbuf)[0] = AVERROR(ENOMEM);
+    }
+    return NULL;
+  }
+  fctx = (AVHWFramesContext *)fref->data;
+  fctx->format = (enum AVPixelFormat)format;
+  fctx->sw_format = (enum AVPixelFormat)sw_format;
+  fctx->width = width;
+  fctx->height = height;
+  fctx->initial_pool_size = initial_pool_size;
+  rc = av_hwframe_ctx_init(fref);
+  if (rc < 0) {
+    av_buffer_unref(&fref);
+    if (errbuf != NULL && Moonbit_array_length(errbuf) > 0) {
+      ((int32_t *)errbuf)[0] = rc;
+    }
+    return NULL;
+  }
+  return mbt_avutil_wrap_hwframes(fref);
+}
+
+int32_t mbt_ffmpeg_hwframes_is_null(void *p) { return p == NULL ? 1 : 0; }
+
+moonbit_value_t mbt_ffmpeg_assume_hwframes(void *p) {
+  return (moonbit_value_t)p;
+}
+
+int32_t mbt_avutil_hwframes_get_buffer(moonbit_value_t frames_obj,
+                                       moonbit_value_t frame_obj) {
+  AVBufferRef *fref = (AVBufferRef *)mbt_avutil_hwframes_ref(frames_obj);
+  AVFrame *frame = (AVFrame *)mbt_avutil_frame_ptr(frame_obj);
+  if (fref == NULL || frame == NULL) {
+    return AVERROR(EINVAL);
+  }
+  return av_hwframe_get_buffer(fref, frame, 0);
+}
+
+int32_t mbt_avutil_hwframes_format(moonbit_value_t obj) {
+  AVHWFramesContext *fctx = mbt_unwrap_hwframes_ctx(obj);
+  return fctx == NULL ? (int32_t)AV_PIX_FMT_NONE : (int32_t)fctx->format;
+}
+
+int32_t mbt_avutil_hwframes_sw_format(moonbit_value_t obj) {
+  AVHWFramesContext *fctx = mbt_unwrap_hwframes_ctx(obj);
+  return fctx == NULL ? (int32_t)AV_PIX_FMT_NONE : (int32_t)fctx->sw_format;
+}
+
+int32_t mbt_avutil_hwframes_width(moonbit_value_t obj) {
+  AVHWFramesContext *fctx = mbt_unwrap_hwframes_ctx(obj);
+  return fctx == NULL ? 0 : fctx->width;
+}
+
+int32_t mbt_avutil_hwframes_height(moonbit_value_t obj) {
+  AVHWFramesContext *fctx = mbt_unwrap_hwframes_ctx(obj);
+  return fctx == NULL ? 0 : fctx->height;
+}
+
+void mbt_avutil_hwframes_close(moonbit_value_t obj) {
+  mbt_hwframes_t *h = (mbt_hwframes_t *)obj;
+  if (h != NULL && h->ref != NULL) {
+    av_buffer_unref(&h->ref);
+    h->ref = NULL;
+  }
+}
+
+int32_t mbt_avutil_frame_hw_transfer_data(moonbit_value_t dst_obj,
+                                          moonbit_value_t src_obj,
+                                          int32_t flags) {
+  AVFrame *dst = (AVFrame *)mbt_avutil_frame_ptr(dst_obj);
+  AVFrame *src = (AVFrame *)mbt_avutil_frame_ptr(src_obj);
+  if (dst == NULL || src == NULL) {
+    return AVERROR(EINVAL);
+  }
+  return av_hwframe_transfer_data(dst, src, flags);
+}
+
+int32_t mbt_avutil_frame_is_hw_frame(moonbit_value_t obj) {
+  AVFrame *f = (AVFrame *)mbt_avutil_frame_ptr(obj);
+  return (f != NULL && f->hw_frames_ctx != NULL) ? 1 : 0;
+}

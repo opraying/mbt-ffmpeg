@@ -580,3 +580,93 @@ test "AvCodec: BitstreamFilter exists, null pass-through, h264_mp4toannexb" {
   pkt.close()
   par.close()
 }
+
+///|
+test "codec context threading and hw contexts" {
+  let enc = match @AvCodec.find_encoder(@AvCodec.AV_CODEC_ID_MPEG4) {
+    Some(c) => c
+    None => abort("mpeg4 encoder must exist")
+  }
+  let ctx = @AvCodec.CodecContext::new(enc)
+  ctx.set_width(64)
+  ctx.set_height(64)
+  ctx.set_pix_fmt(@AvUtil.PIX_FMT_YUV420P)
+  ctx.set_time_base(@AvUtil.Rational::new(1, 25))
+  ctx.set_thread_count(2)
+  assert_eq(ctx.thread_count(), 2)
+  ctx.set_thread_type(@AvCodec.FF_THREAD_FRAME | @AvCodec.FF_THREAD_SLICE)
+  assert_eq(ctx.thread_type(), @AvCodec.FF_THREAD_FRAME | @AvCodec.FF_THREAD_SLICE)
+  assert_true(ctx.hw_frames_ctx() is None)
+
+  let neg_err : @FfmpegRuntime.FFmpegError? = try {
+    ctx.set_thread_count(-1)
+    None
+  } catch {
+    e => Some(e)
+  }
+  match neg_err {
+    Some(e) => assert_eq(e.kind(), @FfmpegRuntime.InvalidArg)
+    None => abort("negative thread_count must fail")
+  }
+
+  ctx.open(enc)
+  let post_open_err : @FfmpegRuntime.FFmpegError? = try {
+    ctx.set_thread_count(4)
+    None
+  } catch {
+    e => Some(e)
+  }
+  match post_open_err {
+    Some(e) => assert_eq(e.kind(), @FfmpegRuntime.InvalidArg)
+    None => abort("set_thread_count after open must fail")
+  }
+  ctx.close()
+  assert_eq(ctx.thread_count(), 0)
+
+  // Test refcounted hw_device_ctx and hw_frames_ctx attachment when VideoToolbox is available.
+  let vt = @AvUtil.hwdevice_find_type_by_name("videotoolbox")
+  let vt_fmt = match @AvUtil.PixelFormat::from_name("videotoolbox_vld") {
+    Some(pf) => pf.to_int()
+    None => @AvUtil.PIX_FMT_NONE
+  }
+  let nv12 = @AvUtil.PIX_FMT_NV12
+  if vt != @AvUtil.HWDEVICE_TYPE_NONE && vt_fmt != @AvUtil.PIX_FMT_NONE && nv12 != @AvUtil.PIX_FMT_NONE {
+    let dev_opt : @AvUtil.HwDeviceContext? = try {
+      Some(@AvUtil.HwDeviceContext::create(vt))
+    } catch {
+      _ => None
+    }
+    match dev_opt {
+      None => ()
+      Some(dev) => {
+        let frames_opt : @AvUtil.HwFramesContext? = try {
+          Some(@AvUtil.HwFramesContext::create(dev, vt_fmt, nv12, 64, 64, initial_pool_size=2))
+        } catch {
+          _ => None
+        }
+        match frames_opt {
+          None => dev.close()
+          Some(frames) => {
+            let ctx2 = @AvCodec.CodecContext::new(enc)
+            ctx2.set_hw_device_ctx(dev)
+            ctx2.set_hw_frames_ctx(frames)
+            // Close original handles early to verify av_buffer_ref keeps ctx2 safe.
+            dev.close()
+            frames.close()
+            match ctx2.hw_frames_ctx() {
+              Some(f2) => {
+                assert_eq(f2.format(), vt_fmt)
+                assert_eq(f2.sw_format(), nv12)
+                assert_eq(f2.width(), 64)
+                assert_eq(f2.height(), 64)
+                f2.close()
+              }
+              None => abort("hw_frames_ctx must return ref-counted handle")
+            }
+            ctx2.close()
+          }
+        }
+      }
+    }
+  }
+}

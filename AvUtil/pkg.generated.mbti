@@ -258,7 +258,9 @@ pub fn Frame::format(Self) -> Int32
 pub fn Frame::get_buffer(Self, Int32) -> Unit raise @FfmpegRuntime.FFmpegError
 pub fn Frame::has_plane(Self, Int32) -> Bool
 pub fn Frame::height(Self) -> Int32
+pub fn Frame::hw_transfer_data(Self, Self, flags? : Int32) -> Unit raise @FfmpegRuntime.FFmpegError
 pub fn Frame::is_closed(Self) -> Bool
+pub fn Frame::is_hw_frame(Self) -> Bool
 pub fn Frame::is_key_frame(Self) -> Bool
 pub fn Frame::is_writable(Self) -> Bool
 pub fn Frame::key_frame(Self) -> Bool
@@ -298,6 +300,15 @@ pub fn Frame::width(Self) -> Int32
 pub type HwDeviceContext
 pub fn HwDeviceContext::close(Self) -> Unit
 pub fn HwDeviceContext::create(Int32, device? : String) -> Self raise @FfmpegRuntime.FFmpegError
+
+pub type HwFramesContext
+pub fn HwFramesContext::close(Self) -> Unit
+pub fn HwFramesContext::create(HwDeviceContext, Int32, Int32, Int32, Int32, initial_pool_size? : Int32) -> Self raise @FfmpegRuntime.FFmpegError
+pub fn HwFramesContext::format(Self) -> Int32
+pub fn HwFramesContext::get_buffer(Self, Frame) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn HwFramesContext::height(Self) -> Int32
+pub fn HwFramesContext::sw_format(Self) -> Int32
+pub fn HwFramesContext::width(Self) -> Int32
 
 #derive(Eq, @debug.Debug)
 pub struct MediaType {

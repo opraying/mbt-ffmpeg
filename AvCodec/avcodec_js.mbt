@@ -322,6 +322,8 @@ pub struct CodecContext {
   priv mut bit_rate : Int64
   priv mut gop_size : Int32
   priv mut max_b_frames : Int32
+  priv mut thread_count : Int32
+  priv mut thread_type : Int32
   priv mut time_base_num : Int64
   priv mut time_base_den : Int64
   priv mut pending_packet : Packet?
@@ -348,6 +350,8 @@ fn empty_context(codec : Codec) -> CodecContext {
     bit_rate: 0L,
     gop_size: 0,
     max_b_frames: 0,
+    thread_count: 0,
+    thread_type: 0,
     time_base_num: 0L,
     time_base_den: 0L,
     pending_packet: None,
@@ -1917,4 +1921,111 @@ pub fn BitstreamFilter::close(self : BitstreamFilter) -> Unit {
   }
   self.handle = 0
   self.closed = true
+}
+
+///|
+pub fn CodecContext::set_thread_count(
+  self : CodecContext,
+  count : Int32,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  require_writable(self)
+  if count < 0 {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  wasm_sync(self, "mbt_wasm_avcodec_set_thread_count", count)
+  self.thread_count = count
+}
+
+///|
+pub fn CodecContext::thread_count(self : CodecContext) -> Int32 {
+  if self.closed {
+    0
+  } else if self.handle > 0 && @FfmpegRuntime.is_wasm_ready() {
+    @FfmpegRuntime.wasm_call1("mbt_wasm_avcodec_thread_count", self.handle)
+  } else {
+    self.thread_count
+  }
+}
+
+///|
+pub fn CodecContext::set_thread_type(
+  self : CodecContext,
+  thread_type : Int32,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  require_writable(self)
+  if thread_type < 0 {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  wasm_sync(self, "mbt_wasm_avcodec_set_thread_type", thread_type)
+  self.thread_type = thread_type
+}
+
+///|
+pub fn CodecContext::thread_type(self : CodecContext) -> Int32 {
+  if self.closed {
+    0
+  } else if self.handle > 0 && @FfmpegRuntime.is_wasm_ready() {
+    @FfmpegRuntime.wasm_call1("mbt_wasm_avcodec_thread_type", self.handle)
+  } else {
+    self.thread_type
+  }
+}
+
+///|
+pub fn CodecContext::set_hw_device_ctx(
+  self : CodecContext,
+  dev : @AvUtil.HwDeviceContext,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  require_writable(self)
+  let dev_h = @AvUtil.wasm_hwdevice_handle(dev)
+  if dev_h <= 0 {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  if self.handle <= 0 || !@FfmpegRuntime.is_wasm_ready() {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_enosys())
+  }
+  @FfmpegRuntime.check(
+    @FfmpegRuntime.wasm_call2(
+      "mbt_wasm_avcodec_set_hw_device_ctx",
+      self.handle,
+      dev_h,
+    ),
+  )
+}
+
+///|
+pub fn CodecContext::set_hw_frames_ctx(
+  self : CodecContext,
+  frames : @AvUtil.HwFramesContext,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  require_writable(self)
+  let frames_h = @AvUtil.wasm_hwframes_handle(frames)
+  if frames_h <= 0 {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  if self.handle <= 0 || !@FfmpegRuntime.is_wasm_ready() {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_enosys())
+  }
+  @FfmpegRuntime.check(
+    @FfmpegRuntime.wasm_call2(
+      "mbt_wasm_avcodec_set_hw_frames_ctx",
+      self.handle,
+      frames_h,
+    ),
+  )
+}
+
+///|
+pub fn CodecContext::hw_frames_ctx(
+  self : CodecContext,
+) -> @AvUtil.HwFramesContext? {
+  if self.closed || self.handle <= 0 || !@FfmpegRuntime.is_wasm_ready() {
+    return None
+  }
+  let h = @FfmpegRuntime.wasm_call1("mbt_wasm_avcodec_hw_frames_ctx", self.handle)
+  if h <= 0 {
+    None
+  } else {
+    Some(@AvUtil.wasm_adopt_hwframes(h))
+  }
 }

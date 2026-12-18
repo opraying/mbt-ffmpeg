@@ -67,6 +67,7 @@
 #include <libavcodec/bsf.h>
 #include <libavcodec/packet.h>
 #include <libavutil/channel_layout.h>
+#include <libavutil/buffer.h>
 #include <libavutil/dict.h>
 #include <libavutil/error.h>
 #include <libavutil/frame.h>
@@ -87,6 +88,9 @@ extern size_t mbt_ffmpeg_bytes_len(moonbit_bytes_t b);
 /* AvUtil cross-package frame contract (AvUtil/glue.c). */
 extern void *mbt_avutil_frame_ptr(moonbit_value_t handle);
 extern void *mbt_avutil_frame_new_raw(void);
+extern void *mbt_avutil_hwdevice_ref(moonbit_value_t handle);
+extern void *mbt_avutil_hwframes_ref(moonbit_value_t handle);
+extern moonbit_value_t mbt_avutil_wrap_hwframes(void *raw_ref);
 
 /* AvUtil Dictionary handle layout (AvUtil/glue.c). */
 typedef struct {
@@ -1247,4 +1251,88 @@ void mbt_avcodec_bsf_close(moonbit_value_t obj) {
     av_bsf_free(&h->ctx);
     h->ctx = NULL;
   }
+}
+
+/* ------------------------------------------------------------------ */
+/* CodecContext threading & hardware acceleration contexts             */
+/* ------------------------------------------------------------------ */
+
+int32_t mbt_avcodec_context_set_thread_count(moonbit_value_t obj,
+                                             int32_t count) {
+  mbt_codec_context_t *h = mbt_unwrap_context_handle(obj);
+  if (!mbt_ctx_writable(h) || count < 0) {
+    return AVERROR(EINVAL);
+  }
+  h->ctx->thread_count = count;
+  return 0;
+}
+
+int32_t mbt_avcodec_context_thread_count(moonbit_value_t obj) {
+  AVCodecContext *ctx = mbt_unwrap_context(obj);
+  return ctx == NULL ? 0 : ctx->thread_count;
+}
+
+int32_t mbt_avcodec_context_set_thread_type(moonbit_value_t obj,
+                                            int32_t thread_type) {
+  mbt_codec_context_t *h = mbt_unwrap_context_handle(obj);
+  if (!mbt_ctx_writable(h) || thread_type < 0) {
+    return AVERROR(EINVAL);
+  }
+  h->ctx->thread_type = thread_type;
+  return 0;
+}
+
+int32_t mbt_avcodec_context_thread_type(moonbit_value_t obj) {
+  AVCodecContext *ctx = mbt_unwrap_context(obj);
+  return ctx == NULL ? 0 : ctx->thread_type;
+}
+
+int32_t mbt_avcodec_context_set_hw_device_ctx(moonbit_value_t obj,
+                                              moonbit_value_t dev_obj) {
+  mbt_codec_context_t *h = mbt_unwrap_context_handle(obj);
+  AVBufferRef *dev_ref =
+      dev_obj == NULL ? NULL : (AVBufferRef *)mbt_avutil_hwdevice_ref(dev_obj);
+  AVBufferRef *ref;
+  if (!mbt_ctx_writable(h) || dev_ref == NULL) {
+    return AVERROR(EINVAL);
+  }
+  ref = av_buffer_ref(dev_ref);
+  if (ref == NULL) {
+    return AVERROR(ENOMEM);
+  }
+  av_buffer_unref(&h->ctx->hw_device_ctx);
+  h->ctx->hw_device_ctx = ref;
+  return 0;
+}
+
+int32_t mbt_avcodec_context_set_hw_frames_ctx(moonbit_value_t obj,
+                                              moonbit_value_t frames_obj) {
+  mbt_codec_context_t *h = mbt_unwrap_context_handle(obj);
+  AVBufferRef *frames_ref =
+      frames_obj == NULL ? NULL
+                         : (AVBufferRef *)mbt_avutil_hwframes_ref(frames_obj);
+  AVBufferRef *ref;
+  if (!mbt_ctx_writable(h) || frames_ref == NULL) {
+    return AVERROR(EINVAL);
+  }
+  ref = av_buffer_ref(frames_ref);
+  if (ref == NULL) {
+    return AVERROR(ENOMEM);
+  }
+  av_buffer_unref(&h->ctx->hw_frames_ctx);
+  h->ctx->hw_frames_ctx = ref;
+  return 0;
+}
+
+void *mbt_avcodec_context_hw_frames_ctx(moonbit_value_t obj) {
+  AVCodecContext *ctx = mbt_unwrap_context(obj);
+  AVBufferRef *ref;
+  if (ctx == NULL || ctx->hw_frames_ctx == NULL) {
+    return NULL;
+  }
+  ref = av_buffer_ref(ctx->hw_frames_ctx);
+  if (ref == NULL) {
+    return NULL;
+  }
+  return mbt_avutil_wrap_hwframes(ref);
 }

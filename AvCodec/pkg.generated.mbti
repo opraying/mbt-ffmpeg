@@ -37,6 +37,10 @@ pub const CHANNEL_LAYOUT_MONO : UInt64 = 4
 
 pub const CHANNEL_LAYOUT_STEREO : UInt64 = 3
 
+pub const FF_THREAD_FRAME : Int32 = 1
+
+pub const FF_THREAD_SLICE : Int32 = 2
+
 pub const SAMPLE_FMT_FLT : Int32 = 3
 
 pub const SAMPLE_FMT_FLTP : Int32 = 8
@@ -128,6 +132,7 @@ pub fn CodecContext::flush_buffers(Self) -> Unit raise @FfmpegRuntime.FFmpegErro
 pub fn CodecContext::from_parameters(Self, CodecParameters) -> Unit raise @FfmpegRuntime.FFmpegError
 pub fn CodecContext::gop_size(Self) -> Int32
 pub fn CodecContext::height(Self) -> Int32
+pub fn CodecContext::hw_frames_ctx(Self) -> @AvUtil.HwFramesContext?
 pub fn CodecContext::is_closed(Self) -> Bool
 pub fn CodecContext::is_open(Self) -> Bool
 pub fn CodecContext::max_b_frames(Self) -> Int32
@@ -153,13 +158,19 @@ pub fn CodecContext::set_channel_layout(Self, UInt64) -> Unit raise @FfmpegRunti
 pub fn CodecContext::set_channels(Self, Int32) -> Unit raise @FfmpegRuntime.FFmpegError
 pub fn CodecContext::set_gop_size(Self, Int32) -> Unit raise @FfmpegRuntime.FFmpegError
 pub fn CodecContext::set_height(Self, Int32) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn CodecContext::set_hw_device_ctx(Self, @AvUtil.HwDeviceContext) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn CodecContext::set_hw_frames_ctx(Self, @AvUtil.HwFramesContext) -> Unit raise @FfmpegRuntime.FFmpegError
 pub fn CodecContext::set_max_b_frames(Self, Int32) -> Unit raise @FfmpegRuntime.FFmpegError
 pub fn CodecContext::set_nb_channels(Self, Int32) -> Unit raise @FfmpegRuntime.FFmpegError
 pub fn CodecContext::set_pix_fmt(Self, Int32) -> Unit raise @FfmpegRuntime.FFmpegError
 pub fn CodecContext::set_sample_fmt(Self, Int32) -> Unit raise @FfmpegRuntime.FFmpegError
 pub fn CodecContext::set_sample_rate(Self, Int32) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn CodecContext::set_thread_count(Self, Int32) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn CodecContext::set_thread_type(Self, Int32) -> Unit raise @FfmpegRuntime.FFmpegError
 pub fn CodecContext::set_time_base(Self, @AvUtil.Rational) -> Unit raise @FfmpegRuntime.FFmpegError
 pub fn CodecContext::set_width(Self, Int32) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn CodecContext::thread_count(Self) -> Int32
+pub fn CodecContext::thread_type(Self) -> Int32
 pub fn CodecContext::time_base(Self) -> @AvUtil.Rational
 pub fn CodecContext::width(Self) -> Int32
 

@@ -563,3 +563,27 @@ test "AvUtil: Frame plane_size and read_plane_into multi-plane YUV420P reuse" {
     None => abort("read_plane_into on closed frame must raise InvalidArg")
   }
 }
+
+///|
+test "frame is_hw_frame and hw_transfer_data errors" {
+  let f = @AvUtil.Frame::new()
+  assert_false(f.is_hw_frame())
+  f.set_width(16)
+  f.set_height(16)
+  f.set_format(@AvUtil.PIX_FMT_YUV420P)
+  f.get_buffer(0)
+  assert_false(f.is_hw_frame())
+
+  let dst = @AvUtil.Frame::new()
+  let xfer_err : @FfmpegRuntime.FFmpegError? = try {
+    @AvUtil.Frame::hw_transfer_data(dst, f)
+    None
+  } catch {
+    e => Some(e)
+  }
+  assert_true(xfer_err is Some(_))
+
+  f.close()
+  dst.close()
+  assert_false(f.is_hw_frame())
+}

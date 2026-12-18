@@ -229,6 +229,22 @@ export const WASM_C_EXPORTS = Object.freeze([
   "mbt_wasm_hwdevice_close",
   "mbt_wasm_handles_reset",
   "mbt_wasm_handles_live",
+  "mbt_wasm_hwframes_create",
+  "mbt_wasm_hwframes_get_buffer",
+  "mbt_wasm_hwframes_format",
+  "mbt_wasm_hwframes_sw_format",
+  "mbt_wasm_hwframes_width",
+  "mbt_wasm_hwframes_height",
+  "mbt_wasm_hwframes_close",
+  "mbt_wasm_frame_hw_transfer_data",
+  "mbt_wasm_frame_is_hw_frame",
+  "mbt_wasm_avcodec_set_thread_count",
+  "mbt_wasm_avcodec_thread_count",
+  "mbt_wasm_avcodec_set_thread_type",
+  "mbt_wasm_avcodec_thread_type",
+  "mbt_wasm_avcodec_set_hw_device_ctx",
+  "mbt_wasm_avcodec_set_hw_frames_ctx",
+  "mbt_wasm_avcodec_hw_frames_ctx",
 ]);
 
 /** Keys FfmpegRuntime/runtime_js.mbt reads on globalThis.__mbt_ffmpeg_wasm. */

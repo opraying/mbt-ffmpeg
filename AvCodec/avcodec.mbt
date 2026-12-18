@@ -205,3 +205,11 @@ pub fn CodecContext::set_nb_channels(
 ) -> Unit raise @FfmpegRuntime.FFmpegError {
   self.set_channels(channels)
 }
+
+///|
+/// Decode/encode more than one frame at once (FF_THREAD_FRAME).
+pub const FF_THREAD_FRAME : Int32 = 1
+
+///|
+/// Decode/encode more than one part of a single frame at once (FF_THREAD_SLICE).
+pub const FF_THREAD_SLICE : Int32 = 2

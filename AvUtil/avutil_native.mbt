@@ -1127,3 +1127,153 @@ pub fn HwDeviceContext::create(
 pub fn HwDeviceContext::close(self : HwDeviceContext) -> Unit {
   mbt_avutil_hwdevice_close(self)
 }
+
+// ------------------------------------------------------------------
+// HwFramesContext: owning AVBufferRef* (AVHWFramesContext)
+// ------------------------------------------------------------------
+
+///|
+/// GC-tracked handle owning an AVBufferRef* (AVHWFramesContext).
+pub type HwFramesContext
+
+///|
+#external
+priv type NullableHwFramesContext
+
+///|
+#borrow(dev, errbuf)
+extern "C" fn mbt_avutil_hwframes_create(
+  dev : HwDeviceContext,
+  format : Int32,
+  sw_format : Int32,
+  width : Int32,
+  height : Int32,
+  initial_pool_size : Int32,
+  errbuf : FixedArray[Int32],
+) -> NullableHwFramesContext = "mbt_avutil_hwframes_create"
+
+///|
+#borrow(p)
+extern "C" fn mbt_ffmpeg_hwframes_is_null(p : NullableHwFramesContext) -> Int32 = "mbt_ffmpeg_hwframes_is_null"
+
+///|
+#borrow(p)
+extern "C" fn mbt_ffmpeg_assume_hwframes(
+  p : NullableHwFramesContext,
+) -> HwFramesContext = "mbt_ffmpeg_assume_hwframes"
+
+///|
+#borrow(frames, frame)
+extern "C" fn mbt_avutil_hwframes_get_buffer(
+  frames : HwFramesContext,
+  frame : Frame,
+) -> Int32 = "mbt_avutil_hwframes_get_buffer"
+
+///|
+#borrow(frames)
+extern "C" fn mbt_avutil_hwframes_format(frames : HwFramesContext) -> Int32 = "mbt_avutil_hwframes_format"
+
+///|
+#borrow(frames)
+extern "C" fn mbt_avutil_hwframes_sw_format(frames : HwFramesContext) -> Int32 = "mbt_avutil_hwframes_sw_format"
+
+///|
+#borrow(frames)
+extern "C" fn mbt_avutil_hwframes_width(frames : HwFramesContext) -> Int32 = "mbt_avutil_hwframes_width"
+
+///|
+#borrow(frames)
+extern "C" fn mbt_avutil_hwframes_height(frames : HwFramesContext) -> Int32 = "mbt_avutil_hwframes_height"
+
+///|
+#borrow(frames)
+extern "C" fn mbt_avutil_hwframes_close(frames : HwFramesContext) -> Unit = "mbt_avutil_hwframes_close"
+
+///|
+#borrow(dst, src)
+extern "C" fn mbt_avutil_frame_hw_transfer_data(
+  dst : Frame,
+  src : Frame,
+  flags : Int32,
+) -> Int32 = "mbt_avutil_frame_hw_transfer_data"
+
+///|
+#borrow(frame)
+extern "C" fn mbt_avutil_frame_is_hw_frame(frame : Frame) -> Int32 = "mbt_avutil_frame_is_hw_frame"
+
+///|
+/// Allocate and initialize an AVHWFramesContext bound to dev.
+pub fn HwFramesContext::create(
+  dev : HwDeviceContext,
+  format : Int32,
+  sw_format : Int32,
+  width : Int32,
+  height : Int32,
+  initial_pool_size~ : Int32 = 0,
+) -> HwFramesContext raise @FfmpegRuntime.FFmpegError {
+  let errbuf : FixedArray[Int32] = FixedArray::make(1, 0)
+  let p = mbt_avutil_hwframes_create(
+    dev, format, sw_format, width, height, initial_pool_size, errbuf,
+  )
+  if mbt_ffmpeg_hwframes_is_null(p) != 0 {
+    let code = errbuf[0]
+    let code = if code == 0 { @FfmpegRuntime.averror_einval() } else { code }
+    raise @FfmpegRuntime.FFmpegError(code~, message=error_message(code))
+  }
+  mbt_ffmpeg_assume_hwframes(p)
+}
+
+///|
+/// Allocate a hardware surface from this pool into frame (av_hwframe_get_buffer).
+pub fn HwFramesContext::get_buffer(
+  self : HwFramesContext,
+  frame : Frame,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(mbt_avutil_hwframes_get_buffer(self, frame))
+}
+
+///|
+/// Hardware pixel format (AVHWFramesContext.format), or PIX_FMT_NONE when closed.
+pub fn HwFramesContext::format(self : HwFramesContext) -> Int32 {
+  mbt_avutil_hwframes_format(self)
+}
+
+///|
+/// Software pixel format (AVHWFramesContext.sw_format), or PIX_FMT_NONE when closed.
+pub fn HwFramesContext::sw_format(self : HwFramesContext) -> Int32 {
+  mbt_avutil_hwframes_sw_format(self)
+}
+
+///|
+/// Frame width (AVHWFramesContext.width), or 0 when closed.
+pub fn HwFramesContext::width(self : HwFramesContext) -> Int32 {
+  mbt_avutil_hwframes_width(self)
+}
+
+///|
+/// Frame height (AVHWFramesContext.height), or 0 when closed.
+pub fn HwFramesContext::height(self : HwFramesContext) -> Int32 {
+  mbt_avutil_hwframes_height(self)
+}
+
+///|
+/// Explicit, idempotent close (av_buffer_unref).
+pub fn HwFramesContext::close(self : HwFramesContext) -> Unit {
+  mbt_avutil_hwframes_close(self)
+}
+
+///|
+/// Transfer frame data between a hardware surface and a software frame (av_hwframe_transfer_data).
+pub fn Frame::hw_transfer_data(
+  dst : Frame,
+  src : Frame,
+  flags~ : Int32 = 0,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(mbt_avutil_frame_hw_transfer_data(dst, src, flags))
+}
+
+///|
+/// Returns true iff frame->hw_frames_ctx != NULL.
+pub fn Frame::is_hw_frame(self : Frame) -> Bool {
+  mbt_avutil_frame_is_hw_frame(self) != 0
+}

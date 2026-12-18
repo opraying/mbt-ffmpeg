@@ -43,6 +43,9 @@ jobs:
       - name: Tree invariants
         run: ./scripts/check-tree.sh
 
+      - name: ABI & Public API Surface Check
+        run: python3 scripts/check-abi.py
+
       - name: Native check & test (0 warnings)
         run: |
           moon check --deny-warn --target native

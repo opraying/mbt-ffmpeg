@@ -755,3 +755,30 @@ test "AvCodec (js): BitstreamFilter null pass-through and h264_mp4toannexb" {
   assert_eq(js_avcodec_leak_count(), 0)
   js_reset_ffmpeg_wasm()
 }
+
+///|
+test "codec context threading js parity" {
+  let codec = match @AvCodec.find_encoder(@AvCodec.AV_CODEC_ID_PCM_S16LE) {
+    Some(c) => c
+    None => abort("pcm_s16le must exist")
+  }
+  let ctx = @AvCodec.CodecContext::new(codec)
+  ctx.set_thread_count(4)
+  assert_eq(ctx.thread_count(), 4)
+  ctx.set_thread_type(@AvCodec.FF_THREAD_FRAME | @AvCodec.FF_THREAD_SLICE)
+  assert_eq(ctx.thread_type(), 3)
+  assert_true(ctx.hw_frames_ctx() is None)
+  let neg : @FfmpegRuntime.FFmpegError? = try {
+    ctx.set_thread_count(-1)
+    None
+  } catch {
+    e => Some(e)
+  }
+  match neg {
+    Some(e) => assert_eq(e.kind(), @FfmpegRuntime.InvalidArg)
+    None => abort("negative thread_count must fail")
+  }
+  ctx.close()
+  assert_eq(ctx.thread_count(), 0)
+  assert_eq(ctx.thread_type(), 0)
+}

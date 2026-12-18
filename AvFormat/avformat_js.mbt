@@ -53,6 +53,22 @@ extern "js" fn js_wasm_call5(
   #| }
 
 ///|
+extern "js" fn js_wasm_call6(
+  name : String,
+  a0 : Int32,
+  a1 : Int32,
+  a2 : Int32,
+  a3 : Int32,
+  a4 : Int32,
+  a5 : Int32,
+) -> Int32 =
+  #| (name, a0, a1, a2, a3, a4, a5) => {
+  #|   const b = globalThis.__mbt_ffmpeg_wasm;
+  #|   if (!b || !b.call) return -38;
+  #|   return b.call(name, a0, a1, a2, a3, a4, a5) | 0;
+  #| }
+
+///|
 extern "js" fn js_wasm_call10(
   name : String,
   a0 : Int32,
@@ -1270,7 +1286,7 @@ fn output_set_metadata_wasm(
   let (kptr, klen) = wasm_alloc_str(key)
   let (vptr, vlen) = wasm_alloc_str(value)
   let rc = if stream {
-    js_wasm_call10(
+    js_wasm_call6(
       "mbt_wasm_fmt_output_set_stream_metadata",
       ctx.handle,
       index,
@@ -1278,10 +1294,6 @@ fn output_set_metadata_wasm(
       klen,
       vptr,
       vlen,
-      0,
-      0,
-      0,
-      0,
     )
   } else {
     @FfmpegRuntime.wasm_call5(

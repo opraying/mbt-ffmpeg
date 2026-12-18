@@ -1585,3 +1585,124 @@ pub fn BitstreamFilter::flush(
 pub fn BitstreamFilter::close(self : BitstreamFilter) -> Unit {
   mbt_avcodec_bsf_close(self)
 }
+
+// ------------------------------------------------------------------
+// CodecContext threading & hardware acceleration contexts
+// ------------------------------------------------------------------
+
+///|
+#external
+priv type NullableHwFramesContext
+
+///|
+#borrow(p)
+extern "C" fn mbt_ffmpeg_hwframes_is_null(p : NullableHwFramesContext) -> Int32 = "mbt_ffmpeg_hwframes_is_null"
+
+///|
+#borrow(p)
+extern "C" fn mbt_ffmpeg_assume_hwframes(
+  p : NullableHwFramesContext,
+) -> @AvUtil.HwFramesContext = "mbt_ffmpeg_assume_hwframes"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avcodec_context_set_thread_count(
+  ctx : CodecContext,
+  count : Int32,
+) -> Int32 = "mbt_avcodec_context_set_thread_count"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avcodec_context_thread_count(ctx : CodecContext) -> Int32 = "mbt_avcodec_context_thread_count"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avcodec_context_set_thread_type(
+  ctx : CodecContext,
+  thread_type : Int32,
+) -> Int32 = "mbt_avcodec_context_set_thread_type"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avcodec_context_thread_type(ctx : CodecContext) -> Int32 = "mbt_avcodec_context_thread_type"
+
+///|
+#borrow(ctx, dev)
+extern "C" fn mbt_avcodec_context_set_hw_device_ctx(
+  ctx : CodecContext,
+  dev : @AvUtil.HwDeviceContext,
+) -> Int32 = "mbt_avcodec_context_set_hw_device_ctx"
+
+///|
+#borrow(ctx, frames)
+extern "C" fn mbt_avcodec_context_set_hw_frames_ctx(
+  ctx : CodecContext,
+  frames : @AvUtil.HwFramesContext,
+) -> Int32 = "mbt_avcodec_context_set_hw_frames_ctx"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avcodec_context_hw_frames_ctx(
+  ctx : CodecContext,
+) -> NullableHwFramesContext = "mbt_avcodec_context_hw_frames_ctx"
+
+///|
+/// Set codec thread_count before open (0 = auto).
+pub fn CodecContext::set_thread_count(
+  self : CodecContext,
+  count : Int32,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(mbt_avcodec_context_set_thread_count(self, count))
+}
+
+///|
+/// Configured thread_count (0 when closed or auto).
+pub fn CodecContext::thread_count(self : CodecContext) -> Int32 {
+  mbt_avcodec_context_thread_count(self)
+}
+
+///|
+/// Set codec thread_type bitmask (FF_THREAD_FRAME / FF_THREAD_SLICE) before open.
+pub fn CodecContext::set_thread_type(
+  self : CodecContext,
+  thread_type : Int32,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(mbt_avcodec_context_set_thread_type(self, thread_type))
+}
+
+///|
+/// Configured thread_type bitmask (0 when closed/unset).
+pub fn CodecContext::thread_type(self : CodecContext) -> Int32 {
+  mbt_avcodec_context_thread_type(self)
+}
+
+///|
+/// Attach an AVHWDeviceContext to this codec context before open (av_buffer_ref).
+pub fn CodecContext::set_hw_device_ctx(
+  self : CodecContext,
+  dev : @AvUtil.HwDeviceContext,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(mbt_avcodec_context_set_hw_device_ctx(self, dev))
+}
+
+///|
+/// Attach an AVHWFramesContext to this codec context before open (av_buffer_ref).
+pub fn CodecContext::set_hw_frames_ctx(
+  self : CodecContext,
+  frames : @AvUtil.HwFramesContext,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(mbt_avcodec_context_set_hw_frames_ctx(self, frames))
+}
+
+///|
+/// Return a new reference (av_buffer_ref) to the attached HwFramesContext, or None.
+pub fn CodecContext::hw_frames_ctx(
+  self : CodecContext,
+) -> @AvUtil.HwFramesContext? {
+  let p = mbt_avcodec_context_hw_frames_ctx(self)
+  if mbt_ffmpeg_hwframes_is_null(p) != 0 {
+    None
+  } else {
+    Some(mbt_ffmpeg_assume_hwframes(p))
+  }
+}

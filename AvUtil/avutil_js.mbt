@@ -1900,3 +1900,193 @@ pub fn wasm_adopt_frame(
   wasm_adopt_frame_into(handle, frame)
   frame
 }
+
+///|
+extern "js" fn js_avutil_call6(
+  name : String,
+  a0 : Int32,
+  a1 : Int32,
+  a2 : Int32,
+  a3 : Int32,
+  a4 : Int32,
+  a5 : Int32,
+) -> Int32 =
+  #| (name, a0, a1, a2, a3, a4, a5) => {
+  #|   const b = globalThis.__mbt_ffmpeg_wasm;
+  #|   if (!b || !b.call) return -38;
+  #|   return b.call(name, a0, a1, a2, a3, a4, a5) | 0;
+  #| }
+
+///|
+pub struct HwFramesContext {
+  priv mut closed : Bool
+  priv mut handle : Int32
+}
+
+///|
+pub fn wasm_hwdevice_handle(dev : HwDeviceContext) -> Int32 {
+  if dev.closed {
+    0
+  } else {
+    dev.handle
+  }
+}
+
+///|
+pub fn wasm_hwframes_handle(frames : HwFramesContext) -> Int32 {
+  if frames.closed {
+    0
+  } else {
+    frames.handle
+  }
+}
+
+///|
+pub fn wasm_adopt_hwframes(handle : Int32) -> HwFramesContext {
+  { closed: handle <= 0, handle }
+}
+
+///|
+pub fn HwFramesContext::create(
+  dev : HwDeviceContext,
+  format : Int32,
+  sw_format : Int32,
+  width : Int32,
+  height : Int32,
+  initial_pool_size~ : Int32 = 0,
+) -> HwFramesContext raise @FfmpegRuntime.FFmpegError {
+  if !@FfmpegRuntime.is_wasm_ready() {
+    raise @FfmpegRuntime.FFmpegError::not_initialized(
+      "AvUtil::HwFramesContext::create",
+    )
+  }
+  if dev.closed || dev.handle <= 0 || format < 0 || sw_format < 0 || width <= 0 ||
+    height <= 0 || initial_pool_size < 0 {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  let rc = js_avutil_call6(
+    "mbt_wasm_hwframes_create",
+    dev.handle,
+    format,
+    sw_format,
+    width,
+    height,
+    initial_pool_size,
+  )
+  if rc <= 0 {
+    let code = if rc < 0 { rc } else { @FfmpegRuntime.averror_enomem() }
+    @FfmpegRuntime.check(code)
+  }
+  { closed: false, handle: rc }
+}
+
+///|
+pub fn HwFramesContext::get_buffer(
+  self : HwFramesContext,
+  frame : Frame,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  if self.closed || self.handle <= 0 || frame.closed {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  if !@FfmpegRuntime.is_wasm_ready() {
+    raise @FfmpegRuntime.FFmpegError::not_initialized(
+      "AvUtil::HwFramesContext::get_buffer",
+    )
+  }
+  let (fh, fresh) = wasm_acquire_dst_frame(frame)
+  let rc = js_avutil_call2("mbt_wasm_hwframes_get_buffer", self.handle, fh)
+  if rc < 0 {
+    if fresh {
+      wasm_frame_close(fh)
+    }
+    @FfmpegRuntime.check(rc)
+  }
+  wasm_adopt_frame_into(fh, frame)
+}
+
+///|
+pub fn HwFramesContext::format(self : HwFramesContext) -> Int32 {
+  if self.closed || self.handle <= 0 || !@FfmpegRuntime.is_wasm_ready() {
+    PIX_FMT_NONE
+  } else {
+    js_avutil_call1("mbt_wasm_hwframes_format", self.handle)
+  }
+}
+
+///|
+pub fn HwFramesContext::sw_format(self : HwFramesContext) -> Int32 {
+  if self.closed || self.handle <= 0 || !@FfmpegRuntime.is_wasm_ready() {
+    PIX_FMT_NONE
+  } else {
+    js_avutil_call1("mbt_wasm_hwframes_sw_format", self.handle)
+  }
+}
+
+///|
+pub fn HwFramesContext::width(self : HwFramesContext) -> Int32 {
+  if self.closed || self.handle <= 0 || !@FfmpegRuntime.is_wasm_ready() {
+    0
+  } else {
+    js_avutil_call1("mbt_wasm_hwframes_width", self.handle)
+  }
+}
+
+///|
+pub fn HwFramesContext::height(self : HwFramesContext) -> Int32 {
+  if self.closed || self.handle <= 0 || !@FfmpegRuntime.is_wasm_ready() {
+    0
+  } else {
+    js_avutil_call1("mbt_wasm_hwframes_height", self.handle)
+  }
+}
+
+///|
+pub fn HwFramesContext::close(self : HwFramesContext) -> Unit {
+  if self.closed {
+    return
+  }
+  if self.handle > 0 && @FfmpegRuntime.is_wasm_ready() {
+    ignore(js_avutil_call1("mbt_wasm_hwframes_close", self.handle))
+  }
+  self.handle = 0
+  self.closed = true
+}
+
+///|
+pub fn Frame::hw_transfer_data(
+  dst : Frame,
+  src : Frame,
+  flags~ : Int32 = 0,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  if dst.closed || src.closed {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  if !@FfmpegRuntime.is_wasm_ready() {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_enosys())
+  }
+  let (src_h, src_fresh) = wasm_borrow_frame(src)
+  let (dst_h, dst_fresh) = wasm_acquire_dst_frame(dst)
+  let rc = js_avutil_call3("mbt_wasm_frame_hw_transfer_data", dst_h, src_h, flags)
+  if src_fresh {
+    wasm_frame_close(src_h)
+  }
+  if rc < 0 {
+    if dst_fresh {
+      wasm_frame_close(dst_h)
+    }
+    @FfmpegRuntime.check(rc)
+  }
+  wasm_adopt_frame_into(dst_h, dst)
+}
+
+///|
+pub fn Frame::is_hw_frame(self : Frame) -> Bool {
+  if self.closed {
+    return false
+  }
+  if self.has_live_wasm() && @FfmpegRuntime.is_wasm_ready() {
+    js_avutil_call1("mbt_wasm_frame_is_hw_frame", self.wasm_handle) != 0
+  } else {
+    false
+  }
+}

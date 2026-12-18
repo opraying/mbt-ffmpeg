@@ -95,7 +95,8 @@ typedef enum {
   MBT_KIND_SWR,
   MBT_KIND_FILTER,
   MBT_KIND_BSF,
-  MBT_KIND_HWDEVICE
+  MBT_KIND_HWDEVICE,
+  MBT_KIND_HWFRAMES
 } mbt_kind;
 
 typedef struct {
@@ -156,6 +157,9 @@ typedef struct {
     struct {
       AVBufferRef *ref;
     } hwdevice;
+    struct {
+      AVBufferRef *ref;
+    } hwframes;
   } u;
 } mbt_slot;
 
@@ -359,6 +363,12 @@ static void mbt_slot_close(mbt_slot *s) {
     if (s->u.hwdevice.ref != NULL) {
       av_buffer_unref(&s->u.hwdevice.ref);
       s->u.hwdevice.ref = NULL;
+    }
+    break;
+  case MBT_KIND_HWFRAMES:
+    if (s->u.hwframes.ref != NULL) {
+      av_buffer_unref(&s->u.hwframes.ref);
+      s->u.hwframes.ref = NULL;
     }
     break;
   case MBT_KIND_NONE:
@@ -3552,4 +3562,226 @@ const char *mbt_wasm_fmt_metadata_get(int32_t handle, const char *key,
   }
   e = av_dict_get(ctx->metadata, kbuf, NULL, 0);
   return mbt_store_str(e == NULL || e->value == NULL ? "" : e->value);
+}
+
+/* ------------------------------------------------------------------ */
+/* HwFramesContext + Frame HW transfer + CodecContext threading / HW   */
+/* ------------------------------------------------------------------ */
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_hwframes_create(int32_t dev_handle, int32_t format,
+                                 int32_t sw_format, int32_t width,
+                                 int32_t height, int32_t initial_pool_size) {
+  mbt_slot *ds = mbt_ht_get(dev_handle, MBT_KIND_HWDEVICE);
+  AVBufferRef *fref = NULL;
+  AVHWFramesContext *fctx = NULL;
+  int rc;
+  int32_t id;
+  if (ds == NULL || ds->u.hwdevice.ref == NULL || format < 0 || sw_format < 0 ||
+      width <= 0 || height <= 0 || initial_pool_size < 0) {
+    return AVERROR(EINVAL);
+  }
+  fref = av_hwframe_ctx_alloc(ds->u.hwdevice.ref);
+  if (fref == NULL) {
+    return AVERROR(ENOMEM);
+  }
+  fctx = (AVHWFramesContext *)fref->data;
+  fctx->format = (enum AVPixelFormat)format;
+  fctx->sw_format = (enum AVPixelFormat)sw_format;
+  fctx->width = width;
+  fctx->height = height;
+  fctx->initial_pool_size = initial_pool_size;
+  rc = av_hwframe_ctx_init(fref);
+  if (rc < 0) {
+    av_buffer_unref(&fref);
+    return rc;
+  }
+  id = mbt_ht_alloc(MBT_KIND_HWFRAMES);
+  if (id == 0) {
+    av_buffer_unref(&fref);
+    return AVERROR(ENOMEM);
+  }
+  g_slots[id].u.hwframes.ref = fref;
+  return id;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_hwframes_get_buffer(int32_t frames_handle,
+                                     int32_t frame_handle) {
+  mbt_slot *fs = mbt_ht_get(frames_handle, MBT_KIND_HWFRAMES);
+  mbt_slot *fr = mbt_ht_get(frame_handle, MBT_KIND_FRAME);
+  if (fs == NULL || fs->u.hwframes.ref == NULL || fr == NULL ||
+      fr->u.frame == NULL) {
+    return AVERROR(EINVAL);
+  }
+  return av_hwframe_get_buffer(fs->u.hwframes.ref, fr->u.frame, 0);
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_hwframes_format(int32_t handle) {
+  mbt_slot *fs = mbt_ht_get(handle, MBT_KIND_HWFRAMES);
+  if (fs == NULL || fs->u.hwframes.ref == NULL ||
+      fs->u.hwframes.ref->data == NULL) {
+    return (int32_t)AV_PIX_FMT_NONE;
+  }
+  return (int32_t)((AVHWFramesContext *)fs->u.hwframes.ref->data)->format;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_hwframes_sw_format(int32_t handle) {
+  mbt_slot *fs = mbt_ht_get(handle, MBT_KIND_HWFRAMES);
+  if (fs == NULL || fs->u.hwframes.ref == NULL ||
+      fs->u.hwframes.ref->data == NULL) {
+    return (int32_t)AV_PIX_FMT_NONE;
+  }
+  return (int32_t)((AVHWFramesContext *)fs->u.hwframes.ref->data)->sw_format;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_hwframes_width(int32_t handle) {
+  mbt_slot *fs = mbt_ht_get(handle, MBT_KIND_HWFRAMES);
+  if (fs == NULL || fs->u.hwframes.ref == NULL ||
+      fs->u.hwframes.ref->data == NULL) {
+    return 0;
+  }
+  return ((AVHWFramesContext *)fs->u.hwframes.ref->data)->width;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_hwframes_height(int32_t handle) {
+  mbt_slot *fs = mbt_ht_get(handle, MBT_KIND_HWFRAMES);
+  if (fs == NULL || fs->u.hwframes.ref == NULL ||
+      fs->u.hwframes.ref->data == NULL) {
+    return 0;
+  }
+  return ((AVHWFramesContext *)fs->u.hwframes.ref->data)->height;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_hwframes_close(int32_t handle) {
+  mbt_slot *fs = mbt_ht_get(handle, MBT_KIND_HWFRAMES);
+  if (fs == NULL) {
+    return 0;
+  }
+  mbt_slot_close(fs);
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_frame_hw_transfer_data(int32_t dst_handle, int32_t src_handle,
+                                        int32_t flags) {
+  mbt_slot *dst = mbt_ht_get(dst_handle, MBT_KIND_FRAME);
+  mbt_slot *src = mbt_ht_get(src_handle, MBT_KIND_FRAME);
+  if (dst == NULL || dst->u.frame == NULL || src == NULL ||
+      src->u.frame == NULL) {
+    return AVERROR(EINVAL);
+  }
+  return av_hwframe_transfer_data(dst->u.frame, src->u.frame, flags);
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_frame_is_hw_frame(int32_t handle) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FRAME);
+  if (s == NULL || s->u.frame == NULL) {
+    return 0;
+  }
+  return s->u.frame->hw_frames_ctx != NULL ? 1 : 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avcodec_set_thread_count(int32_t handle, int32_t count) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_CODEC);
+  if (s == NULL || s->u.codec.ctx == NULL || s->u.codec.opened || count < 0) {
+    return AVERROR(EINVAL);
+  }
+  s->u.codec.ctx->thread_count = count;
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avcodec_thread_count(int32_t handle) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_CODEC);
+  if (s == NULL || s->u.codec.ctx == NULL) {
+    return 0;
+  }
+  return s->u.codec.ctx->thread_count;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avcodec_set_thread_type(int32_t handle, int32_t thread_type) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_CODEC);
+  if (s == NULL || s->u.codec.ctx == NULL || s->u.codec.opened ||
+      thread_type < 0) {
+    return AVERROR(EINVAL);
+  }
+  s->u.codec.ctx->thread_type = thread_type;
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avcodec_thread_type(int32_t handle) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_CODEC);
+  if (s == NULL || s->u.codec.ctx == NULL) {
+    return 0;
+  }
+  return s->u.codec.ctx->thread_type;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avcodec_set_hw_device_ctx(int32_t handle, int32_t dev_handle) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_CODEC);
+  mbt_slot *ds = mbt_ht_get(dev_handle, MBT_KIND_HWDEVICE);
+  AVBufferRef *ref;
+  if (s == NULL || s->u.codec.ctx == NULL || s->u.codec.opened || ds == NULL ||
+      ds->u.hwdevice.ref == NULL) {
+    return AVERROR(EINVAL);
+  }
+  ref = av_buffer_ref(ds->u.hwdevice.ref);
+  if (ref == NULL) {
+    return AVERROR(ENOMEM);
+  }
+  av_buffer_unref(&s->u.codec.ctx->hw_device_ctx);
+  s->u.codec.ctx->hw_device_ctx = ref;
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avcodec_set_hw_frames_ctx(int32_t handle,
+                                           int32_t frames_handle) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_CODEC);
+  mbt_slot *fs = mbt_ht_get(frames_handle, MBT_KIND_HWFRAMES);
+  AVBufferRef *ref;
+  if (s == NULL || s->u.codec.ctx == NULL || s->u.codec.opened || fs == NULL ||
+      fs->u.hwframes.ref == NULL) {
+    return AVERROR(EINVAL);
+  }
+  ref = av_buffer_ref(fs->u.hwframes.ref);
+  if (ref == NULL) {
+    return AVERROR(ENOMEM);
+  }
+  av_buffer_unref(&s->u.codec.ctx->hw_frames_ctx);
+  s->u.codec.ctx->hw_frames_ctx = ref;
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avcodec_hw_frames_ctx(int32_t handle) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_CODEC);
+  AVBufferRef *ref;
+  int32_t id;
+  if (s == NULL || s->u.codec.ctx == NULL ||
+      s->u.codec.ctx->hw_frames_ctx == NULL) {
+    return 0;
+  }
+  ref = av_buffer_ref(s->u.codec.ctx->hw_frames_ctx);
+  if (ref == NULL) {
+    return 0;
+  }
+  id = mbt_ht_alloc(MBT_KIND_HWFRAMES);
+  if (id == 0) {
+    av_buffer_unref(&ref);
+    return 0;
+  }
+  g_slots[id].u.hwframes.ref = ref;
+  return id;
 }
