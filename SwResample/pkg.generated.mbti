@@ -7,21 +7,97 @@ import {
 }
 
 // Values
+pub const CHANNEL_LAYOUT_2POINT1 : UInt64 = 11
+
+pub const CHANNEL_LAYOUT_2_1 : UInt64 = 259
+
+pub const CHANNEL_LAYOUT_2_2 : UInt64 = 1539
+
+pub const CHANNEL_LAYOUT_3POINT1 : UInt64 = 15
+
+pub const CHANNEL_LAYOUT_4POINT0 : UInt64 = 263
+
+pub const CHANNEL_LAYOUT_4POINT1 : UInt64 = 271
+
+pub const CHANNEL_LAYOUT_5POINT0 : UInt64 = 1543
+
+pub const CHANNEL_LAYOUT_5POINT0_BACK : UInt64 = 55
+
+pub const CHANNEL_LAYOUT_5POINT1 : UInt64 = 1551
+
+pub const CHANNEL_LAYOUT_5POINT1_BACK : UInt64 = 63
+
+pub const CHANNEL_LAYOUT_6POINT0 : UInt64 = 1799
+
+pub const CHANNEL_LAYOUT_6POINT1 : UInt64 = 1807
+
+pub const CHANNEL_LAYOUT_7POINT0 : UInt64 = 1591
+
+pub const CHANNEL_LAYOUT_7POINT1 : UInt64 = 1599
+
 pub const CHANNEL_LAYOUT_MONO : UInt64 = 4
 
+pub const CHANNEL_LAYOUT_QUAD : UInt64 = 51
+
 pub const CHANNEL_LAYOUT_STEREO : UInt64 = 3
+
+pub const CHANNEL_LAYOUT_STEREO_DOWNMIX : UInt64 = 1610612736
+
+pub const CHANNEL_LAYOUT_SURROUND : UInt64 = 7
+
+pub const CH_BACK_CENTER : UInt64 = 256
+
+pub const CH_BACK_LEFT : UInt64 = 16
+
+pub const CH_BACK_RIGHT : UInt64 = 32
+
+pub const CH_FRONT_CENTER : UInt64 = 4
+
+pub const CH_FRONT_LEFT : UInt64 = 1
+
+pub const CH_FRONT_LEFT_OF_CENTER : UInt64 = 64
+
+pub const CH_FRONT_RIGHT : UInt64 = 2
+
+pub const CH_FRONT_RIGHT_OF_CENTER : UInt64 = 128
+
+pub const CH_LOW_FREQUENCY : UInt64 = 8
+
+pub const CH_SIDE_LEFT : UInt64 = 512
+
+pub const CH_SIDE_RIGHT : UInt64 = 1024
+
+pub const SAMPLE_FMT_DBL : Int32 = 4
+
+pub const SAMPLE_FMT_DBLP : Int32 = 9
 
 pub const SAMPLE_FMT_FLT : Int32 = 3
 
 pub const SAMPLE_FMT_FLTP : Int32 = 8
 
+pub const SAMPLE_FMT_NB : Int32 = 12
+
 pub const SAMPLE_FMT_NONE : Int32 = -1
 
 pub const SAMPLE_FMT_S16 : Int32 = 1
 
+pub const SAMPLE_FMT_S16P : Int32 = 6
+
 pub const SAMPLE_FMT_S32 : Int32 = 2
 
+pub const SAMPLE_FMT_S32P : Int32 = 7
+
+pub const SAMPLE_FMT_S64 : Int32 = 10
+
+pub const SAMPLE_FMT_S64P : Int32 = 11
+
 pub const SAMPLE_FMT_U8 : Int32 = 0
+
+pub const SAMPLE_FMT_U8P : Int32 = 5
+
+pub fn alloc_audio_frame(Int32, Int32, Int32, UInt64) -> @AvUtil.Frame raise @FfmpegRuntime.FFmpegError
+
+pub fn channel_layout_nb_channels(UInt64) -> Int32
 
 pub fn configuration() -> Bytes
 
@@ -31,7 +107,19 @@ pub fn error_message(Int32) -> String
 
 pub fn open(Params) -> Context raise @FfmpegRuntime.FFmpegError
 
+pub fn pcm_buffer_size(Int32, Int32, Int32) -> Int32
+
 pub fn prepare_audio_frame(@AvUtil.Frame, UInt64) -> Unit raise @FfmpegRuntime.FFmpegError
+
+pub fn sample_fmt_bytes_per_sample(Int32) -> Int32
+
+pub fn sample_fmt_is_planar(Int32) -> Bool
+
+pub fn sample_fmt_name(Int32) -> String
+
+pub fn sample_fmt_packed(Int32) -> Int32
+
+pub fn sample_fmt_planar(Int32) -> Int32
 
 pub fn version_major() -> UInt32
 
@@ -45,10 +133,14 @@ pub fn version_minor() -> UInt32
 pub type Context
 pub fn Context::close(Self) -> Unit
 pub fn Context::convert(Self, @AvUtil.Frame) -> @AvUtil.Frame? raise @FfmpegRuntime.FFmpegError
+pub fn Context::convert_bytes(Self, Bytes, Int32) -> Bytes raise @FfmpegRuntime.FFmpegError
+pub fn Context::convert_frame(Self, @AvUtil.Frame, @AvUtil.Frame) -> Unit raise @FfmpegRuntime.FFmpegError
 pub fn Context::estimate_out_samples(Self, Int32) -> Int32 raise @FfmpegRuntime.FFmpegError
-pub fn Context::flush(Self) -> @AvUtil.Frame? raise @FfmpegRuntime.FFmpegError
+pub fn Context::flush(Self, @AvUtil.Frame) -> Unit raise @FfmpegRuntime.FFmpegError
 pub fn Context::get_delay(Self, Int64) -> Int64
 pub fn Context::get_out_samples(Self, Int32) -> Int32 raise @FfmpegRuntime.FFmpegError
+pub fn Context::is_initialized(Self) -> Bool
+pub fn Context::open(Params) -> Self raise @FfmpegRuntime.FFmpegError
 
 pub struct Params {
   in_layout : UInt64
