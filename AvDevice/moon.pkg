@@ -1,0 +1,21 @@
+// libavdevice facade (native + js). Link flags come from scripts/prebuild.mbtx
+// (generated/AvDevice/link.json); include flags from ${build.FFMPEG_STUB_CC_FLAGS}.
+import {
+  "opraying/ffmpeg/FfmpegRuntime",
+  "moonbitlang/core/encoding/utf8",
+}
+
+pkgtype(kind: "library")
+
+supported_targets = "native+js"
+
+options(
+  "native-stub": [ "glue.c" ],
+  link: { "native": { "stub-cc-flags": "${build.FFMPEG_STUB_CC_FLAGS}" } },
+  targets: {
+    "avdevice_native.mbt": [ "native" ],
+    "avdevice_js.mbt": [ "js" ],
+    "avdevice_test.mbt": [ "native" ],
+    "avdevice_js_test.mbt": [ "js" ],
+  },
+)

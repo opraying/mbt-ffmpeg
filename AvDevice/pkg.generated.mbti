@@ -1,0 +1,51 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/ffmpeg/AvDevice"
+
+// Values
+pub const FLAG_NOFILE : Int32 = 1
+
+pub fn configuration() -> Bytes
+
+pub fn configuration_string() -> String
+
+pub fn error_message(Int32) -> String
+
+pub fn find_input_device(String) -> DeviceInfo?
+
+pub fn find_output_device(String) -> DeviceInfo?
+
+pub fn input_audio_devices() -> Array[DeviceInfo]
+
+pub fn input_video_devices() -> Array[DeviceInfo]
+
+pub fn license() -> Bytes
+
+pub fn license_string() -> String
+
+pub fn output_audio_devices() -> Array[DeviceInfo]
+
+pub fn output_video_devices() -> Array[DeviceInfo]
+
+pub fn register_all() -> Unit
+
+pub fn version() -> UInt32
+
+pub fn version_major() -> UInt32
+
+pub fn version_micro() -> UInt32
+
+pub fn version_minor() -> UInt32
+
+// Errors
+
+// Types and methods
+pub struct DeviceInfo {
+  // private fields
+}
+pub fn DeviceInfo::flags(Self) -> Int32
+pub fn DeviceInfo::long_name(Self) -> String
+pub fn DeviceInfo::name(Self) -> String
+
+// Type aliases
+
+// Traits
