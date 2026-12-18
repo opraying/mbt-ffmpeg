@@ -17,9 +17,48 @@ extern "C" fn mbt_avutil_rescale_q(
 ) -> Int64 = "mbt_avutil_rescale_q"
 
 ///|
+extern "C" fn mbt_avutil_license_bytes() -> Bytes = "mbt_avutil_license_bytes"
+
+///|
 /// The --prefix/configure string FFmpeg was built with, as UTF-8 bytes.
 pub fn configuration() -> Bytes {
   mbt_avutil_configuration_bytes()
+}
+
+///|
+/// libavutil license string as UTF-8 bytes.
+pub fn license() -> Bytes {
+  mbt_avutil_license_bytes()
+}
+
+///|
+fn avutil_strerror_live(_code : Int32) -> String {
+  ""
+}
+
+///|
+fn pix_fmt_from_name_live(_name : String) -> Int32? {
+  None
+}
+
+///|
+fn pix_fmt_name_live(_code : Int32) -> String {
+  ""
+}
+
+///|
+fn sample_fmt_from_name_live(_name : String) -> Int32? {
+  None
+}
+
+///|
+fn sample_fmt_name_live(_code : Int32) -> String {
+  ""
+}
+
+///|
+fn sample_fmt_bytes_live(_code : Int32) -> Int32? {
+  None
 }
 
 ///|

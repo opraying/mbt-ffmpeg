@@ -159,6 +159,10 @@ pub fn error_message(Int32) -> String
 
 pub fn get_level() -> Int32
 
+pub fn license() -> Bytes
+
+pub fn license_string() -> String
+
 pub fn media_type_string(Int32) -> String
 
 pub fn rescale_from_microseconds(Int64, Int64, Int64) -> Int64
@@ -174,6 +178,8 @@ pub fn sample_buffer_size(Int32, Int32, Int32) -> Int32
 pub fn set_level(Int32) -> Unit
 
 pub fn time_base_q() -> Rational
+
+pub fn version() -> UInt32
 
 pub fn version_major() -> UInt32
 

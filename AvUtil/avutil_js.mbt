@@ -1,14 +1,66 @@
 ///|
 // JS/Wasm backend for opraying/ffmpeg/AvUtil.
 //
-// Pure types (Rational, rescale_q, Dictionary) and in-memory Frame buffers
-// work directly on JS; when globalThis.__mbt_ffmpeg_wasm is initialized,
-// version/configuration queries delegate to the Wasm libavutil exports.
+// Pure types (Rational, Dictionary, Frame, AudioFifo) work directly on JS
+// without Wasm. When `globalThis.__mbt_ffmpeg_wasm.ready` is true, version
+// / configuration / license / strerror and pixel/sample format lookups
+// dispatch through the `mbt_wasm_avutil_*` C-ABI exports. Temporary
+// `allocBytes` buffers are always `free`d.
+
+///|
+extern "js" fn js_avutil_call0(name : String) -> Int32 =
+  #| (name) => {
+  #|   const b = globalThis.__mbt_ffmpeg_wasm;
+  #|   if (!b || !b.ready || typeof b.call !== "function") return -1347179086;
+  #|   try { return b.call(name) | 0; }
+  #|   catch { return -1347179086; }
+  #| }
+
+///|
+extern "js" fn js_avutil_call1(name : String, a0 : Int32) -> Int32 =
+  #| (name, a0) => {
+  #|   const b = globalThis.__mbt_ffmpeg_wasm;
+  #|   if (!b || !b.ready || typeof b.call !== "function") return -1347179086;
+  #|   try { return b.call(name, a0 | 0) | 0; }
+  #|   catch { return -1347179086; }
+  #| }
+
+///|
+extern "js" fn js_avutil_call2(name : String, a0 : Int32, a1 : Int32) -> Int32 =
+  #| (name, a0, a1) => {
+  #|   const b = globalThis.__mbt_ffmpeg_wasm;
+  #|   if (!b || !b.ready || typeof b.call !== "function") return -1347179086;
+  #|   try { return b.call(name, a0 | 0, a1 | 0) | 0; }
+  #|   catch { return -1347179086; }
+  #| }
+
+///|
+extern "js" fn js_avutil_call_string0(name : String) -> String =
+  #| (name) => {
+  #|   const b = globalThis.__mbt_ffmpeg_wasm;
+  #|   if (!b || !b.ready || typeof b.callString !== "function") return "";
+  #|   try { return String(b.callString(name)); }
+  #|   catch { return ""; }
+  #| }
+
+///|
+extern "js" fn js_avutil_call_string1(name : String, a0 : Int32) -> String =
+  #| (name, a0) => {
+  #|   const b = globalThis.__mbt_ffmpeg_wasm;
+  #|   if (!b || !b.ready || typeof b.callString !== "function") return "";
+  #|   try { return String(b.callString(name, a0 | 0)); }
+  #|   catch { return ""; }
+  #| }
 
 ///|
 fn avutil_version() -> UInt32 {
   if @FfmpegRuntime.is_wasm_ready() {
-    @FfmpegRuntime.wasm_call0("mbt_wasm_avutil_version").reinterpret_as_uint()
+    let v = js_avutil_call0("mbt_wasm_avutil_version")
+    if v == @FfmpegRuntime.AVERROR_NOT_INITIALIZED {
+      0U
+    } else {
+      v.reinterpret_as_uint()
+    }
   } else {
     0U
   }
@@ -19,12 +71,115 @@ fn avutil_version() -> UInt32 {
 /// descriptive placeholder).
 pub fn configuration() -> Bytes {
   if @FfmpegRuntime.is_wasm_ready() {
-    let s = @FfmpegRuntime.wasm_call_string0("mbt_wasm_avutil_configuration")
+    let s = js_avutil_call_string0("mbt_wasm_avutil_configuration")
     if !s.is_empty() {
       return @utf8.encode(s)
     }
   }
   @utf8.encode("js-wasm (uninitialized)")
+}
+
+///|
+/// libavutil license string (from Wasm when initialized).
+pub fn license() -> Bytes {
+  if @FfmpegRuntime.is_wasm_ready() {
+    let s = js_avutil_call_string0("mbt_wasm_avutil_license")
+    if !s.is_empty() {
+      return @utf8.encode(s)
+    }
+  }
+  @utf8.encode("js-wasm (uninitialized)")
+}
+
+///|
+fn avutil_strerror_live(code : Int32) -> String {
+  if @FfmpegRuntime.is_wasm_ready() {
+    js_avutil_call_string1("mbt_wasm_strerror", code)
+  } else {
+    ""
+  }
+}
+
+///|
+fn with_name_bytes(name : String, f : (Int32, Int32) -> Int32) -> Int32? {
+  if !@FfmpegRuntime.is_wasm_ready() {
+    return None
+  }
+  let encoded = @utf8.encode(name)
+  if encoded.length() == 0 {
+    return Some(f(0, 0))
+  }
+  let ptr = @FfmpegRuntime.wasm_alloc_bytes(encoded)
+  if ptr == 0 {
+    return None
+  }
+  let rc = f(ptr, encoded.length())
+  @FfmpegRuntime.wasm_free(ptr)
+  Some(rc)
+}
+
+///|
+fn pix_fmt_from_name_live(name : String) -> Int32? {
+  match
+    with_name_bytes(name, fn(ptr, len) {
+      js_avutil_call2("mbt_wasm_pix_fmt_from_name", ptr, len)
+    }) {
+    Some(code) =>
+      if code == @FfmpegRuntime.AVERROR_NOT_INITIALIZED {
+        None
+      } else {
+        Some(code)
+      }
+    None => None
+  }
+}
+
+///|
+fn pix_fmt_name_live(code : Int32) -> String {
+  if @FfmpegRuntime.is_wasm_ready() {
+    js_avutil_call_string1("mbt_wasm_pix_fmt_name", code)
+  } else {
+    ""
+  }
+}
+
+///|
+fn sample_fmt_from_name_live(name : String) -> Int32? {
+  match
+    with_name_bytes(name, fn(ptr, len) {
+      js_avutil_call2("mbt_wasm_sample_fmt_from_name", ptr, len)
+    }) {
+    Some(code) =>
+      if code == @FfmpegRuntime.AVERROR_NOT_INITIALIZED {
+        None
+      } else {
+        Some(code)
+      }
+    None => None
+  }
+}
+
+///|
+fn sample_fmt_name_live(code : Int32) -> String {
+  if @FfmpegRuntime.is_wasm_ready() {
+    js_avutil_call_string1("mbt_wasm_sample_fmt_name", code)
+  } else {
+    ""
+  }
+}
+
+///|
+fn sample_fmt_bytes_live(code : Int32) -> Int32? {
+  if @FfmpegRuntime.is_wasm_ready() {
+    let n = js_avutil_call1("mbt_wasm_bytes_per_sample", code)
+    if n == @FfmpegRuntime.AVERROR_NOT_INITIALIZED {
+      None
+    } else {
+      Some(n)
+    }
+  } else {
+    None
+  }
 }
 
 ///|

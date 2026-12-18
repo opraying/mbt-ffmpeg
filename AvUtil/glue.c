@@ -55,6 +55,10 @@ moonbit_bytes_t mbt_avutil_configuration_bytes(void) {
   return mbt_ffmpeg_copy_cstring(avutil_configuration());
 }
 
+moonbit_bytes_t mbt_avutil_license_bytes(void) {
+  return mbt_ffmpeg_copy_cstring(avutil_license());
+}
+
 int64_t mbt_avutil_rescale_q(int64_t a, int64_t b_num, int64_t b_den,
                              int64_t c_num, int64_t c_den) {
   AVRational b = { (int)b_num, (int)b_den };
