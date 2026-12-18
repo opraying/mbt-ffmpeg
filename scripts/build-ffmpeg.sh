@@ -57,7 +57,7 @@ done
 
 JOBS="$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 4)"
 WORK_DIR="${REPO_ROOT}/scratchpad/ffmpeg-build-${TARGET}"
-OUT_PREFIX="${REPO_ROOT}/vendor/${TARGET}"
+OUT_PREFIX="${FFMPEG_PREFIX:-${REPO_ROOT}/vendor/${TARGET}}"
 mkdir -p "${WORK_DIR}" "${OUT_PREFIX}"
 
 ensure_ffmpeg_src() {
@@ -176,10 +176,11 @@ build_ios() {
     --target-os=darwin
     --cc="${cc}"
     --sysroot="${sdk}"
-    --extra-cflags="-arch arm64 ${min_flag} -isysroot ${sdk} -fembed-bitcode-marker"
+    --extra-cflags="-arch arm64 ${min_flag} -isysroot ${sdk}"
     --extra-ldflags="-arch arm64 ${min_flag} -isysroot ${sdk}"
     --enable-videotoolbox
     --enable-audiotoolbox
+    --disable-outdev=audiotoolbox
     --enable-neon
     --disable-iconv
   )
@@ -242,11 +243,23 @@ build_wasm() {
     --disable-asm
     --disable-pthreads
     --disable-network
+    --disable-sdl2
     --disable-stripping
     --extra-cflags="-O2 -sUSE_ZLIB=1"
   )
   (cd "${WORK_DIR}" && emconfigure "${FFMPEG_SRC}/configure" "${COMMON_LGPL_FLAGS[@]}" "${extra[@]}" && emmake make -j"${JOBS}" && emmake make install)
 
+  local exported_functions
+  exported_functions="$(python3 - "${REPO_ROOT}/wasm/bridge.mjs" <<'PY'
+import json, re, sys
+src = open(sys.argv[1], encoding="utf-8").read()
+m = re.search(r"export const WASM_C_EXPORTS = Object\.freeze\(\[([\s\S]*?)\]\);", src)
+if not m:
+    raise SystemExit("WASM_C_EXPORTS not found in wasm/bridge.mjs")
+names = ["_" + x for x in re.findall(r'"(mbt_wasm_[a-zA-Z0-9_]+)"', m.group(1))]
+print(json.dumps(names))
+PY
+)"
   echo "Linking wasm/mbt_ffmpeg_wasm.c -> ${OUT_PREFIX}/mbt_ffmpeg.mjs + mbt_ffmpeg.wasm..."
   emcc -O2 \
     -I"${OUT_PREFIX}/include" \
@@ -258,12 +271,13 @@ build_wasm() {
     "${OUT_PREFIX}/lib/libswscale.a" \
     "${OUT_PREFIX}/lib/libswresample.a" \
     "${OUT_PREFIX}/lib/libavutil.a" \
+    -sUSE_ZLIB=1 \
     -sMODULARIZE=1 \
     -sEXPORT_ES6=1 \
     -sALLOW_MEMORY_GROWTH=1 \
     -sENVIRONMENT=web,worker,node \
     -sEXPORTED_RUNTIME_METHODS='["UTF8ToString","stringToUTF8","HEAPU8"]' \
-    -sEXPORTED_FUNCTIONS='["_mbt_wasm_malloc","_mbt_wasm_free","_mbt_wasm_error_message","_mbt_wasm_avutil_version","_mbt_wasm_avutil_configuration","_mbt_wasm_avcodec_version","_mbt_wasm_avcodec_find_decoder","_mbt_wasm_avcodec_find_decoder_by_name","_mbt_wasm_avformat_version","_mbt_wasm_swscale_version","_mbt_wasm_swresample_version","_mbt_wasm_probe_buffer"]' \
+    -sEXPORTED_FUNCTIONS="${exported_functions}" \
     -o "${OUT_PREFIX}/mbt_ffmpeg.mjs"
   write_manifest "${extra[*]}"
 }
@@ -277,12 +291,36 @@ windows_toolchain() {
     local wrap="${WORK_DIR}/zig-cc.sh"
     cat > "${wrap}" <<EOF
 #!/bin/sh
+# Filter GNU-ld-only flags that zig cc's LLD driver rejects on mingw32 targets.
+first=1
+for a in "\$@"; do
+  if [ "\$first" -eq 1 ]; then
+    set --
+    first=0
+  fi
+  case "\$a" in
+    -Wl,--pic-executable*|--pic-executable|-Wl,--image-base,*) continue ;;
+  esac
+  set -- "\$@" "\$a"
+done
 exec zig cc -target ${zig_target} "\$@"
 EOF
     chmod +x "${wrap}"
+    local ar_wrap="${WORK_DIR}/zig-ar.sh"
+    cat > "${ar_wrap}" <<'EOF'
+#!/bin/sh
+exec zig ar "$@"
+EOF
+    chmod +x "${ar_wrap}"
+    local ranlib_wrap="${WORK_DIR}/zig-ranlib.sh"
+    cat > "${ranlib_wrap}" <<'EOF'
+#!/bin/sh
+exec zig ranlib "$@"
+EOF
+    chmod +x "${ranlib_wrap}"
     cc="${wrap}"
-    ar="zig ar"
-    ranlib="zig ranlib"
+    ar="${ar_wrap}"
+    ranlib="${ranlib_wrap}"
   elif command -v "${mingw_cc}" >/dev/null 2>&1; then
     cc="${mingw_cc}"
     local prefix="${mingw_cc%-gcc}"
@@ -320,8 +358,13 @@ build_windows() {
     --disable-inline-asm
     --disable-asm
     --disable-iconv
+    --disable-pthreads
+    --disable-schannel
+    --disable-mediafoundation
+    --disable-d3d11va
+    --disable-d3d12va
+    --disable-dxva2
     --extra-cflags="-O2 ${extra_cflags}"
-    --extra-ldflags="-static"
     --extra-libs="-lws2_32 -lbcrypt -lsecur32 -lole32 -luuid -luser32 -ladvapi32 -lshell32 -lgdi32"
   )
   (cd "${WORK_DIR}" && "${FFMPEG_SRC}/configure" "${COMMON_LGPL_FLAGS[@]}" "${extra[@]}" && make -j"${JOBS}" && make install)

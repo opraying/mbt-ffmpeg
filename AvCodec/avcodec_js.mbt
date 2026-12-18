@@ -1113,6 +1113,11 @@ fn wasm_upload_frame(
       frame.sample_rate(),
     ),
   )
+  if frame.channels() > 0 {
+    ignore(
+      @FfmpegRuntime.wasm_call2("mbt_wasm_frame_set_channels", h, frame.channels()),
+    )
+  }
   let needs_buf = (frame.width() > 0 && frame.height() > 0) ||
     frame.nb_samples() > 0
   if needs_buf {
@@ -1162,17 +1167,26 @@ fn wasm_download_frame(
   let fmt = @FfmpegRuntime.wasm_call1("mbt_wasm_frame_format", h)
   let ns = @FfmpegRuntime.wasm_call1("mbt_wasm_frame_nb_samples", h)
   let sr = @FfmpegRuntime.wasm_call1("mbt_wasm_frame_sample_rate", h)
+  let ch = @FfmpegRuntime.wasm_call1("mbt_wasm_frame_channels", h)
   frame.set_width(w)
   frame.set_height(ht)
   frame.set_format(fmt)
   frame.set_nb_samples(ns)
   frame.set_sample_rate(sr)
+  if ch > 0 {
+    frame.set_channels(ch)
+  }
   if (w > 0 && ht > 0 && fmt != @AvUtil.PIX_FMT_NONE) || ns > 0 {
     frame.get_buffer(0)
   }
   for i in 0..<8 {
     if @FfmpegRuntime.wasm_call2("mbt_wasm_frame_has_plane", h, i) != 0 {
-      let n = @FfmpegRuntime.wasm_call2("mbt_wasm_frame_plane_size", h, i)
+      let raw_n = @FfmpegRuntime.wasm_call2("mbt_wasm_frame_plane_size", h, i)
+      let cap = match frame.plane_bytes(i, 2147483647) {
+        Some(existing) => existing.length()
+        None => 0
+      }
+      let n = if cap > 0 && raw_n > cap { cap } else { raw_n }
       if n > 0 {
         let scratch = Bytes::make(n.to_int(), b'\x00')
         let ptr = @FfmpegRuntime.wasm_alloc_bytes(scratch)
@@ -1480,6 +1494,9 @@ pub fn CodecContext::prepare_frame(
     }
     frame.set_format(self.sample_fmt)
     frame.set_sample_rate(self.sample_rate)
+    if self.channels > 0 {
+      frame.set_channels(self.channels)
+    }
     if nb_samples > 0 {
       frame.set_nb_samples(nb_samples)
     }

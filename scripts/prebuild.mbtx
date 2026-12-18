@@ -183,8 +183,8 @@ fn avfilter_link_doc() -> LinkDoc {
       "avfilter", "avformat", "avcodec", "swscale", "swresample", "avutil",
     ],
     apple_frameworks: [
-      "VideoToolbox", "AudioToolbox", "CoreMedia", "CoreVideo", "Security",
-      "Foundation", "CoreFoundation",
+      "VideoToolbox", "AudioToolbox", "CoreMedia", "CoreVideo", "Metal",
+      "Security", "Foundation", "CoreFoundation",
     ],
     android_libs: ["z", "m"],
   }
@@ -209,7 +209,7 @@ fn avdevice_link_doc() -> LinkDoc {
   {
     pkg: "AvDevice",
     pkg_config: ["libavdevice", "libavformat", "libavcodec", "libavutil"],
-    static_libs: ["avdevice", "avformat", "avcodec", "avutil"],
+    static_libs: ["avdevice", "avformat", "avcodec", "swresample", "avutil"],
     apple_frameworks: [
       "AVFoundation", "CoreAudio", "CoreGraphics", "VideoToolbox",
       "AudioToolbox", "CoreMedia", "CoreVideo", "Security", "Foundation",

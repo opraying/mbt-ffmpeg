@@ -555,6 +555,18 @@ int32_t mbt_wasm_error_eof(void) { return AVERROR_EOF; }
 EMSCRIPTEN_KEEPALIVE
 int32_t mbt_wasm_error_eagain(void) { return AVERROR(EAGAIN); }
 
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_error_einval(void) { return AVERROR(EINVAL); }
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_error_enomem(void) { return AVERROR(ENOMEM); }
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_error_enoent(void) { return AVERROR(ENOENT); }
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_error_enosys(void) { return AVERROR(ENOSYS); }
+
 /* ------------------------------------------------------------------ */
 /* AvUtil                                                              */
 /* ------------------------------------------------------------------ */
@@ -703,6 +715,12 @@ int32_t mbt_wasm_frame_sample_rate(int32_t handle) {
 }
 
 EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_frame_channels(int32_t handle) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FRAME);
+  return (s == NULL || s->u.frame == NULL) ? 0 : s->u.frame->ch_layout.nb_channels;
+}
+
+EMSCRIPTEN_KEEPALIVE
 int32_t mbt_wasm_frame_set_width(int32_t handle, int32_t v) {
   mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FRAME);
   if (s == NULL || s->u.frame == NULL) {
@@ -749,6 +767,17 @@ int32_t mbt_wasm_frame_set_sample_rate(int32_t handle, int32_t v) {
     return AVERROR(EINVAL);
   }
   s->u.frame->sample_rate = v;
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_frame_set_channels(int32_t handle, int32_t channels) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FRAME);
+  if (s == NULL || s->u.frame == NULL || channels <= 0) {
+    return AVERROR(EINVAL);
+  }
+  av_channel_layout_uninit(&s->u.frame->ch_layout);
+  av_channel_layout_default(&s->u.frame->ch_layout, channels);
   return 0;
 }
 

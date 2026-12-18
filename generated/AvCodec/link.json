@@ -6,6 +6,7 @@
   ],
   "static_libs": [
     "avcodec",
+    "swresample",
     "avutil"
   ],
   "apple_frameworks": [

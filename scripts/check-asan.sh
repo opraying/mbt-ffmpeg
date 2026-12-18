@@ -197,8 +197,12 @@ else
 fi
 if [ -x scratchpad/asan-probe ]; then
   echo "check-asan: compiling C-ABI harness with AddressSanitizer (${CC})"
-  # LeakSanitizer is part of ASan on Linux; detect_leaks=1 is a no-op on Darwin.
-  export ASAN_OPTIONS="${ASAN_OPTIONS:-detect_leaks=1:halt_on_error=1:abort_on_error=1}"
+  # LeakSanitizer is supported on Linux; Darwin arm64 aborts on detect_leaks=1.
+  if [ "$(uname -s)" = "Linux" ]; then
+    export ASAN_OPTIONS="${ASAN_OPTIONS:-detect_leaks=1:halt_on_error=1:abort_on_error=1}"
+  else
+    export ASAN_OPTIONS="${ASAN_OPTIONS:-detect_leaks=0:halt_on_error=1:abort_on_error=1}"
+  fi
   "${CC}" ${SAN_FLAGS} -Wall -Wextra -Werror \
     -o "${HARNESS_BIN}" \
     "${HARNESS_C}" wasm/mbt_ffmpeg_wasm.c \

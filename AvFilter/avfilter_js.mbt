@@ -654,6 +654,15 @@ fn upload_frame(
       frame.sample_rate(),
     ),
   )
+  if frame.channels() > 0 {
+    ignore(
+      @FfmpegRuntime.wasm_call2(
+        "mbt_wasm_frame_set_channels",
+        id,
+        frame.channels(),
+      ),
+    )
+  }
   let needs_buf = (frame.width() > 0 && frame.height() > 0) ||
     frame.nb_samples() > 0
   if needs_buf {
@@ -706,11 +715,15 @@ fn download_into(
   let fmt = @FfmpegRuntime.wasm_call1("mbt_wasm_frame_format", handle)
   let ns = @FfmpegRuntime.wasm_call1("mbt_wasm_frame_nb_samples", handle)
   let sr = @FfmpegRuntime.wasm_call1("mbt_wasm_frame_sample_rate", handle)
+  let ch = @FfmpegRuntime.wasm_call1("mbt_wasm_frame_channels", handle)
   dst.set_width(w)
   dst.set_height(h)
   dst.set_format(fmt)
   dst.set_nb_samples(ns)
   dst.set_sample_rate(sr)
+  if ch > 0 {
+    dst.set_channels(ch)
+  }
   if (w > 0 && h > 0 && fmt != @AvUtil.PIX_FMT_NONE) || ns > 0 {
     dst.get_buffer(0)
   }

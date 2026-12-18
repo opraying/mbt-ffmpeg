@@ -21,6 +21,7 @@
     "AudioToolbox",
     "CoreMedia",
     "CoreVideo",
+    "Metal",
     "Security",
     "Foundation",
     "CoreFoundation"

@@ -100,28 +100,41 @@ fn runtime_averror_eof() -> Int32 {
 }
 
 ///|
+extern "js" fn js_wasm_error_code(name : String, fallback : Int32) -> Int32 =
+  #| (name, fallback) => {
+  #|   const b = globalThis.__mbt_ffmpeg_wasm;
+  #|   if (b && b.ready && typeof b.call === "function") {
+  #|     try {
+  #|       const v = b.call(name) | 0;
+  #|       if (v < 0 && v !== -1347179086) return v;
+  #|     } catch (_) {}
+  #|   }
+  #|   return fallback | 0;
+  #| }
+
+///|
 fn runtime_averror_eagain() -> Int32 {
-  -11
+  js_wasm_error_code("mbt_wasm_error_eagain", -11)
 }
 
 ///|
 fn runtime_averror_einval() -> Int32 {
-  -22
+  js_wasm_error_code("mbt_wasm_error_einval", -22)
 }
 
 ///|
 fn runtime_averror_enomem() -> Int32 {
-  -12
+  js_wasm_error_code("mbt_wasm_error_enomem", -12)
 }
 
 ///|
 fn runtime_averror_enoent() -> Int32 {
-  -2
+  js_wasm_error_code("mbt_wasm_error_enoent", -2)
 }
 
 ///|
 fn runtime_averror_enosys() -> Int32 {
-  -38
+  js_wasm_error_code("mbt_wasm_error_enosys", -38)
 }
 
 ///|

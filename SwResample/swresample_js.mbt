@@ -205,6 +205,9 @@ fn upload_audio_frame(
     let code = if frc < 0 { frc } else if nrc < 0 { nrc } else { rrc }
     @FfmpegRuntime.check(code)
   }
+  if frame.channels() > 0 {
+    ignore(js_swr_call2("mbt_wasm_frame_set_channels", id, frame.channels()))
+  }
   let brc = js_swr_call2("mbt_wasm_frame_get_buffer", id, 0)
   if brc < 0 {
     frame_close_slot(id)
@@ -251,6 +254,7 @@ fn download_audio_frame(
   let nb = js_swr_call1("mbt_wasm_frame_nb_samples", handle)
   let fmt = js_swr_call1("mbt_wasm_frame_format", handle)
   let rate = js_swr_call1("mbt_wasm_frame_sample_rate", handle)
+  let ch = js_swr_call1("mbt_wasm_frame_channels", handle)
   if nb >= 0 {
     dst.set_nb_samples(nb)
   }
@@ -259,6 +263,9 @@ fn download_audio_frame(
   }
   if rate >= 0 {
     dst.set_sample_rate(rate)
+  }
+  if ch > 0 {
+    dst.set_channels(ch)
   }
   if !dst.has_plane(0) && dst.nb_samples() > 0 && dst.format() >= 0 {
     dst.get_buffer(0)

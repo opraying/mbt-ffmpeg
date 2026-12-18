@@ -213,6 +213,7 @@ extern "js" fn js_install_avfilter_mock() -> Unit =
   #|       case "mbt_wasm_frame_set_height":
   #|       case "mbt_wasm_frame_set_format":
   #|       case "mbt_wasm_frame_set_nb_samples":
+  #|       case "mbt_wasm_frame_set_channels":
   #|       case "mbt_wasm_frame_set_sample_rate": {
   #|         const f = slot(a[0], "frame");
   #|         if (!f) return -22;
@@ -220,6 +221,7 @@ extern "js" fn js_install_avfilter_mock() -> Unit =
   #|         else if (name.endsWith("height")) f.h = a[1];
   #|         else if (name.endsWith("format")) f.fmt = a[1];
   #|         else if (name.endsWith("samples")) f.nb = a[1];
+  #|         else if (name.endsWith("channels")) f.ch = a[1];
   #|         else f.rate = a[1];
   #|         return 0;
   #|       }
@@ -240,6 +242,8 @@ extern "js" fn js_install_avfilter_mock() -> Unit =
   #|         return (slot(a[0], "frame") || { nb: 0 }).nb | 0;
   #|       case "mbt_wasm_frame_sample_rate":
   #|         return (slot(a[0], "frame") || { rate: 0 }).rate | 0;
+  #|       case "mbt_wasm_frame_channels":
+  #|         return (slot(a[0], "frame") || { ch: 0 }).ch | 0;
   #|       case "mbt_wasm_frame_has_plane": {
   #|         const f = slot(a[0], "frame");
   #|         return f && f.planes[a[1]] ? 1 : 0;
