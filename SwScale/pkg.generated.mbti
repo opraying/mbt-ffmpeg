@@ -37,6 +37,32 @@ pub const SWS_BILINEAR : Int32 = 2
 
 pub const SWS_BITEXACT : Int32 = 524288
 
+pub const SWS_CS_BT2020 : Int32 = 9
+
+pub const SWS_CS_BT601 : Int32 = 5
+
+pub const SWS_CS_BT709 : Int32 = 1
+
+pub const SWS_CS_DEFAULT : Int32 = 5
+
+pub const SWS_CS_FCC : Int32 = 4
+
+pub const SWS_CS_IDENTITY : Int32 = 65536
+
+pub const SWS_CS_ITU601 : Int32 = 5
+
+pub const SWS_CS_ITU624 : Int32 = 5
+
+pub const SWS_CS_ITU709 : Int32 = 1
+
+pub const SWS_CS_SMPTE170M : Int32 = 5
+
+pub const SWS_CS_SMPTE240M : Int32 = 7
+
+pub const SWS_DIRECT_BGR : Int32 = 32768
+
+pub const SWS_ERROR_DIFFUSION : Int32 = 8388608
+
 pub const SWS_FAST_BILINEAR : Int32 = 1
 
 pub const SWS_FULL_CHR_H_INP : Int32 = 16384
@@ -61,7 +87,15 @@ pub const SWS_UNSTABLE : Int32 = 1048576
 
 pub const SWS_X : Int32 = 8
 
+pub fn error_message(Int32) -> String
+
 pub fn get_context(Int32, Int32, Int32, Int32, Int32, Int32, Int32) -> SwsContext raise @FfmpegRuntime.FFmpegError
+
+pub fn is_supported_endianness_conversion(Int32) -> Bool
+
+pub fn is_supported_input(Int32) -> Bool
+
+pub fn is_supported_output(Int32) -> Bool
 
 pub fn version_major() -> UInt32
 
@@ -74,7 +108,21 @@ pub fn version_minor() -> UInt32
 // Types and methods
 pub type SwsContext
 pub fn SwsContext::close(Self) -> Unit
+pub fn SwsContext::dst_format(Self) -> Int32
+pub fn SwsContext::dst_height(Self) -> Int32
+pub fn SwsContext::dst_width(Self) -> Int32
+pub fn SwsContext::flags(Self) -> Int32
+pub fn SwsContext::get_cached_context(Self, Int32, Int32, Int32, Int32, Int32, Int32, Int32) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn SwsContext::new(Int32, Int32, Int32, Int32, Int32, Int32, Int32) -> Self raise @FfmpegRuntime.FFmpegError
 pub fn SwsContext::scale(Self, @AvUtil.Frame, @AvUtil.Frame) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn SwsContext::scale_frame(Self, @AvUtil.Frame, @AvUtil.Frame) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn SwsContext::scale_packed(Self, @AvUtil.Frame, Bytes, @AvUtil.Frame) -> Bytes raise @FfmpegRuntime.FFmpegError
+pub fn SwsContext::scale_slice(Self, @AvUtil.Frame, Int32, Int32, @AvUtil.Frame) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn SwsContext::set_colorspace(Self, Int32, Bool, Int32, Bool) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn SwsContext::set_colorspace_details(Self, Int32, Bool, Int32, Bool, Int32, Int32, Int32) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn SwsContext::src_format(Self) -> Int32
+pub fn SwsContext::src_height(Self) -> Int32
+pub fn SwsContext::src_width(Self) -> Int32
 
 // Type aliases
 
