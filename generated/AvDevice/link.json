@@ -1,0 +1,31 @@
+{
+  "package": "AvDevice",
+  "pkg_config": [
+    "libavdevice",
+    "libavformat",
+    "libavcodec",
+    "libavutil"
+  ],
+  "static_libs": [
+    "avdevice",
+    "avformat",
+    "avcodec",
+    "avutil"
+  ],
+  "apple_frameworks": [
+    "AVFoundation",
+    "CoreAudio",
+    "CoreGraphics",
+    "VideoToolbox",
+    "AudioToolbox",
+    "CoreMedia",
+    "CoreVideo",
+    "Security",
+    "Foundation",
+    "CoreFoundation"
+  ],
+  "android_libs": [
+    "z",
+    "m"
+  ]
+}
