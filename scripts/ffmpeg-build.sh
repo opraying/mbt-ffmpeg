@@ -37,7 +37,7 @@ Commands:
   check-js            One 'moon check --deny-warn --target js' process
   test-js [Pkg ...]   'moon test --target js' over named packages
   run <path> [-- ..]  'moon run <path> --target native'
-  probe [file]        Generate a 1s 880Hz WAV fixture and run examples/probe
+  probe [file]        Generate a 1s 880Hz WAV fixture and run examples/pipeline
   generate            Print libav* header inventory
 EOF
 }
@@ -111,7 +111,7 @@ cmd_probe() {
     /*) ;;
     *) fixture="$(pwd)/${fixture}" ;;
   esac
-  cmd_run examples/probe "${fixture}"
+  cmd_run examples/pipeline "${fixture}"
 }
 
 cmd_generate() {

@@ -34,19 +34,113 @@ println("streams: \{ctx.stream_count()}")
 ctx.close()
 ```
 
-End-to-end encode/mux/demux (native):
+## Example: unified end-to-end pipeline
 
 ```bash
 moon run examples/pipeline --target native
-moon run examples/probe --target native -- AvFormat/testdata/tone.wav
+moon run examples/pipeline --target native -- AvFormat/testdata/tone.wav   # + ffprobe-style file inspection
+moon run examples/pipeline --target js                                     # pure-JS fallback without the Wasm bridge
 ```
 
-`examples/pipeline` walks every accepted package together: synthetic
-YUV420P → `AvFilter` `hflip` → `SwScale` resize → MPEG-4 encode → MPEG-TS
-in-memory mux/demux → decode (luma/dimension checks), plus PCM S16
-44.1 kHz mono → `SwResample` 48 kHz stereo → `pcm_s16le` WAV mux/demux.
-On `--target js` without the Wasm bridge, C-backed steps raise
-`FFmpegError::not_initialized`; the PCM passthrough still runs.
+`examples/pipeline` is the single example (it absorbed the former
+standalone ffprobe-style example). It behaves like a mini studio / media inspector and
+exercises all seven libav* libraries:
+
+1. **Capability probe** — backend, all seven library versions, hardware
+   device types (`AvUtil::list_hw_device_types`), `AvDevice` input/output
+   device counts, and lookups for the codecs, `hflip` filter and bitstream
+   filters the pipeline uses.
+2. **Video** — 8 synthetic YUV420P 80x60 frames -> `AvFilter`
+   (`buffer -> hflip -> buffersink`) -> `SwScale` 160x120 (full-frame
+   `scale` plus a two-slice `scale_slice` check) -> MPEG-4 encode -> Matroska
+   in-memory mux with `AvUtil::Dictionary` container/stream metadata ->
+   demux and inspection (container, streams, metadata) -> `null`
+   `BitstreamFilter` -> decode -> zero-copy `Frame::plane_size` +
+   `Frame::read_plane_into` into one reused `FixedArray[Byte]` -> luma check.
+3. **Audio** — 44.1 kHz mono PCM -> `SwResample` 48 kHz stereo ->
+   `AvUtil::AudioFifo` re-chunking -> `pcm_s16le` encode -> WAV mux with
+   metadata -> demux/probe -> decode -> energy check.
+4. **Pure-JS fallback** — `pcm_s16le` passthrough also runs on
+   `--target js` without the Wasm bridge (C-backed stages print a skip).
+
+An optional media path argument is opened and its streams are listed
+(native only).
+
+## Choosing an FFmpeg version, size profile, or custom components
+
+**Version.** Host native builds use the system FFmpeg found by
+`pkg-config` (Homebrew, `libav*-dev`, Nix). Cross builds use
+`scripts/build-ffmpeg.sh`:
+
+```bash
+./scripts/build-ffmpeg.sh ios-sim-arm64                 # default FFmpeg 7.1.1
+./scripts/build-ffmpeg.sh android-arm64 --version 7.1.1  # pick a release
+./scripts/build-ffmpeg.sh wasm --ffmpeg-src /path/to/ffmpeg-src
+FFMPEG_PREFIX=/path/to/prefix ./scripts/build-ffmpeg.sh windows-x86_64
+```
+
+**Size profile.** `FFMPEG_PROFILE` works for every target (`wasm`,
+`macos-arm64`, `ios-arm64`, `ios-sim-arm64`, `android-*`,
+`windows-*`). The default `full` keeps the previous behavior.
+
+| Profile | Contents | Wasm `.wasm` raw / gzip | Wasm linear memory after init | macOS arm64 static libs |
+| --- | --- | --- | --- | --- |
+| `full` (default) | all components | 16.79 MB / 6.41 MB | 41.13 MB | 29.7 MB |
+| `full-small` | all components, `-Oz --enable-small` | 11.67 MB / 5.29 MB | 40.81 MB | — |
+| `web-core` | common web video/audio codecs, MP4/WebM/MKV/TS/WAV, common filters | 3.51 MB / 1.47 MB | 34.13 MB | 7.5 MB |
+| `audio-only` | audio codecs, containers, filters | 1.95 MB / 898 KB | 33.19 MB | — |
+| `minimal` | MPEG-4 + `pcm_s16le`, MPEG-TS/WAV, `hflip` | 1.41 MB / 611 KB | 17.19 MB | 3.2 MB |
+
+```bash
+FFMPEG_PROFILE=web-core ./scripts/build-ffmpeg.sh wasm
+FFMPEG_PROFILE=minimal  ./scripts/build-ffmpeg.sh ios-sim-arm64
+FFMPEG_PROFILE=web-core ./scripts/build-ffmpeg.sh android-arm64
+```
+
+Trimmed profiles use `--disable-everything` plus a component list and
+`--disable-devices` while keeping `--enable-avdevice`, so all C-ABI
+exports and `AvDevice` bindings stay link-compatible. Builds that include
+FFT-based audio codecs (AAC/MP3/Opus/...) keep ~16 MB of FFT tables in
+runtime memory; `minimal` avoids them.
+
+**Custom extensions.** `FFMPEG_CONFIGURE_EXTRA` is appended last for any
+target and profile, so you can add (or re-enable) codecs, filters, or
+external libraries:
+
+```bash
+FFMPEG_PROFILE=minimal \
+FFMPEG_CONFIGURE_EXTRA="--enable-decoder=vp8 --enable-filter=negate --enable-bsf=null" \
+  ./scripts/build-ffmpeg.sh wasm
+```
+
+FFmpeg components are compiled into static registration tables, so an
+app cannot add a codec by importing a MoonBit package; choose or extend
+the build instead. Ship one or more profile/custom builds and, on the
+web, load the variant you need:
+
+```js
+import { initFfmpegWasm, resetFfmpegWasm } from "./wasm/bridge.mjs";
+import createWebCore from "./vendor/web-core/mbt_ffmpeg.mjs";
+
+await initFfmpegWasm(createWebCore, { locateFile: (f) => "/assets/web-core/" + f });
+// Switch to another build: drop the old bridge (stale handles are invalidated),
+// then initialize the other module factory.
+resetFfmpegWasm();
+await initFfmpegWasm(createCustomBuild);
+```
+
+**Probe capabilities at runtime** so the app adapts to whatever the loaded
+build contains:
+
+```moonbit
+let has_h264 = @AvCodec.decoder_exists(@utf8.encode("h264"))
+let has_hflip = @AvFilter.Filter::find_by_name("hflip") is Some(_)
+let has_bsf = @AvCodec.BitstreamFilter::exists("h264_mp4toannexb")
+let hw = @AvUtil.list_hw_device_types()
+let inputs = @AvDevice.input_video_devices()
+```
+
+`examples/pipeline` prints exactly this probe as its first stage.
 
 ## Packages
 
@@ -79,7 +173,7 @@ handle-table C-ABI exports in `wasm/mbt_ffmpeg_wasm.c`.
 
 CI (`.github/workflows/ci.yml`) runs Ubuntu 24.04 **and** macOS: tree
 invariants, native + JS 0-warning check/test for all seven libav\*
-packages, `examples/probe`, `examples/pipeline`, host `cc -Werror` of
+packages, `examples/pipeline`, host `cc -Werror` of
 `wasm/mbt_ffmpeg_wasm.c` (including `libavdevice` and `libavfilter`), and
 `node wasm/test-bridge.mjs`.
 

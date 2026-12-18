@@ -3464,3 +3464,92 @@ int32_t mbt_wasm_handles_live(void) {
   }
   return count;
 }
+
+/* ------------------------------------------------------------------ */
+/* Metadata (AVDictionary tags) for mux output and demux input         */
+/* ------------------------------------------------------------------ */
+
+static int32_t mbt_dict_set_kv_wasm(AVDictionary **dict, const char *key,
+                                    int32_t key_len, const char *value,
+                                    int32_t value_len) {
+  char kbuf[256];
+  char vbuf[1024];
+  int rc = mbt_copy_cstr(kbuf, sizeof(kbuf), key, key_len);
+  if (rc < 0 || kbuf[0] == '\0') {
+    return AVERROR(EINVAL);
+  }
+  rc = mbt_copy_cstr(vbuf, sizeof(vbuf), value, value_len);
+  if (rc < 0) {
+    return rc;
+  }
+  return av_dict_set(dict, kbuf, vbuf, 0);
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_fmt_output_set_metadata(int32_t handle, const char *key,
+                                         int32_t key_len, const char *value,
+                                         int32_t value_len) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FMT_OUT);
+  if (s == NULL || s->u.fmt_out.ctx == NULL) {
+    return AVERROR(EINVAL);
+  }
+  return mbt_dict_set_kv_wasm(&s->u.fmt_out.ctx->metadata, key, key_len, value,
+                              value_len);
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_fmt_output_set_stream_metadata(int32_t handle, int32_t index,
+                                                const char *key,
+                                                int32_t key_len,
+                                                const char *value,
+                                                int32_t value_len) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FMT_OUT);
+  AVStream *st = s == NULL ? NULL : mbt_stream(s->u.fmt_out.ctx, index);
+  if (st == NULL) {
+    return AVERROR(EINVAL);
+  }
+  return mbt_dict_set_kv_wasm(&st->metadata, key, key_len, value, value_len);
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_fmt_metadata_count(int32_t handle) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FMT_IN);
+  AVFormatContext *ctx = s == NULL ? NULL : s->u.fmt_in.ctx;
+  if (ctx == NULL || ctx->metadata == NULL) {
+    return 0;
+  }
+  return av_dict_count(ctx->metadata);
+}
+
+EMSCRIPTEN_KEEPALIVE
+const char *mbt_wasm_fmt_metadata_key(int32_t handle, int32_t n) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FMT_IN);
+  AVFormatContext *ctx = s == NULL ? NULL : s->u.fmt_in.ctx;
+  const AVDictionaryEntry *e =
+      ctx == NULL ? NULL : mbt_dict_nth(ctx->metadata, n);
+  return mbt_store_str(e == NULL ? "" : e->key);
+}
+
+EMSCRIPTEN_KEEPALIVE
+const char *mbt_wasm_fmt_metadata_value(int32_t handle, int32_t n) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FMT_IN);
+  AVFormatContext *ctx = s == NULL ? NULL : s->u.fmt_in.ctx;
+  const AVDictionaryEntry *e =
+      ctx == NULL ? NULL : mbt_dict_nth(ctx->metadata, n);
+  return mbt_store_str(e == NULL || e->value == NULL ? "" : e->value);
+}
+
+EMSCRIPTEN_KEEPALIVE
+const char *mbt_wasm_fmt_metadata_get(int32_t handle, const char *key,
+                                      int32_t key_len) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FMT_IN);
+  AVFormatContext *ctx = s == NULL ? NULL : s->u.fmt_in.ctx;
+  char kbuf[256];
+  const AVDictionaryEntry *e;
+  if (ctx == NULL || ctx->metadata == NULL ||
+      mbt_copy_cstr(kbuf, sizeof(kbuf), key, key_len) < 0) {
+    return mbt_store_str("");
+  }
+  e = av_dict_get(ctx->metadata, kbuf, NULL, 0);
+  return mbt_store_str(e == NULL || e->value == NULL ? "" : e->value);
+}

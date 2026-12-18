@@ -69,14 +69,12 @@ jobs:
             -p opraying/ffmpeg/AvFilter \
             -p opraying/ffmpeg/AvDevice
 
-      - name: examples/probe
-        run: moon run examples/probe --target native -- AvFormat/testdata/tone.wav
-
       - name: examples/pipeline
         run: |
           moon test --target native -p opraying/ffmpeg/examples/pipeline
           moon test --target js -p opraying/ffmpeg/examples/pipeline
           moon run examples/pipeline --target native
+          moon run examples/pipeline --target native -- AvFormat/testdata/tone.wav
           moon run examples/pipeline --target js
 
       - name: Wasm C-ABI compile (-Werror) + JS bridge drift

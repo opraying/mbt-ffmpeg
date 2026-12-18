@@ -8,14 +8,17 @@
 # Usage:
 #   ./scripts/build-ffmpeg.sh <target> [--ffmpeg-src <dir>] [--version <ver>]
 #
-# Wasm size profiles (target wasm only; default "full" keeps existing builds unchanged):
-#   FFMPEG_PROFILE=full        -O2, existing full component set
+# Build profiles (every target: wasm and native static slices such as
+# macos-arm64, ios-arm64, ios-sim-arm64, android-*, windows-*; default "full"
+# keeps existing builds unchanged):
+#   FFMPEG_PROFILE=full        existing full component set (-O2 where the target sets it)
 #   FFMPEG_PROFILE=full-small  -Oz, --enable-small (all components, smaller code)
 #   FFMPEG_PROFILE=web-core    -Oz, --enable-small --disable-everything + common web
 #                              video/audio codecs, containers, parsers, bsfs, filters
 #   FFMPEG_PROFILE=audio-only  -Oz, --enable-small --disable-everything + audio only
 #   FFMPEG_PROFILE=minimal     -Oz, --enable-small --disable-everything + mpeg4/pcm_s16le
-#   FFMPEG_CONFIGURE_EXTRA     extra configure flags appended for any target
+#   FFMPEG_CONFIGURE_EXTRA     extra configure flags appended last for any target/profile,
+#                              e.g. FFMPEG_CONFIGURE_EXTRA="--enable-decoder=vp8 --enable-filter=negate"
 #   Trimmed profiles keep --disable-devices + --enable-avdevice so libavdevice and
 #   all Wasm C-ABI exports stay intact.
 #
@@ -156,6 +159,34 @@ print(f"wrote {prefix / 'manifest.json'} ({len(artifacts)} artifacts)")
 PY
 }
 
+# Resolve FFMPEG_PROFILE once: PROFILE_FLAGS (configure) and PROFILE_OPT (cflags).
+PROFILE_FLAGS=()
+PROFILE_OPT=""
+EXTRA_FLAGS=()
+load_profile() {
+  local flag
+  while IFS= read -r flag; do
+    [[ -n "$flag" ]] && PROFILE_FLAGS+=("$flag")
+  done < <(profile_configure_flags)
+  if [[ "$FFMPEG_PROFILE" != "full" ]]; then
+    PROFILE_OPT="-Oz"
+    echo "FFmpeg profile: $FFMPEG_PROFILE for $TARGET ($PROFILE_OPT)"
+  fi
+}
+
+# EXTRA_FLAGS = target flags + profile flags + FFMPEG_CONFIGURE_EXTRA (last wins).
+with_profile() {
+  EXTRA_FLAGS=("$@")
+  local flag
+  for flag in ${PROFILE_FLAGS[@]+"${PROFILE_FLAGS[@]}"}; do
+    EXTRA_FLAGS+=("$flag")
+  done
+  if [[ -n "${FFMPEG_CONFIGURE_EXTRA:-}" ]]; then
+    # shellcheck disable=SC2206
+    EXTRA_FLAGS+=(${FFMPEG_CONFIGURE_EXTRA})
+  fi
+}
+
 build_macos_arm64() {
   local sdk
   sdk="$(xcrun --sdk macosx --show-sdk-path)"
@@ -164,13 +195,14 @@ build_macos_arm64() {
     --arch=arm64
     --target-os=darwin
     --cc="clang"
-    --extra-cflags="-arch arm64 -mmacosx-version-min=14.0 -isysroot ${sdk}"
+    --extra-cflags="-arch arm64 -mmacosx-version-min=14.0 -isysroot ${sdk} ${PROFILE_OPT}"
     --extra-ldflags="-arch arm64 -mmacosx-version-min=14.0 -isysroot ${sdk}"
     --enable-videotoolbox
     --enable-audiotoolbox
     --enable-neon
   )
-  (cd "${WORK_DIR}" && "${FFMPEG_SRC}/configure" "${COMMON_LGPL_FLAGS[@]}" "${extra[@]}" && make -j"${JOBS}" && make install)
+  with_profile "${extra[@]}"
+  (cd "${WORK_DIR}" && "${FFMPEG_SRC}/configure" "${COMMON_LGPL_FLAGS[@]}" "${EXTRA_FLAGS[@]}" && make -j"${JOBS}" && make install)
   write_manifest "${extra[*]}"
 }
 
@@ -188,7 +220,7 @@ build_ios() {
     --target-os=darwin
     --cc="${cc}"
     --sysroot="${sdk}"
-    --extra-cflags="-arch arm64 ${min_flag} -isysroot ${sdk}"
+    --extra-cflags="-arch arm64 ${min_flag} -isysroot ${sdk} ${PROFILE_OPT}"
     --extra-ldflags="-arch arm64 ${min_flag} -isysroot ${sdk}"
     --enable-videotoolbox
     --enable-audiotoolbox
@@ -196,7 +228,8 @@ build_ios() {
     --enable-neon
     --disable-iconv
   )
-  (cd "${WORK_DIR}" && "${FFMPEG_SRC}/configure" "${COMMON_LGPL_FLAGS[@]}" "${extra[@]}" && make -j"${JOBS}" && make install)
+  with_profile "${extra[@]}"
+  (cd "${WORK_DIR}" && "${FFMPEG_SRC}/configure" "${COMMON_LGPL_FLAGS[@]}" "${EXTRA_FLAGS[@]}" && make -j"${JOBS}" && make install)
   write_manifest "${extra[*]}"
 }
 
@@ -226,16 +259,17 @@ build_android() {
     --nm="${tc}/bin/llvm-nm"
     --strip="${tc}/bin/llvm-strip"
     --sysroot="${tc}/sysroot"
-    --extra-cflags="-O2 ${extra_arch_flags}"
+    --extra-cflags="-O2 ${extra_arch_flags} ${PROFILE_OPT}"
     --extra-ldflags="-Wl,-z,max-page-size=16384"
     --enable-jni
     --enable-mediacodec
   )
-  (cd "${WORK_DIR}" && "${FFMPEG_SRC}/configure" "${COMMON_LGPL_FLAGS[@]}" "${extra[@]}" && make -j"${JOBS}" && make install)
+  with_profile "${extra[@]}"
+  (cd "${WORK_DIR}" && "${FFMPEG_SRC}/configure" "${COMMON_LGPL_FLAGS[@]}" "${EXTRA_FLAGS[@]}" && make -j"${JOBS}" && make install)
   write_manifest "${extra[*]}"
 }
 
-wasm_profile_flags() {
+profile_configure_flags() {
   case "${FFMPEG_PROFILE}" in
     full) ;;
     full-small)
@@ -285,16 +319,8 @@ build_wasm() {
     exit 1
   fi
   local wasm_opt="-O2"
-  if [[ "${FFMPEG_PROFILE}" != "full" ]]; then
-    wasm_opt="-Oz"
-  fi
-  local profile=()
-  local flag
-  while IFS= read -r flag; do
-    [[ -n "${flag}" ]] && profile+=("${flag}")
-  done < <(wasm_profile_flags)
-  if [[ "${FFMPEG_PROFILE}" != "full" ]]; then
-    echo "Wasm FFmpeg profile: ${FFMPEG_PROFILE} (${wasm_opt})"
+  if [[ -n "${PROFILE_OPT}" ]]; then
+    wasm_opt="${PROFILE_OPT}"
   fi
   local extra=(
     --prefix="${OUT_PREFIX}"
@@ -315,14 +341,8 @@ build_wasm() {
     --disable-stripping
     --extra-cflags="${wasm_opt} -sUSE_ZLIB=1"
   )
-  if [[ ${#profile[@]} -gt 0 ]]; then
-    extra+=("${profile[@]}")
-  fi
-  if [[ -n "${FFMPEG_CONFIGURE_EXTRA:-}" ]]; then
-    # shellcheck disable=SC2206
-    extra+=(${FFMPEG_CONFIGURE_EXTRA})
-  fi
-  (cd "${WORK_DIR}" && emconfigure "${FFMPEG_SRC}/configure" "${COMMON_LGPL_FLAGS[@]}" "${extra[@]}" && emmake make -j"${JOBS}" && emmake make install)
+  with_profile "${extra[@]}"
+  (cd "${WORK_DIR}" && emconfigure "${FFMPEG_SRC}/configure" "${COMMON_LGPL_FLAGS[@]}" "${EXTRA_FLAGS[@]}" && emmake make -j"${JOBS}" && emmake make install)
 
   local exported_functions
   exported_functions="$(python3 - "${REPO_ROOT}/wasm/bridge.mjs" <<'PY'
@@ -439,14 +459,16 @@ build_windows() {
     --disable-d3d11va
     --disable-d3d12va
     --disable-dxva2
-    --extra-cflags="-O2 ${extra_cflags}"
+    --extra-cflags="-O2 ${extra_cflags} ${PROFILE_OPT}"
     --extra-libs="-lws2_32 -lbcrypt -lsecur32 -lole32 -luuid -luser32 -ladvapi32 -lshell32 -lgdi32"
   )
-  (cd "${WORK_DIR}" && "${FFMPEG_SRC}/configure" "${COMMON_LGPL_FLAGS[@]}" "${extra[@]}" && make -j"${JOBS}" && make install)
+  with_profile "${extra[@]}"
+  (cd "${WORK_DIR}" && "${FFMPEG_SRC}/configure" "${COMMON_LGPL_FLAGS[@]}" "${EXTRA_FLAGS[@]}" && make -j"${JOBS}" && make install)
   write_manifest "${extra[*]}"
 }
 
 ensure_ffmpeg_src
+load_profile
 case "${TARGET}" in
   macos-arm64) build_macos_arm64 ;;
   ios-arm64) build_ios iphoneos "-miphoneos-version-min=17.0" ;;

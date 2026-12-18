@@ -13,7 +13,7 @@ mooncakes; see "Prior MoonBit art" below). This repo is an independent
 ## Layers
 
 ```
-examples/            probe (ffprobe-style) + pipeline (encode/mux/demux E2E)
+examples/            pipeline (unified capability probe + video/audio E2E)
   ▲
 <Pkg> overlays        hand-written idiomatic API (builders, RAII helpers)
   ▲
@@ -243,7 +243,7 @@ graphs) whose MoonBit closures need the usual upcall discipline.
 
 CI (`.github/workflows/ci.yml`) on Ubuntu 24.04 and macOS runs
 `moon check --deny-warn` + `moon test` for **native and js** (all seven
-libav\* packages + `FfmpegRuntime`), `examples/probe`, `examples/pipeline`,
+libav\* packages + `FfmpegRuntime`), `examples/pipeline`,
 host `cc -Werror` of `wasm/mbt_ffmpeg_wasm.c` (with `libavdevice` +
 `libavfilter` cflags), `node wasm/test-bridge.mjs`, and
 `./scripts/check-tree.sh`.

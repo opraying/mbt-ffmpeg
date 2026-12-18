@@ -6,7 +6,11 @@ import {
 }
 
 // Values
+pub fn probe_media_file(String) -> FileProbeReport raise @FfmpegRuntime.FFmpegError
+
 pub fn run_audio_pipeline() -> AudioReport raise @FfmpegRuntime.FFmpegError
+
+pub fn run_capability_probe() -> ProbeReport
 
 pub fn run_pcm_passthrough() -> PcmReport raise @FfmpegRuntime.FFmpegError
 
@@ -20,16 +24,42 @@ pub(all) struct AudioReport {
   out_rate : Int32
   in_channels : Int32
   out_channels : Int32
+  fifo_chunks : Int32
   decoded_samples : Int32
   decoded_rate : Int32
   muxed_bytes : Int32
+  title : String
   has_energy : Bool
+}
+
+pub(all) struct FileProbeReport {
+  format : String
+  streams : Int32
+  lines : Array[String]
 }
 
 pub(all) struct PcmReport {
   samples : Int32
   sample_rate : Int32
 }
+
+type PlaneReader
+
+pub(all) struct ProbeReport {
+  hw_types : Array[String]
+  input_video_devices : Int32
+  input_audio_devices : Int32
+  output_video_devices : Int32
+  output_audio_devices : Int32
+  mpeg4_encoder : Bool
+  mpeg4_decoder : Bool
+  pcm_encoder : Bool
+  hflip_filter : Bool
+  null_bsf : Bool
+  h264_bsf : Bool
+}
+
+type PtsCounter
 
 pub(all) struct VideoReport {
   src_width : Int32
@@ -39,11 +69,17 @@ pub(all) struct VideoReport {
   filtered_height : Int32
   scaled_width : Int32
   scaled_height : Int32
+  slice_mean_y : Int32
   decoded_width : Int32
   decoded_height : Int32
   decoded_frames : Int32
   encoded_packets : Int32
+  bsf_packets : Int32
   muxed_bytes : Int32
+  container : String
+  title : String
+  stream_title : String
+  zero_copy_reads : Int32
   mean_y : Int32
 }
 

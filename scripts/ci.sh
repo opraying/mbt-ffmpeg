@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Full CI gate for mbt-ffmpeg (native + js). Run ONCE at the end of a change:
 # tree invariants + native check/test (all 7 libav* packages + FfmpegRuntime)
-# + probe + pipeline + js check/test + Wasm C-ABI compile + bridge drift.
+# + pipeline + js check/test + Wasm C-ABI compile + bridge drift.
 set -euo pipefail
 
 if [ "$(uname -s)" = "Darwin" ] && [ -d /opt/homebrew/lib/pkgconfig ]; then

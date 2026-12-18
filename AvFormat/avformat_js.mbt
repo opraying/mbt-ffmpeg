@@ -301,7 +301,12 @@ pub fn open_output_bytes(
   }
   let rc = @FfmpegRuntime.wasm_call2("mbt_wasm_open_output_bytes", ptr, len)
   wasm_free_ptr(ptr)
-  { closed: false, handle: wasm_check_handle(rc), scratch_pkt: 0, video: empty_video_slots(), }
+  {
+    closed: false,
+    handle: wasm_check_handle(rc),
+    scratch_pkt: 0,
+    video: empty_video_slots(),
+  }
 }
 
 ///|
@@ -1216,7 +1221,12 @@ pub fn FormatOutputContext::open_path(
   let rc = js_wasm_call4("mbt_wasm_open_output_path", pptr, plen, fptr, flen)
   wasm_free_ptr(pptr)
   wasm_free_ptr(fptr)
-  { closed: false, handle: wasm_check_handle(rc), scratch_pkt: 0, video: empty_video_slots(), }
+  {
+    closed: false,
+    handle: wasm_check_handle(rc),
+    scratch_pkt: 0,
+    video: empty_video_slots(),
+  }
 }
 
 ///|
@@ -1241,4 +1251,147 @@ pub fn FormatContext::set_timeout_ms(
       js_i64_hi(timeout_ms),
     ),
   )
+}
+
+///|
+fn output_set_metadata_wasm(
+  ctx : FormatOutputContext,
+  op : String,
+  index : Int32,
+  key : String,
+  value : String,
+  stream : Bool,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  if ctx.closed {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  require_wasm(op)
+  require_output_open(ctx)
+  let (kptr, klen) = wasm_alloc_str(key)
+  let (vptr, vlen) = wasm_alloc_str(value)
+  let rc = if stream {
+    js_wasm_call10(
+      "mbt_wasm_fmt_output_set_stream_metadata",
+      ctx.handle,
+      index,
+      kptr,
+      klen,
+      vptr,
+      vlen,
+      0,
+      0,
+      0,
+      0,
+    )
+  } else {
+    @FfmpegRuntime.wasm_call5(
+      "mbt_wasm_fmt_output_set_metadata",
+      ctx.handle,
+      kptr,
+      klen,
+      vptr,
+      vlen,
+    )
+  }
+  wasm_free_ptr(kptr)
+  wasm_free_ptr(vptr)
+  @FfmpegRuntime.check(rc)
+}
+
+///|
+/// Set one container-level metadata tag (`AVFormatContext.metadata`) on a
+/// muxer. Call before `write_header`; which tags survive depends on the
+/// container (MP4/Matroska/WAV keep `title`, ...).
+pub fn FormatOutputContext::set_metadata(
+  ctx : FormatOutputContext,
+  key : String,
+  value : String,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  output_set_metadata_wasm(ctx, "AvFormat::set_metadata", 0, key, value, false)
+}
+
+///|
+/// Set one stream-level metadata tag (`AVStream.metadata`) on muxer
+/// stream `index`. Call before `write_header`.
+pub fn FormatOutputContext::set_stream_metadata(
+  ctx : FormatOutputContext,
+  index : Int32,
+  key : String,
+  value : String,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  output_set_metadata_wasm(
+    ctx, "AvFormat::set_stream_metadata", index, key, value, true,
+  )
+}
+
+///|
+/// Write every entry of `dict` as container-level metadata. `dict` stays
+/// owned by the caller (close it yourctx).
+pub fn FormatOutputContext::set_metadata_dict(
+  ctx : FormatOutputContext,
+  dict : @AvUtil.Dictionary,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  for entry in dict.entries() {
+    ctx.set_metadata(entry.0, entry.1)
+  }
+}
+
+///|
+/// Write every entry of `dict` as stream-level metadata on stream `index`.
+pub fn FormatOutputContext::set_stream_metadata_dict(
+  ctx : FormatOutputContext,
+  index : Int32,
+  dict : @AvUtil.Dictionary,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  for entry in dict.entries() {
+    ctx.set_stream_metadata(index, entry.0, entry.1)
+  }
+}
+
+///|
+/// Look up one container-level metadata entry (`AVFormatContext.metadata`).
+pub fn FormatContext::metadata_get(
+  ctx : FormatContext,
+  key : String,
+) -> String? {
+  if ctx.closed || !wasm_live_handle(ctx.handle) {
+    return None
+  }
+  let (kptr, klen) = wasm_alloc_str(key)
+  let s = js_wasm_call_string3(
+    "mbt_wasm_fmt_metadata_get",
+    ctx.handle,
+    kptr,
+    klen,
+  )
+  wasm_free_ptr(kptr)
+  if s.is_empty() {
+    None
+  } else {
+    Some(s)
+  }
+}
+
+///|
+/// Copy container-level metadata into a fresh `@AvUtil.Dictionary` (owned).
+pub fn FormatContext::metadata(ctx : FormatContext) -> @AvUtil.Dictionary {
+  let dict = @AvUtil.Dictionary::new()
+  if ctx.closed || !wasm_live_handle(ctx.handle) {
+    return dict
+  }
+  let n = @FfmpegRuntime.wasm_call1("mbt_wasm_fmt_metadata_count", ctx.handle)
+  for i in 0..<n {
+    let key = js_wasm_call_string2("mbt_wasm_fmt_metadata_key", ctx.handle, i)
+    let value = js_wasm_call_string2(
+      "mbt_wasm_fmt_metadata_value",
+      ctx.handle,
+      i,
+    )
+    if !key.is_empty() {
+      dict.set(key, value) catch {
+        e => ignore(e)
+      }
+    }
+  }
+  dict
 }

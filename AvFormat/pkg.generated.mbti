@@ -55,6 +55,8 @@ pub fn FormatContext::close(Self) -> Unit
 pub fn FormatContext::duration(Self) -> Int64?
 pub fn FormatContext::find_best_stream(Self, Int32) -> Int32?
 pub fn FormatContext::format_name(Self) -> String?
+pub fn FormatContext::metadata(Self) -> @AvUtil.Dictionary
+pub fn FormatContext::metadata_get(Self, String) -> String?
 pub fn FormatContext::open_path(String) -> Self raise @FfmpegRuntime.FFmpegError
 pub fn FormatContext::read_packet(Self) -> @AvCodec.Packet? raise @FfmpegRuntime.FFmpegError
 pub fn FormatContext::seek_frame(Self, Int32, Int64, Int32) -> Unit raise @FfmpegRuntime.FFmpegError
@@ -83,9 +85,13 @@ pub fn FormatOutputContext::finalize(Self) -> Bytes raise @FfmpegRuntime.FFmpegE
 pub fn FormatOutputContext::format_name(Self) -> String?
 pub fn FormatOutputContext::interleaved_write_frame(Self, @AvCodec.Packet) -> Unit raise @FfmpegRuntime.FFmpegError
 pub fn FormatOutputContext::open_path(String, format_name? : String) -> Self raise @FfmpegRuntime.FFmpegError
+pub fn FormatOutputContext::set_metadata(Self, String, String) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn FormatOutputContext::set_metadata_dict(Self, @AvUtil.Dictionary) -> Unit raise @FfmpegRuntime.FFmpegError
 pub fn FormatOutputContext::set_stream_audio(Self, Int32, Int32, Int32) -> Unit raise @FfmpegRuntime.FFmpegError
 pub fn FormatOutputContext::set_stream_codec_parameters(Self, Int32, @AvCodec.CodecParameters) -> Unit raise @FfmpegRuntime.FFmpegError
 pub fn FormatOutputContext::set_stream_extradata(Self, Int32, Bytes) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn FormatOutputContext::set_stream_metadata(Self, Int32, String, String) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn FormatOutputContext::set_stream_metadata_dict(Self, Int32, @AvUtil.Dictionary) -> Unit raise @FfmpegRuntime.FFmpegError
 pub fn FormatOutputContext::set_stream_time_base(Self, Int32, @AvUtil.Rational) -> Unit raise @FfmpegRuntime.FFmpegError
 pub fn FormatOutputContext::set_stream_video(Self, Int32, Int32, Int32, Int32, Int32, Int32, Int32, bit_rate? : Int64) -> Unit raise @FfmpegRuntime.FFmpegError
 pub fn FormatOutputContext::stream_count(Self) -> Int32

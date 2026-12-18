@@ -24,7 +24,7 @@
  * Cross-package C contract consumed here (implemented in AvCodec/glue.c):
  *  - `void *mbt_avcodec_packet_new_raw(void)` / `mbt_avcodec_wrap_packet`
  *  - `void *mbt_avcodec_packet_ptr(moonbit_value_t handle)` is called from
- *    MoonBit (not this file) so path-only consumers like examples/probe
+ *    MoonBit (not this file) so path-only consumers like examples/pipeline
  *    do not need the mux write symbols at link time.
  */
 
@@ -1103,4 +1103,97 @@ moonbit_bytes_t mbt_avformat_output_finalize(moonbit_value_t obj,
   avformat_free_context(ctx);
   h->ctx = NULL;
   return out == NULL ? moonbit_make_bytes_raw(0) : out;
+}
+
+/* ------------------------------------------------------------------ */
+/* Metadata (AVDictionary tags) for mux output and demux input         */
+/* ------------------------------------------------------------------ */
+
+static int32_t mbt_dict_set_kv(AVDictionary **dict, moonbit_bytes_t key,
+                               moonbit_bytes_t value) {
+  char kstack[256];
+  char vstack[512];
+  int kheap = 0;
+  int vheap = 0;
+  int32_t errnum = 0;
+  char *k = mbt_ffmpeg_path_to_cstr(key, kstack, sizeof(kstack), &kheap, &errnum);
+  if (k == NULL) {
+    return errnum;
+  }
+  char *v = mbt_ffmpeg_path_to_cstr(value, vstack, sizeof(vstack), &vheap, &errnum);
+  if (v == NULL) {
+    mbt_ffmpeg_free_cstr(k, kheap);
+    return errnum;
+  }
+  int32_t ret = av_dict_set(dict, k, v, 0);
+  mbt_ffmpeg_free_cstr(k, kheap);
+  mbt_ffmpeg_free_cstr(v, vheap);
+  return ret;
+}
+
+int32_t mbt_avformat_output_set_metadata(moonbit_value_t obj,
+                                         moonbit_bytes_t key,
+                                         moonbit_bytes_t value) {
+  mbt_output_context_t *h = mbt_output_handle(obj);
+  if (h == NULL || h->ctx == NULL) {
+    return AVERROR(EINVAL);
+  }
+  return mbt_dict_set_kv(&h->ctx->metadata, key, value);
+}
+
+int32_t mbt_avformat_output_set_stream_metadata(moonbit_value_t obj,
+                                                int32_t index,
+                                                moonbit_bytes_t key,
+                                                moonbit_bytes_t value) {
+  AVStream *st = mbt_out_stream(mbt_unwrap_output(obj), index);
+  if (st == NULL) {
+    return AVERROR(EINVAL);
+  }
+  return mbt_dict_set_kv(&st->metadata, key, value);
+}
+
+int32_t mbt_avformat_metadata_count(moonbit_value_t obj) {
+  AVFormatContext *ctx = mbt_unwrap(obj);
+  if (ctx == NULL || ctx->metadata == NULL) {
+    return 0;
+  }
+  return av_dict_count(ctx->metadata);
+}
+
+moonbit_bytes_t mbt_avformat_metadata_key(moonbit_value_t obj, int32_t n) {
+  AVFormatContext *ctx = mbt_unwrap(obj);
+  const AVDictionaryEntry *e =
+      ctx == NULL ? NULL : mbt_dict_nth(ctx->metadata, n);
+  return mbt_ffmpeg_copy_cstring(e == NULL ? "" : e->key);
+}
+
+moonbit_bytes_t mbt_avformat_metadata_value(moonbit_value_t obj, int32_t n) {
+  AVFormatContext *ctx = mbt_unwrap(obj);
+  const AVDictionaryEntry *e =
+      ctx == NULL ? NULL : mbt_dict_nth(ctx->metadata, n);
+  return mbt_ffmpeg_copy_cstring(e == NULL || e->value == NULL ? "" : e->value);
+}
+
+moonbit_bytes_t mbt_avformat_metadata_get(moonbit_value_t obj,
+                                          moonbit_bytes_t key,
+                                          void *foundbuf) {
+  mbt_set_err(foundbuf, 0);
+  AVFormatContext *ctx = mbt_unwrap(obj);
+  if (ctx == NULL || ctx->metadata == NULL) {
+    return mbt_ffmpeg_copy_cstring("");
+  }
+  char kstack[256];
+  int kheap = 0;
+  int32_t errnum = 0;
+  char *k = mbt_ffmpeg_path_to_cstr(key, kstack, sizeof(kstack), &kheap, &errnum);
+  if (k == NULL) {
+    return mbt_ffmpeg_copy_cstring("");
+  }
+  const AVDictionaryEntry *entry = av_dict_get(ctx->metadata, k, NULL, 0);
+  mbt_ffmpeg_free_cstr(k, kheap);
+  if (entry == NULL || entry->value == NULL) {
+    return mbt_ffmpeg_copy_cstring("");
+  }
+  mbt_set_err(foundbuf, 1);
+  return mbt_ffmpeg_copy_cstring(entry->value);
 }

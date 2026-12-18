@@ -60,8 +60,7 @@ With packages 0–7 **accepted**, the coordinator (not a package agent) owns:
   MP4/MKV video muxing is covered by `AvFormat` package tests
   (`set_stream_video` / `copy_codec_parameters`).
 - `.github/workflows/ci.yml` — Ubuntu 24.04 **and** macOS; native + js
-  `--deny-warn` check/test for all seven libav\* packages; `examples/probe`;
-  `examples/pipeline`; host `cc -Werror` of `wasm/mbt_ffmpeg_wasm.c` with
+  `--deny-warn` check/test for all seven libav\* packages; `examples/pipeline`; host `cc -Werror` of `wasm/mbt_ffmpeg_wasm.c` with
   `libavdevice` + `libavfilter` cflags; `node wasm/test-bridge.mjs`;
   `./scripts/check-tree.sh`.
 - Docs (`README.md`, this file, `ARCHITECTURE.md`) — maturity table and

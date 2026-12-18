@@ -1,4 +1,4 @@
-// End-to-end native+js pipeline: AvUtil + AvFilter + SwScale + SwResample + AvCodec + AvFormat.
+// Unified native+js end-to-end example: AvUtil + AvCodec + AvFormat + SwScale + SwResample + AvFilter + AvDevice.
 import {
   "opraying/ffmpeg/FfmpegRuntime",
   "opraying/ffmpeg/AvUtil",
@@ -7,7 +7,9 @@ import {
   "opraying/ffmpeg/SwScale",
   "opraying/ffmpeg/SwResample",
   "opraying/ffmpeg/AvFilter",
+  "opraying/ffmpeg/AvDevice",
   "moonbitlang/core/encoding/utf8",
+  "moonbitlang/core/env",
 }
 
 pkgtype(kind: "executable")

@@ -42,7 +42,7 @@ member subset or parallel-session work use a named ephemeral workspace
 ./scripts/ffmpeg-build.sh test                  # all linkable packages
 ./scripts/ffmpeg-build.sh test AvUtil           # one package
 ./scripts/ffmpeg-build.sh probe                 # end-to-end fixture + probe example
-./scripts/ffmpeg-build.sh run examples/probe -- /path/to/media.wav
+./scripts/ffmpeg-build.sh run examples/pipeline -- /path/to/media.wav
 ./scripts/ffmpeg-build.sh generate              # header inventory (generator WIP)
 ./scripts/check-tree.sh                         # link.json / path hygiene
 ./scripts/check-asan.sh                         # ASan/LSan (or Valgrind) C-ABI + pipeline
@@ -52,7 +52,7 @@ moon info --target native                       # refresh pkg.generated.mbti
 ```
 
 `probe` generates a 1-second 880 Hz WAV with the system `ffmpeg` CLI into
-`scratchpad/tone.wav` and runs `examples/probe`, which prints linked
+`scratchpad/tone.wav` and runs `examples/pipeline <fixture>`, which prints linked
 libav versions/configuration and the file's streams/durations.
 
 Expected probe output (Homebrew FFmpeg 9.1):

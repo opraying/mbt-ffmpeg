@@ -1195,3 +1195,139 @@ pub fn FormatContext::set_timeout_ms(
 ) -> Unit raise @FfmpegRuntime.FFmpegError {
   @FfmpegRuntime.check(mbt_avformat_set_timeout_ms(self, timeout_ms))
 }
+
+///|
+#borrow(ctx, key, value)
+extern "C" fn mbt_avformat_output_set_metadata(
+  ctx : FormatOutputContext,
+  key : Bytes,
+  value : Bytes,
+) -> Int32 = "mbt_avformat_output_set_metadata"
+
+///|
+#borrow(ctx, key, value)
+extern "C" fn mbt_avformat_output_set_stream_metadata(
+  ctx : FormatOutputContext,
+  index : Int32,
+  key : Bytes,
+  value : Bytes,
+) -> Int32 = "mbt_avformat_output_set_stream_metadata"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avformat_metadata_count(ctx : FormatContext) -> Int32 = "mbt_avformat_metadata_count"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avformat_metadata_key(
+  ctx : FormatContext,
+  n : Int32,
+) -> Bytes = "mbt_avformat_metadata_key"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avformat_metadata_value(
+  ctx : FormatContext,
+  n : Int32,
+) -> Bytes = "mbt_avformat_metadata_value"
+
+///|
+#borrow(ctx, key, foundbuf)
+extern "C" fn mbt_avformat_metadata_get(
+  ctx : FormatContext,
+  key : Bytes,
+  foundbuf : FixedArray[Int32],
+) -> Bytes = "mbt_avformat_metadata_get"
+
+///|
+/// Set one container-level metadata tag (`AVFormatContext.metadata`) on a
+/// muxer. Call before `write_header`; which tags survive depends on the
+/// container (MP4/Matroska/WAV keep `title`, ...).
+pub fn FormatOutputContext::set_metadata(
+  self : FormatOutputContext,
+  key : String,
+  value : String,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(
+    mbt_avformat_output_set_metadata(
+      self,
+      @utf8.encode(key),
+      @utf8.encode(value),
+    ),
+  )
+}
+
+///|
+/// Set one stream-level metadata tag (`AVStream.metadata`) on muxer
+/// stream `index`. Call before `write_header`.
+pub fn FormatOutputContext::set_stream_metadata(
+  self : FormatOutputContext,
+  index : Int32,
+  key : String,
+  value : String,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(
+    mbt_avformat_output_set_stream_metadata(
+      self,
+      index,
+      @utf8.encode(key),
+      @utf8.encode(value),
+    ),
+  )
+}
+
+///|
+/// Write every entry of `dict` as container-level metadata. `dict` stays
+/// owned by the caller (close it yourself).
+pub fn FormatOutputContext::set_metadata_dict(
+  self : FormatOutputContext,
+  dict : @AvUtil.Dictionary,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  for entry in dict.entries() {
+    self.set_metadata(entry.0, entry.1)
+  }
+}
+
+///|
+/// Write every entry of `dict` as stream-level metadata on stream `index`.
+pub fn FormatOutputContext::set_stream_metadata_dict(
+  self : FormatOutputContext,
+  index : Int32,
+  dict : @AvUtil.Dictionary,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  for entry in dict.entries() {
+    self.set_stream_metadata(index, entry.0, entry.1)
+  }
+}
+
+///|
+/// Look up one container-level metadata entry (`AVFormatContext.metadata`).
+pub fn FormatContext::metadata_get(
+  self : FormatContext,
+  key : String,
+) -> String? {
+  let foundbuf : FixedArray[Int32] = FixedArray::make(1, 0)
+  let value = mbt_avformat_metadata_get(self, @utf8.encode(key), foundbuf)
+  if foundbuf[0] != 0 {
+    Some(@utf8.decode_lossy(value))
+  } else {
+    None
+  }
+}
+
+///|
+/// Copy container-level metadata into a fresh `@AvUtil.Dictionary` (owned).
+pub fn FormatContext::metadata(self : FormatContext) -> @AvUtil.Dictionary {
+  let dict = @AvUtil.Dictionary::new()
+  let n = mbt_avformat_metadata_count(self)
+  for i in 0..<n {
+    let key = @utf8.decode_lossy(mbt_avformat_metadata_key(self, i))
+    let value = @utf8.decode_lossy(mbt_avformat_metadata_value(self, i))
+    if !key.is_empty() {
+      dict.set(key, value) catch {
+        e => ignore(e)
+      }
+    }
+  }
+  dict
+}

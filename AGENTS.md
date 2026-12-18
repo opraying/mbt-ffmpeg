@@ -10,7 +10,6 @@ Cross-platform MoonBit bindings for FFmpeg's libav* C libraries, module `oprayin
 | `AvUtil/` `AvCodec/` `AvFormat/` `SwScale/` `SwResample/` `AvFilter/` `AvDevice/` | One `native+js` package per libav* library: shared `<pkg>.mbt` + `<pkg>_native.mbt` + `glue.c` + `<pkg>_js.mbt` |
 | `wasm/` | Emscripten C-ABI bridge (`mbt_ffmpeg_wasm.c`) + ES module loader (`bridge.mjs`) for the `js` target |
 | `generated/<Pkg>/link.json` | Per-package `pkg_config`, `static_libs`, `apple_frameworks`, `android_libs` read by `scripts/prebuild.mbtx`; ships in the registry archive |
-| `examples/probe/` | ffprobe-style smoke executable (`native+js`) |
 | `scripts/` | `ffmpeg-build.sh` (native + js check/test/run/probe), `prebuild.mbtx`, `build-ffmpeg.sh` (reproducible LGPL cross-builds), `check-tree.sh`, `ci.sh`, `inventory-headers.sh` |
 | `docs/` | `ARCHITECTURE.md` (native+js ownership/ABI/cross-platform model), `PORTING.md` (Phase 2 parallel sub-agent protocol) |
 | `BUILD.md`, `README.md` | Build cookbook and human introduction |
@@ -35,7 +34,7 @@ Cross-platform MoonBit bindings for FFmpeg's libav* C libraries, module `oprayin
 | R3 | Whole-module 0-warning native check | `./scripts/ffmpeg-build.sh check` | `for p in ...; moon check` |
 | R4 | Native unit tests | `./scripts/ffmpeg-build.sh test [Pkg ...]` | bare `moon test` without package filter |
 | R5 | Tree invariants | `./scripts/check-tree.sh` | skipping after touching `generated/*/link.json` or scripts |
-| R6 | Full CI gate (**once** at end) | `./scripts/ci.sh` (tree + native check/test/probe + js check/test) | running `ci.sh` per save |
+| R6 | Full CI gate (**once** at end) | `./scripts/ci.sh` (tree + native check/test/pipeline + js check/test) | running `ci.sh` per save |
 | R7 | Cross-platform LGPL FFmpeg build | `./scripts/build-ffmpeg.sh <target>` | compiling with `--enable-gpl` |
 | R14 | Bypass generate caches | `./scripts/ffmpeg-build.sh generate` | deleting `_build` / `_cache` first |
 | R15 | Targeted refresh | `./scripts/ffmpeg-build.sh check <Pkg>` then `test <Pkg>` | full regenerate for a one-package edit |
