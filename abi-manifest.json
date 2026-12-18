@@ -7,12 +7,20 @@
       "pub const AVMEDIA_TYPE_UNKNOWN : Int32 = -1",
       "pub const AVMEDIA_TYPE_VIDEO : Int32 = 0",
       "pub const AV_CODEC_ID_AAC : Int32 = 86018",
+      "pub const AV_CODEC_ID_ASS : Int32 = 94230",
       "pub const AV_CODEC_ID_H264 : Int32 = 27",
       "pub const AV_CODEC_ID_MPEG4 : Int32 = 12",
       "pub const AV_CODEC_ID_NONE : Int32 = 0",
       "pub const AV_CODEC_ID_PCM_S16LE : Int32 = 65536",
       "pub const AV_CODEC_ID_RAWVIDEO : Int32 = 13",
+      "pub const AV_CODEC_ID_SRT : Int32 = 94216",
+      "pub const AV_CODEC_ID_SUBRIP : Int32 = 94225",
       "pub const AV_NOPTS_VALUE : Int64 = -9223372036854775808",
+      "pub const AV_PKT_DATA_CONTENT_LIGHT_LEVEL : Int32 = 22",
+      "pub const AV_PKT_DATA_DISPLAYMATRIX : Int32 = 5",
+      "pub const AV_PKT_DATA_MASTERING_DISPLAY_METADATA : Int32 = 20",
+      "pub const AV_PKT_DATA_NEW_EXTRADATA : Int32 = 1",
+      "pub const AV_PKT_DATA_PALETTE : Int32 = 0",
       "pub const AV_PKT_FLAG_KEY : Int32 = 1",
       "pub const CHANNEL_LAYOUT_MONO : UInt64 = 4",
       "pub const CHANNEL_LAYOUT_STEREO : UInt64 = 3",
@@ -24,6 +32,10 @@
       "pub const SAMPLE_FMT_S16 : Int32 = 1",
       "pub const SAMPLE_FMT_S32 : Int32 = 2",
       "pub const SAMPLE_FMT_U8 : Int32 = 0",
+      "pub const SUBTITLE_ASS : Int32 = 3",
+      "pub const SUBTITLE_BITMAP : Int32 = 1",
+      "pub const SUBTITLE_NONE : Int32 = 0",
+      "pub const SUBTITLE_TEXT : Int32 = 2",
       "pub fn BitstreamFilter::close(Self) -> Unit",
       "pub fn BitstreamFilter::exists(String) -> Bool",
       "pub fn BitstreamFilter::flush(Self) -> Unit raise @FfmpegRuntime.FFmpegError",
@@ -45,6 +57,8 @@
       "pub fn CodecContext::close(Self) -> Unit",
       "pub fn CodecContext::codec_id(Self) -> Int32",
       "pub fn CodecContext::codec_type(Self) -> Int32",
+      "pub fn CodecContext::decode_subtitle(Self, Packet) -> Subtitle? raise @FfmpegRuntime.FFmpegError",
+      "pub fn CodecContext::encode_subtitle(Self, Subtitle, max_size? : Int32) -> Bytes raise @FfmpegRuntime.FFmpegError",
       "pub fn CodecContext::flush_buffers(Self) -> Unit raise @FfmpegRuntime.FFmpegError",
       "pub fn CodecContext::from_parameters(Self, CodecParameters) -> Unit raise @FfmpegRuntime.FFmpegError",
       "pub fn CodecContext::gop_size(Self) -> Int32",
@@ -103,6 +117,7 @@
       "pub fn CodecParameters::new() -> Self raise @FfmpegRuntime.FFmpegError",
       "pub fn CodecParameters::sample_rate(Self) -> Int32",
       "pub fn CodecParameters::width(Self) -> Int32",
+      "pub fn Packet::add_side_data(Self, Int32, Bytes) -> Unit raise @FfmpegRuntime.FFmpegError",
       "pub fn Packet::close(Self) -> Unit",
       "pub fn Packet::data(Self) -> Bytes",
       "pub fn Packet::data_bytes(Self) -> Bytes",
@@ -120,6 +135,8 @@
       "pub fn Packet::set_flags(Self, Int32) -> Unit raise @FfmpegRuntime.FFmpegError",
       "pub fn Packet::set_pts(Self, Int64) -> Unit raise @FfmpegRuntime.FFmpegError",
       "pub fn Packet::set_stream_index(Self, Int32) -> Unit raise @FfmpegRuntime.FFmpegError",
+      "pub fn Packet::side_data(Self, Int32) -> Bytes?",
+      "pub fn Packet::side_data_types(Self) -> Array[Int32]",
       "pub fn Packet::size(Self) -> Int32",
       "pub fn Packet::stream_index(Self) -> Int32",
       "pub fn Packet::unref(Self) -> Unit",
@@ -276,16 +293,23 @@
       "pub const AVMEDIA_TYPE_SUBTITLE : Int32 = 3",
       "pub const AVMEDIA_TYPE_UNKNOWN : Int32 = -1",
       "pub const AVMEDIA_TYPE_VIDEO : Int32 = 0",
+      "pub const AVSEEK_CUR : Int32 = 1",
+      "pub const AVSEEK_END : Int32 = 2",
       "pub const AVSEEK_FLAG_ANY : Int32 = 4",
       "pub const AVSEEK_FLAG_BACKWARD : Int32 = 1",
       "pub const AVSEEK_FLAG_BYTE : Int32 = 2",
       "pub const AVSEEK_FLAG_FRAME : Int32 = 8",
+      "pub const AVSEEK_FORCE : Int32 = 131072",
+      "pub const AVSEEK_SET : Int32 = 0",
+      "pub const AVSEEK_SIZE : Int32 = 65536",
+      "pub fn FormatContext::chapters(Self) -> Array[Chapter]",
       "pub fn FormatContext::close(Self) -> Unit",
       "pub fn FormatContext::duration(Self) -> Int64?",
       "pub fn FormatContext::find_best_stream(Self, Int32) -> Int32?",
       "pub fn FormatContext::format_name(Self) -> String?",
       "pub fn FormatContext::metadata(Self) -> @AvUtil.Dictionary",
       "pub fn FormatContext::metadata_get(Self, String) -> String?",
+      "pub fn FormatContext::open_custom_io((Int32) -> Bytes, seek_cb? : (Int64, Int32) -> Int64, format_name? : String, buffer_size? : Int32) -> Self raise @FfmpegRuntime.FFmpegError",
       "pub fn FormatContext::open_path(String) -> Self raise @FfmpegRuntime.FFmpegError",
       "pub fn FormatContext::read_packet(Self) -> @AvCodec.Packet? raise @FfmpegRuntime.FFmpegError",
       "pub fn FormatContext::seek_frame(Self, Int32, Int64, Int32) -> Unit raise @FfmpegRuntime.FFmpegError",
@@ -302,6 +326,7 @@
       "pub fn FormatContext::stream_nb_frames(Self, Int32) -> Int64?",
       "pub fn FormatContext::stream_time_base(Self, Int32) -> @AvUtil.Rational?",
       "pub fn FormatContext::stream_width(Self, Int32) -> Int32?",
+      "pub fn FormatOutputContext::add_chapter(Self, Int64, @AvUtil.Rational, Int64, Int64, title? : String) -> Unit raise @FfmpegRuntime.FFmpegError",
       "pub fn FormatOutputContext::add_stream(Self, Int32) -> Int32 raise @FfmpegRuntime.FFmpegError",
       "pub fn FormatOutputContext::close(Self) -> Unit",
       "pub fn FormatOutputContext::copy_codec_parameters(Self, Int32, @AvCodec.CodecParameters) -> Unit raise @FfmpegRuntime.FFmpegError",
@@ -310,6 +335,7 @@
       "pub fn FormatOutputContext::finalize(Self) -> Bytes raise @FfmpegRuntime.FFmpegError",
       "pub fn FormatOutputContext::format_name(Self) -> String?",
       "pub fn FormatOutputContext::interleaved_write_frame(Self, @AvCodec.Packet) -> Unit raise @FfmpegRuntime.FFmpegError",
+      "pub fn FormatOutputContext::open_custom_io(String, (Bytes) -> Int32, seek_cb? : (Int64, Int32) -> Int64, buffer_size? : Int32) -> Self raise @FfmpegRuntime.FFmpegError",
       "pub fn FormatOutputContext::open_path(String, format_name? : String) -> Self raise @FfmpegRuntime.FFmpegError",
       "pub fn FormatOutputContext::set_metadata(Self, String, String) -> Unit raise @FfmpegRuntime.FFmpegError",
       "pub fn FormatOutputContext::set_metadata_dict(Self, @AvUtil.Dictionary) -> Unit raise @FfmpegRuntime.FFmpegError",
@@ -355,6 +381,11 @@
       "pub const AV_CH_LAYOUT_MONO : UInt64 = 4",
       "pub const AV_CH_LAYOUT_STEREO : UInt64 = 3",
       "pub const AV_CH_LAYOUT_SURROUND : UInt64 = 7",
+      "pub const AV_FRAME_DATA_A53_CC : Int32 = 1",
+      "pub const AV_FRAME_DATA_CONTENT_LIGHT_LEVEL : Int32 = 14",
+      "pub const AV_FRAME_DATA_DISPLAYMATRIX : Int32 = 6",
+      "pub const AV_FRAME_DATA_GOP_TIMECODE : Int32 = 12",
+      "pub const AV_FRAME_DATA_MASTERING_DISPLAY_METADATA : Int32 = 11",
       "pub const AV_LOG_DEBUG : Int32 = 48",
       "pub const AV_LOG_ERROR : Int32 = 16",
       "pub const AV_LOG_FATAL : Int32 = 8",
@@ -444,6 +475,7 @@
       "pub fn Dictionary::parse_string(Self, String, String, String) -> Unit raise @FfmpegRuntime.FFmpegError",
       "pub fn Dictionary::remove(Self, String) -> Unit raise @FfmpegRuntime.FFmpegError",
       "pub fn Dictionary::set(Self, String, String) -> Unit raise @FfmpegRuntime.FFmpegError",
+      "pub fn Frame::add_side_data(Self, Int32, Bytes) -> Unit raise @FfmpegRuntime.FFmpegError",
       "pub fn Frame::ch_layout_describe(Self) -> String",
       "pub fn Frame::channels(Self) -> Int32",
       "pub fn Frame::clone(Self) -> Self raise @FfmpegRuntime.FFmpegError",
@@ -494,6 +526,8 @@
       "pub fn Frame::set_sample_rate(Self, Int32) -> Unit",
       "pub fn Frame::set_time_base(Self, Rational) -> Unit",
       "pub fn Frame::set_width(Self, Int32) -> Unit",
+      "pub fn Frame::side_data(Self, Int32) -> Bytes?",
+      "pub fn Frame::side_data_types(Self) -> Array[Int32]",
       "pub fn Frame::time_base(Self) -> Rational",
       "pub fn Frame::unref(Self) -> Unit",
       "pub fn Frame::width(Self) -> Int32",
@@ -1031,6 +1065,16 @@
       "params_count": 1,
       "signature": "int32_t mbt_avcodec_context_width(moonbit_value_t obj)"
     },
+    "mbt_avcodec_decode_subtitle": {
+      "file": "AvCodec/glue.c",
+      "params_count": 3,
+      "signature": "moonbit_bytes_t mbt_avcodec_decode_subtitle(moonbit_value_t ctx_obj, moonbit_value_t pkt_obj, void *statusbuf)"
+    },
+    "mbt_avcodec_encode_subtitle": {
+      "file": "AvCodec/glue.c",
+      "params_count": 4,
+      "signature": "moonbit_bytes_t mbt_avcodec_encode_subtitle(moonbit_value_t ctx_obj, moonbit_bytes_t payload, int32_t max_size, void *statusbuf)"
+    },
     "mbt_avcodec_error_eagain": {
       "file": "AvCodec/glue.c",
       "params_count": 0,
@@ -1105,6 +1149,11 @@
       "file": "AvCodec/glue.c",
       "params_count": 3,
       "signature": "int32_t mbt_avcodec_open_context_opts(moonbit_value_t obj, moonbit_value_t codec_obj, moonbit_value_t dict_obj)"
+    },
+    "mbt_avcodec_packet_add_side_data": {
+      "file": "AvCodec/glue.c",
+      "params_count": 3,
+      "signature": "int32_t mbt_avcodec_packet_add_side_data(moonbit_value_t obj, int32_t data_type, moonbit_bytes_t data)"
     },
     "mbt_avcodec_packet_close": {
       "file": "AvCodec/glue.c",
@@ -1185,6 +1234,21 @@
       "file": "AvCodec/glue.c",
       "params_count": 2,
       "signature": "int32_t mbt_avcodec_packet_set_stream_index(moonbit_value_t obj, int32_t v)"
+    },
+    "mbt_avcodec_packet_side_data_count": {
+      "file": "AvCodec/glue.c",
+      "params_count": 1,
+      "signature": "int32_t mbt_avcodec_packet_side_data_count(moonbit_value_t obj)"
+    },
+    "mbt_avcodec_packet_side_data_get": {
+      "file": "AvCodec/glue.c",
+      "params_count": 3,
+      "signature": "moonbit_bytes_t mbt_avcodec_packet_side_data_get(moonbit_value_t obj, int32_t data_type, void *foundbuf)"
+    },
+    "mbt_avcodec_packet_side_data_type_at": {
+      "file": "AvCodec/glue.c",
+      "params_count": 2,
+      "signature": "int32_t mbt_avcodec_packet_side_data_type_at(moonbit_value_t obj, int32_t index)"
     },
     "mbt_avcodec_packet_size": {
       "file": "AvCodec/glue.c",
@@ -1511,6 +1575,51 @@
       "params_count": 2,
       "signature": "int32_t mbt_avformat_add_stream(moonbit_value_t obj, int32_t codec_id)"
     },
+    "mbt_avformat_chapter_count": {
+      "file": "AvFormat/glue.c",
+      "params_count": 1,
+      "signature": "int32_t mbt_avformat_chapter_count(moonbit_value_t obj)"
+    },
+    "mbt_avformat_chapter_end": {
+      "file": "AvFormat/glue.c",
+      "params_count": 2,
+      "signature": "int64_t mbt_avformat_chapter_end(moonbit_value_t obj, int32_t index)"
+    },
+    "mbt_avformat_chapter_id": {
+      "file": "AvFormat/glue.c",
+      "params_count": 2,
+      "signature": "int64_t mbt_avformat_chapter_id(moonbit_value_t obj, int32_t index)"
+    },
+    "mbt_avformat_chapter_metadata_count": {
+      "file": "AvFormat/glue.c",
+      "params_count": 2,
+      "signature": "int32_t mbt_avformat_chapter_metadata_count(moonbit_value_t obj, int32_t index)"
+    },
+    "mbt_avformat_chapter_metadata_key": {
+      "file": "AvFormat/glue.c",
+      "params_count": 3,
+      "signature": "moonbit_bytes_t mbt_avformat_chapter_metadata_key(moonbit_value_t obj, int32_t index, int32_t n)"
+    },
+    "mbt_avformat_chapter_metadata_value": {
+      "file": "AvFormat/glue.c",
+      "params_count": 3,
+      "signature": "moonbit_bytes_t mbt_avformat_chapter_metadata_value(moonbit_value_t obj, int32_t index, int32_t n)"
+    },
+    "mbt_avformat_chapter_start": {
+      "file": "AvFormat/glue.c",
+      "params_count": 2,
+      "signature": "int64_t mbt_avformat_chapter_start(moonbit_value_t obj, int32_t index)"
+    },
+    "mbt_avformat_chapter_tb_den": {
+      "file": "AvFormat/glue.c",
+      "params_count": 2,
+      "signature": "int32_t mbt_avformat_chapter_tb_den(moonbit_value_t obj, int32_t index)"
+    },
+    "mbt_avformat_chapter_tb_num": {
+      "file": "AvFormat/glue.c",
+      "params_count": 2,
+      "signature": "int32_t mbt_avformat_chapter_tb_num(moonbit_value_t obj, int32_t index)"
+    },
     "mbt_avformat_close": {
       "file": "AvFormat/glue.c",
       "params_count": 1,
@@ -1525,6 +1634,11 @@
       "file": "AvFormat/glue.c",
       "params_count": 4,
       "signature": "int32_t mbt_avformat_copy_parameters(moonbit_value_t dst_obj, int32_t dst_index, moonbit_value_t src_obj, int32_t src_index)"
+    },
+    "mbt_avformat_custom_io_id": {
+      "file": "AvFormat/glue.c",
+      "params_count": 1,
+      "signature": "int32_t mbt_avformat_custom_io_id(moonbit_value_t obj)"
     },
     "mbt_avformat_duration": {
       "file": "AvFormat/glue.c",
@@ -1596,10 +1710,20 @@
       "params_count": 3,
       "signature": "void * mbt_avformat_open_bytes(moonbit_bytes_t data, moonbit_bytes_t hint, void *errbuf)"
     },
+    "mbt_avformat_open_custom_io": {
+      "file": "AvFormat/glue.c",
+      "params_count": 5,
+      "signature": "void * mbt_avformat_open_custom_io(int32_t io_id, int32_t has_seek, moonbit_bytes_t format_name, int32_t buffer_size, void *errbuf)"
+    },
     "mbt_avformat_open_output_bytes": {
       "file": "AvFormat/glue.c",
       "params_count": 2,
       "signature": "void * mbt_avformat_open_output_bytes(moonbit_bytes_t format_name, void *errbuf)"
+    },
+    "mbt_avformat_open_output_custom_io": {
+      "file": "AvFormat/glue.c",
+      "params_count": 5,
+      "signature": "void * mbt_avformat_open_output_custom_io(moonbit_bytes_t format_name, int32_t io_id, int32_t has_seek, int32_t buffer_size, void *errbuf)"
     },
     "mbt_avformat_open_output_path": {
       "file": "AvFormat/glue.c",
@@ -1611,10 +1735,20 @@
       "params_count": 3,
       "signature": "void * mbt_avformat_open_output_path_fmt(moonbit_bytes_t path, moonbit_bytes_t format_name, void *errbuf)"
     },
+    "mbt_avformat_output_add_chapter": {
+      "file": "AvFormat/glue.c",
+      "params_count": 7,
+      "signature": "int32_t mbt_avformat_output_add_chapter(moonbit_value_t obj, int64_t id, int32_t tb_num, int32_t tb_den, int64_t start, int64_t end, moonbit_bytes_t title)"
+    },
     "mbt_avformat_output_close": {
       "file": "AvFormat/glue.c",
       "params_count": 1,
       "signature": "void mbt_avformat_output_close(moonbit_value_t obj)"
+    },
+    "mbt_avformat_output_custom_io_id": {
+      "file": "AvFormat/glue.c",
+      "params_count": 1,
+      "signature": "int32_t mbt_avformat_output_custom_io_id(moonbit_value_t obj)"
     },
     "mbt_avformat_output_finalize": {
       "file": "AvFormat/glue.c",
@@ -1665,6 +1799,11 @@
       "file": "AvFormat/glue.c",
       "params_count": 2,
       "signature": "int32_t mbt_avformat_read_frame(moonbit_value_t obj, void *raw_pkt)"
+    },
+    "mbt_avformat_register_io_callbacks": {
+      "file": "AvFormat/glue.c",
+      "params_count": 3,
+      "signature": "void mbt_avformat_register_io_callbacks(void *read_fn, void *write_fn, void *seek_fn)"
     },
     "mbt_avformat_seek_frame": {
       "file": "AvFormat/glue.c",
@@ -1905,6 +2044,11 @@
       "file": "AvUtil/glue.c",
       "params_count": 3,
       "signature": "int32_t mbt_avutil_fifo_write_bytes(moonbit_value_t obj, moonbit_bytes_t src, int32_t nb_samples)"
+    },
+    "mbt_avutil_frame_add_side_data": {
+      "file": "AvUtil/glue.c",
+      "params_count": 3,
+      "signature": "int32_t mbt_avutil_frame_add_side_data(moonbit_value_t obj, int32_t data_type, moonbit_bytes_t data)"
     },
     "mbt_avutil_frame_ch_layout_describe": {
       "file": "AvUtil/glue.c",
@@ -2165,6 +2309,21 @@
       "file": "AvUtil/glue.c",
       "params_count": 2,
       "signature": "void mbt_avutil_frame_set_width(moonbit_value_t obj, int32_t v)"
+    },
+    "mbt_avutil_frame_side_data_count": {
+      "file": "AvUtil/glue.c",
+      "params_count": 1,
+      "signature": "int32_t mbt_avutil_frame_side_data_count(moonbit_value_t obj)"
+    },
+    "mbt_avutil_frame_side_data_get": {
+      "file": "AvUtil/glue.c",
+      "params_count": 3,
+      "signature": "moonbit_bytes_t mbt_avutil_frame_side_data_get(moonbit_value_t obj, int32_t data_type, void *foundbuf)"
+    },
+    "mbt_avutil_frame_side_data_type_at": {
+      "file": "AvUtil/glue.c",
+      "params_count": 2,
+      "signature": "int32_t mbt_avutil_frame_side_data_type_at(moonbit_value_t obj, int32_t index)"
     },
     "mbt_avutil_frame_time_base_den": {
       "file": "AvUtil/glue.c",
@@ -2584,13 +2743,13 @@
   "schema_version": 1,
   "summary": {
     "moonbit_packages": 8,
-    "moonbit_public_apis": 748,
-    "native_c_symbols": 361,
-    "native_extern_c_decls": 364,
+    "moonbit_public_apis": 782,
+    "native_c_symbols": 386,
+    "native_extern_c_decls": 389,
     "native_unused_c_symbols": 7,
-    "wasm_bridge_exports": 229,
-    "wasm_c_symbols": 229,
-    "wasm_js_call_sites_checked": 253
+    "wasm_bridge_exports": 251,
+    "wasm_c_symbols": 251,
+    "wasm_js_call_sites_checked": 288
   },
   "wasm_c_symbols": {
     "mbt_wasm_add_stream": {
@@ -2604,6 +2763,14 @@
     "mbt_wasm_avcodec_close": {
       "params_count": 1,
       "signature": "int32_t mbt_wasm_avcodec_close(int32_t handle)"
+    },
+    "mbt_wasm_avcodec_decode_subtitle": {
+      "params_count": 2,
+      "signature": "int32_t mbt_wasm_avcodec_decode_subtitle(int32_t ctx_handle, int32_t pkt_handle)"
+    },
+    "mbt_wasm_avcodec_encode_subtitle": {
+      "params_count": 4,
+      "signature": "int32_t mbt_wasm_avcodec_encode_subtitle(int32_t ctx_handle, const uint8_t *payload, int32_t payload_len, int32_t max_size)"
     },
     "mbt_wasm_avcodec_find_decoder": {
       "params_count": 1,
@@ -2977,6 +3144,42 @@
       "params_count": 1,
       "signature": "int32_t mbt_wasm_finalize_output(int32_t handle)"
     },
+    "mbt_wasm_fmt_chapter_count": {
+      "params_count": 1,
+      "signature": "int32_t mbt_wasm_fmt_chapter_count(int32_t handle)"
+    },
+    "mbt_wasm_fmt_chapter_end": {
+      "params_count": 2,
+      "signature": "int32_t mbt_wasm_fmt_chapter_end(int32_t handle, int32_t index)"
+    },
+    "mbt_wasm_fmt_chapter_id": {
+      "params_count": 2,
+      "signature": "int32_t mbt_wasm_fmt_chapter_id(int32_t handle, int32_t index)"
+    },
+    "mbt_wasm_fmt_chapter_metadata_count": {
+      "params_count": 2,
+      "signature": "int32_t mbt_wasm_fmt_chapter_metadata_count(int32_t handle, int32_t index)"
+    },
+    "mbt_wasm_fmt_chapter_metadata_key": {
+      "params_count": 3,
+      "signature": "const char * mbt_wasm_fmt_chapter_metadata_key(int32_t handle, int32_t index, int32_t n)"
+    },
+    "mbt_wasm_fmt_chapter_metadata_value": {
+      "params_count": 3,
+      "signature": "const char * mbt_wasm_fmt_chapter_metadata_value(int32_t handle, int32_t index, int32_t n)"
+    },
+    "mbt_wasm_fmt_chapter_start": {
+      "params_count": 2,
+      "signature": "int32_t mbt_wasm_fmt_chapter_start(int32_t handle, int32_t index)"
+    },
+    "mbt_wasm_fmt_chapter_tb_den": {
+      "params_count": 2,
+      "signature": "int32_t mbt_wasm_fmt_chapter_tb_den(int32_t handle, int32_t index)"
+    },
+    "mbt_wasm_fmt_chapter_tb_num": {
+      "params_count": 2,
+      "signature": "int32_t mbt_wasm_fmt_chapter_tb_num(int32_t handle, int32_t index)"
+    },
     "mbt_wasm_fmt_duration": {
       "params_count": 1,
       "signature": "int32_t mbt_wasm_fmt_duration(int32_t handle)"
@@ -3004,6 +3207,10 @@
     "mbt_wasm_fmt_metadata_value": {
       "params_count": 2,
       "signature": "const char * mbt_wasm_fmt_metadata_value(int32_t handle, int32_t n)"
+    },
+    "mbt_wasm_fmt_output_add_chapter": {
+      "params_count": 11,
+      "signature": "int32_t mbt_wasm_fmt_output_add_chapter(int32_t handle, int32_t id_lo, int32_t id_hi, int32_t tb_num, int32_t tb_den, int32_t start_lo, int32_t start_hi, int32_t end_lo, int32_t end_hi, const char *title, int32_t title_len)"
     },
     "mbt_wasm_fmt_output_format_name": {
       "params_count": 1,
@@ -3101,6 +3308,10 @@
       "params_count": 2,
       "signature": "int32_t mbt_wasm_fmt_stream_width(int32_t handle, int32_t index)"
     },
+    "mbt_wasm_frame_add_side_data": {
+      "params_count": 4,
+      "signature": "int32_t mbt_wasm_frame_add_side_data(int32_t handle, int32_t data_type, const uint8_t *data, int32_t len)"
+    },
     "mbt_wasm_frame_channels": {
       "params_count": 1,
       "signature": "int32_t mbt_wasm_frame_channels(int32_t handle)"
@@ -3192,6 +3403,18 @@
     "mbt_wasm_frame_set_width": {
       "params_count": 2,
       "signature": "int32_t mbt_wasm_frame_set_width(int32_t handle, int32_t v)"
+    },
+    "mbt_wasm_frame_side_data_count": {
+      "params_count": 1,
+      "signature": "int32_t mbt_wasm_frame_side_data_count(int32_t handle)"
+    },
+    "mbt_wasm_frame_side_data_get": {
+      "params_count": 2,
+      "signature": "int32_t mbt_wasm_frame_side_data_get(int32_t handle, int32_t data_type)"
+    },
+    "mbt_wasm_frame_side_data_type_at": {
+      "params_count": 2,
+      "signature": "int32_t mbt_wasm_frame_side_data_type_at(int32_t handle, int32_t index)"
     },
     "mbt_wasm_frame_unref": {
       "params_count": 1,
@@ -3297,6 +3520,10 @@
       "params_count": 4,
       "signature": "int32_t mbt_wasm_open_input_bytes(const uint8_t *data, int32_t len, const char *hint, int32_t hint_len)"
     },
+    "mbt_wasm_open_input_custom_io": {
+      "params_count": 5,
+      "signature": "int32_t mbt_wasm_open_input_custom_io(int32_t io_id, int32_t has_seek, const char *format_name, int32_t format_name_len, int32_t buffer_size)"
+    },
     "mbt_wasm_open_input_path": {
       "params_count": 2,
       "signature": "int32_t mbt_wasm_open_input_path(const char *path, int32_t len)"
@@ -3305,9 +3532,17 @@
       "params_count": 2,
       "signature": "int32_t mbt_wasm_open_output_bytes(const char *format_name, int32_t len)"
     },
+    "mbt_wasm_open_output_custom_io": {
+      "params_count": 5,
+      "signature": "int32_t mbt_wasm_open_output_custom_io(const char *format_name, int32_t format_name_len, int32_t io_id, int32_t has_seek, int32_t buffer_size)"
+    },
     "mbt_wasm_open_output_path": {
       "params_count": 4,
       "signature": "int32_t mbt_wasm_open_output_path(const char *path, int32_t path_len, const char *format_name, int32_t format_len)"
+    },
+    "mbt_wasm_packet_add_side_data": {
+      "params_count": 4,
+      "signature": "int32_t mbt_wasm_packet_add_side_data(int32_t handle, int32_t data_type, const uint8_t *data, int32_t len)"
     },
     "mbt_wasm_packet_close": {
       "params_count": 1,
@@ -3352,6 +3587,18 @@
     "mbt_wasm_packet_set_stream_index": {
       "params_count": 2,
       "signature": "int32_t mbt_wasm_packet_set_stream_index(int32_t handle, int32_t v)"
+    },
+    "mbt_wasm_packet_side_data_count": {
+      "params_count": 1,
+      "signature": "int32_t mbt_wasm_packet_side_data_count(int32_t handle)"
+    },
+    "mbt_wasm_packet_side_data_get": {
+      "params_count": 2,
+      "signature": "int32_t mbt_wasm_packet_side_data_get(int32_t handle, int32_t data_type)"
+    },
+    "mbt_wasm_packet_side_data_type_at": {
+      "params_count": 2,
+      "signature": "int32_t mbt_wasm_packet_side_data_type_at(int32_t handle, int32_t index)"
     },
     "mbt_wasm_packet_size": {
       "params_count": 1,

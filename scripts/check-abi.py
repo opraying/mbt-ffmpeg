@@ -167,7 +167,7 @@ def mbt_type_kind(mtype: str) -> str:
         return "f32"
     if t == "Byte":
         return "u8"
-    if t == "Bytes" or t.startswith("FixedArray[") or t == "String":
+    if t == "Bytes" or t.startswith("FixedArray[") or t.startswith("FuncRef[") or t == "String":
         return "ptr"
     if re.match(r"^[A-Z][A-Za-z0-9_]*$", t):
         return "ptr"

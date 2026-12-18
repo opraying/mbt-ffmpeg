@@ -587,3 +587,36 @@ test "frame is_hw_frame and hw_transfer_data errors" {
   dst.close()
   assert_false(f.is_hw_frame())
 }
+
+///|
+test "frame color metadata and side_data round-trip" {
+  let f = @AvUtil.Frame::new()
+  f.set_color_range(@AvUtil.AVCOL_RANGE_JPEG)
+  f.set_color_primaries(9)
+  f.set_color_trc(16)
+  f.set_colorspace(9)
+  assert_eq(f.color_range(), @AvUtil.AVCOL_RANGE_JPEG)
+  assert_eq(f.color_primaries(), 9)
+  assert_eq(f.color_trc(), 16)
+  assert_eq(f.colorspace(), 9)
+
+  assert_eq(f.side_data_types().length(), 0)
+  assert_true(f.side_data(@AvUtil.AV_FRAME_DATA_DISPLAYMATRIX) is None)
+
+  let dm = Bytes::make(36, b'M')
+  let cll = Bytes::from_array([b'A', b'B', b'C', b'D'])
+  f.add_side_data(@AvUtil.AV_FRAME_DATA_DISPLAYMATRIX, dm)
+  f.add_side_data(@AvUtil.AV_FRAME_DATA_CONTENT_LIGHT_LEVEL, cll)
+  let types = f.side_data_types()
+  assert_eq(types.length(), 2)
+  assert_eq(f.side_data(@AvUtil.AV_FRAME_DATA_DISPLAYMATRIX), Some(dm))
+  assert_eq(f.side_data(@AvUtil.AV_FRAME_DATA_CONTENT_LIGHT_LEVEL), Some(cll))
+
+  let cll2 = Bytes::from_array([b'W', b'X', b'Y', b'Z'])
+  f.add_side_data(@AvUtil.AV_FRAME_DATA_CONTENT_LIGHT_LEVEL, cll2)
+  assert_eq(f.side_data(@AvUtil.AV_FRAME_DATA_CONTENT_LIGHT_LEVEL), Some(cll2))
+
+  f.close()
+  assert_eq(f.side_data_types().length(), 0)
+  assert_true(f.side_data(@AvUtil.AV_FRAME_DATA_DISPLAYMATRIX) is None)
+}

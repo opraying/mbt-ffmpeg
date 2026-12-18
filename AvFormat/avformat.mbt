@@ -73,3 +73,33 @@ pub type InputContext = FormatContext
 ///|
 /// rust-ffmpeg `format::context::Output` alias for `FormatOutputContext`.
 pub type OutputContext = FormatOutputContext
+
+///|
+/// Container chapter entry (AVChapter).
+pub(all) struct Chapter {
+  id : Int64
+  time_base : @AvUtil.Rational
+  start : Int64
+  end : Int64
+  metadata : Array[(String, String)]
+}
+
+///|
+/// Seek from beginning of stream (SEEK_SET).
+pub const AVSEEK_SET : Int32 = 0
+
+///|
+/// Seek relative to current position (SEEK_CUR).
+pub const AVSEEK_CUR : Int32 = 1
+
+///|
+/// Seek relative to end of stream (SEEK_END).
+pub const AVSEEK_END : Int32 = 2
+
+///|
+/// Query total stream size in AVIO seek callback (AVSEEK_SIZE).
+pub const AVSEEK_SIZE : Int32 = 65536
+
+///|
+/// Force seek even on unseekable streams (AVSEEK_FORCE).
+pub const AVSEEK_FORCE : Int32 = 131072

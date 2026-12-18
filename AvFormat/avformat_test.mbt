@@ -778,3 +778,186 @@ test "AvFormat: open_path missing file raises FFmpegError" {
     None => abort("open_path on a missing file must raise")
   }
 }
+
+///|
+test "AvFormat: Matroska chapters round-trip" {
+  let out = @AvFormat.open_output_bytes("matroska")
+  let st = out.add_stream(@AvCodec.AV_CODEC_ID_PCM_S16LE)
+  out.set_stream_audio(st, 44100, 1)
+  out.add_chapter(1L, @AvUtil.Rational::new(1L, 1000L), 0L, 5000L, title="Intro")
+  out.add_chapter(2L, @AvUtil.Rational::new(1L, 1000L), 5000L, 10000L, title="Main")
+  out.write_header()
+  let pkt = @AvCodec.Packet::with_data(Bytes::make(1024, b''))
+  pkt.set_stream_index(st)
+  pkt.set_pts(0L)
+  pkt.set_dts(0L)
+  out.write_packet(pkt)
+  pkt.close()
+  let muxed = out.finalize()
+  assert_true(muxed.length() > 0)
+
+  let inp = @AvFormat.open_input_bytes(muxed, format_hint="matroska")
+  let chs = inp.chapters()
+  assert_eq(chs.length(), 2)
+  let mut found_intro = false
+  let mut found_main = false
+  for ch in chs {
+    for kv in ch.metadata {
+      if kv.0 == "title" && kv.1 == "Intro" {
+        found_intro = true
+      }
+      if kv.0 == "title" && kv.1 == "Main" {
+        found_main = true
+      }
+    }
+  }
+  assert_true(found_intro)
+  assert_true(found_main)
+  inp.close()
+}
+
+///|
+test "AvFormat: streaming custom AVIOContext mux and demux round-trip" {
+  // Growable byte buffer backed by user callbacks.
+  let buf : Array[Byte] = []
+  let pos : Ref[Int] = { val: 0 }
+  let write_calls : Ref[Int] = { val: 0 }
+  let write_seeks : Ref[Int] = { val: 0 }
+
+  let write_cb = fn(chunk : Bytes) -> Int32 {
+    write_calls.val = write_calls.val + 1
+    let n = chunk.length()
+    let end_pos = pos.val + n
+    while buf.length() < end_pos {
+      buf.push(b' ')
+    }
+    for i = 0; i < n; i = i + 1 {
+      buf[pos.val + i] = chunk[i]
+    }
+    pos.val = end_pos
+    n
+  }
+  let write_seek = fn(offset : Int64, whence : Int32) -> Int64 {
+    write_seeks.val = write_seeks.val + 1
+    if whence == @AvFormat.AVSEEK_SIZE {
+      return buf.length().to_int64()
+    }
+    let base = if whence == @AvFormat.AVSEEK_SET {
+      0L
+    } else if whence == @AvFormat.AVSEEK_CUR {
+      pos.val.to_int64()
+    } else if whence == @AvFormat.AVSEEK_END {
+      buf.length().to_int64()
+    } else {
+      return -22L
+    }
+    let next = base + offset
+    if next < 0L {
+      return -22L
+    }
+    pos.val = next.to_int()
+    next
+  }
+
+  let out = @AvFormat.FormatOutputContext::open_custom_io(
+    "matroska",
+    write_cb,
+    seek_cb=write_seek,
+    buffer_size=512,
+  )
+  let st = out.add_stream(@AvCodec.AV_CODEC_ID_PCM_S16LE)
+  out.set_stream_audio(st, 44100, 1)
+  out.write_header()
+  for k = 0; k < 6; k = k + 1 {
+    let pkt = @AvCodec.Packet::with_data(Bytes::make(512, b'*'))
+    pkt.set_stream_index(st)
+    pkt.set_pts((k * 256).to_int64())
+    pkt.set_dts((k * 256).to_int64())
+    out.write_packet(pkt)
+    pkt.close()
+  }
+  let _ = out.finalize()
+  assert_true(write_calls.val >= 2)
+  assert_true(buf.length() > 1000)
+
+  // Demux the streamed buffer in small <= 256-byte chunks via read + seek callbacks.
+  let rpos : Ref[Int] = { val: 0 }
+  let read_calls : Ref[Int] = { val: 0 }
+  let read_seeks : Ref[Int] = { val: 0 }
+  let read_cb = fn(max_bytes : Int32) -> Bytes {
+    read_calls.val = read_calls.val + 1
+    let rem = buf.length() - rpos.val
+    if rem <= 0 {
+      return b""
+    }
+    let cap = if max_bytes < 256 { max_bytes } else { 256 }
+    let n = if rem < cap { rem } else { cap }
+    let chunk : Array[Byte] = []
+    for i = 0; i < n; i = i + 1 {
+      chunk.push(buf[rpos.val + i])
+    }
+    rpos.val = rpos.val + n
+    Bytes::from_array(chunk)
+  }
+  let read_seek = fn(offset : Int64, whence : Int32) -> Int64 {
+    read_seeks.val = read_seeks.val + 1
+    if whence == @AvFormat.AVSEEK_SIZE {
+      return buf.length().to_int64()
+    }
+    let base = if whence == @AvFormat.AVSEEK_SET {
+      0L
+    } else if whence == @AvFormat.AVSEEK_CUR {
+      rpos.val.to_int64()
+    } else if whence == @AvFormat.AVSEEK_END {
+      buf.length().to_int64()
+    } else {
+      return -22L
+    }
+    let next = base + offset
+    if next < 0L || next > buf.length().to_int64() {
+      return -22L
+    }
+    rpos.val = next.to_int()
+    next
+  }
+
+  let inp = @AvFormat.FormatContext::open_custom_io(
+    read_cb,
+    seek_cb=read_seek,
+    format_name="matroska",
+    buffer_size=512,
+  )
+  assert_eq(inp.stream_count(), 1)
+  let mut pkt_count = 0
+  while true {
+    match inp.read_packet() {
+      Some(p) => {
+        pkt_count = pkt_count + 1
+        p.close()
+      }
+      None => break
+    }
+  }
+  assert_eq(pkt_count, 6)
+  assert_true(read_calls.val >= 4)
+  assert_true(read_seeks.val >= 1)
+  inp.close()
+
+  // Also verify non-seekable streaming demux (seek_cb omitted).
+  let rpos2 : Ref[Int] = { val: 0 }
+  let inp2 = @AvFormat.FormatContext::open_custom_io(
+    fn(max_bytes) {
+      let rem = buf.length() - rpos2.val
+      if rem <= 0 { return b"" }
+      let n = if rem < max_bytes { rem } else { max_bytes }
+      let chunk : Array[Byte] = []
+      for i = 0; i < n; i = i + 1 { chunk.push(buf[rpos2.val + i]) }
+      rpos2.val = rpos2.val + n
+      Bytes::from_array(chunk)
+    },
+    format_name="matroska",
+    buffer_size=512,
+  )
+  assert_eq(inp2.stream_count(), 1)
+  inp2.close()
+}

@@ -19,6 +19,8 @@ pub const AVMEDIA_TYPE_VIDEO : Int32 = 0
 
 pub const AV_CODEC_ID_AAC : Int32 = 86018
 
+pub const AV_CODEC_ID_ASS : Int32 = 94230
+
 pub const AV_CODEC_ID_H264 : Int32 = 27
 
 pub const AV_CODEC_ID_MPEG4 : Int32 = 12
@@ -29,7 +31,21 @@ pub const AV_CODEC_ID_PCM_S16LE : Int32 = 65536
 
 pub const AV_CODEC_ID_RAWVIDEO : Int32 = 13
 
+pub const AV_CODEC_ID_SRT : Int32 = 94216
+
+pub const AV_CODEC_ID_SUBRIP : Int32 = 94225
+
 pub const AV_NOPTS_VALUE : Int64 = -9223372036854775808
+
+pub const AV_PKT_DATA_CONTENT_LIGHT_LEVEL : Int32 = 22
+
+pub const AV_PKT_DATA_DISPLAYMATRIX : Int32 = 5
+
+pub const AV_PKT_DATA_MASTERING_DISPLAY_METADATA : Int32 = 20
+
+pub const AV_PKT_DATA_NEW_EXTRADATA : Int32 = 1
+
+pub const AV_PKT_DATA_PALETTE : Int32 = 0
 
 pub const AV_PKT_FLAG_KEY : Int32 = 1
 
@@ -52,6 +68,14 @@ pub const SAMPLE_FMT_S16 : Int32 = 1
 pub const SAMPLE_FMT_S32 : Int32 = 2
 
 pub const SAMPLE_FMT_U8 : Int32 = 0
+
+pub const SUBTITLE_ASS : Int32 = 3
+
+pub const SUBTITLE_BITMAP : Int32 = 1
+
+pub const SUBTITLE_NONE : Int32 = 0
+
+pub const SUBTITLE_TEXT : Int32 = 2
 
 pub fn codec_name(Int32) -> String
 
@@ -128,6 +152,8 @@ pub fn CodecContext::channels(Self) -> Int32
 pub fn CodecContext::close(Self) -> Unit
 pub fn CodecContext::codec_id(Self) -> Int32
 pub fn CodecContext::codec_type(Self) -> Int32
+pub fn CodecContext::decode_subtitle(Self, Packet) -> Subtitle? raise @FfmpegRuntime.FFmpegError
+pub fn CodecContext::encode_subtitle(Self, Subtitle, max_size? : Int32) -> Bytes raise @FfmpegRuntime.FFmpegError
 pub fn CodecContext::flush_buffers(Self) -> Unit raise @FfmpegRuntime.FFmpegError
 pub fn CodecContext::from_parameters(Self, CodecParameters) -> Unit raise @FfmpegRuntime.FFmpegError
 pub fn CodecContext::gop_size(Self) -> Int32
@@ -190,6 +216,7 @@ pub fn CodecParameters::sample_rate(Self) -> Int32
 pub fn CodecParameters::width(Self) -> Int32
 
 pub type Packet
+pub fn Packet::add_side_data(Self, Int32, Bytes) -> Unit raise @FfmpegRuntime.FFmpegError
 pub fn Packet::close(Self) -> Unit
 pub fn Packet::data(Self) -> Bytes
 pub fn Packet::data_bytes(Self) -> Bytes
@@ -207,6 +234,8 @@ pub fn Packet::set_duration(Self, Int64) -> Unit raise @FfmpegRuntime.FFmpegErro
 pub fn Packet::set_flags(Self, Int32) -> Unit raise @FfmpegRuntime.FFmpegError
 pub fn Packet::set_pts(Self, Int64) -> Unit raise @FfmpegRuntime.FFmpegError
 pub fn Packet::set_stream_index(Self, Int32) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn Packet::side_data(Self, Int32) -> Bytes?
+pub fn Packet::side_data_types(Self) -> Array[Int32]
 pub fn Packet::size(Self) -> Int32
 pub fn Packet::stream_index(Self) -> Int32
 pub fn Packet::unref(Self) -> Unit
@@ -222,6 +251,24 @@ pub(all) enum ReceivePacketOutcome {
   Packet(Packet)
   Eagain
   Eof
+}
+
+pub(all) struct Subtitle {
+  format : Int32
+  start_display_time : UInt32
+  end_display_time : UInt32
+  pts : Int64
+  rects : Array[SubtitleRect]
+}
+
+pub(all) struct SubtitleRect {
+  rect_type : Int32
+  text : String
+  ass : String
+  x : Int32
+  y : Int32
+  w : Int32
+  h : Int32
 }
 
 // Type aliases

@@ -1706,3 +1706,119 @@ pub fn CodecContext::hw_frames_ctx(
     Some(mbt_ffmpeg_assume_hwframes(p))
   }
 }
+
+///|
+#borrow(pkt)
+extern "C" fn mbt_avcodec_packet_side_data_count(pkt : Packet) -> Int32 = "mbt_avcodec_packet_side_data_count"
+
+///|
+#borrow(pkt)
+extern "C" fn mbt_avcodec_packet_side_data_type_at(
+  pkt : Packet,
+  index : Int32,
+) -> Int32 = "mbt_avcodec_packet_side_data_type_at"
+
+///|
+#borrow(pkt, foundbuf)
+extern "C" fn mbt_avcodec_packet_side_data_get(
+  pkt : Packet,
+  data_type : Int32,
+  foundbuf : FixedArray[Int32],
+) -> Bytes = "mbt_avcodec_packet_side_data_get"
+
+///|
+#borrow(pkt, data)
+extern "C" fn mbt_avcodec_packet_add_side_data(
+  pkt : Packet,
+  data_type : Int32,
+  data : Bytes,
+) -> Int32 = "mbt_avcodec_packet_add_side_data"
+
+///|
+/// Return all side_data type IDs currently attached to this Packet.
+pub fn Packet::side_data_types(self : Packet) -> Array[Int32] {
+  let n = mbt_avcodec_packet_side_data_count(self)
+  let out : Array[Int32] = []
+  for i = 0; i < n; i = i + 1 {
+    let t = mbt_avcodec_packet_side_data_type_at(self, i)
+    if t >= 0 {
+      out.push(t)
+    }
+  }
+  out
+}
+
+///|
+/// Read a copy of the side_data payload for data_type, or None if absent.
+pub fn Packet::side_data(self : Packet, data_type : Int32) -> Bytes? {
+  let foundbuf : FixedArray[Int32] = FixedArray::make(1, 0)
+  let b = mbt_avcodec_packet_side_data_get(self, data_type, foundbuf)
+  if foundbuf[0] != 0 {
+    Some(b)
+  } else {
+    None
+  }
+}
+
+///|
+/// Attach or replace a side_data entry of data_type on this Packet.
+pub fn Packet::add_side_data(
+  self : Packet,
+  data_type : Int32,
+  data : Bytes,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(mbt_avcodec_packet_add_side_data(self, data_type, data))
+}
+
+///|
+#borrow(ctx, pkt, statusbuf)
+extern "C" fn mbt_avcodec_decode_subtitle(
+  ctx : CodecContext,
+  pkt : Packet,
+  statusbuf : FixedArray[Int32],
+) -> Bytes = "mbt_avcodec_decode_subtitle"
+
+///|
+#borrow(ctx, payload, statusbuf)
+extern "C" fn mbt_avcodec_encode_subtitle(
+  ctx : CodecContext,
+  payload : Bytes,
+  max_size : Int32,
+  statusbuf : FixedArray[Int32],
+) -> Bytes = "mbt_avcodec_encode_subtitle"
+
+///|
+/// Decode a subtitle packet (avcodec_decode_subtitle2).
+pub fn CodecContext::decode_subtitle(
+  self : CodecContext,
+  pkt : Packet,
+) -> Subtitle? raise @FfmpegRuntime.FFmpegError {
+  let status : FixedArray[Int32] = FixedArray::make(1, 0)
+  let raw = mbt_avcodec_decode_subtitle(self, pkt, status)
+  let rc = status[0]
+  if rc < 0 {
+    @FfmpegRuntime.check(rc)
+  }
+  if rc == 0 {
+    None
+  } else {
+    deserialize_subtitle(raw)
+  }
+}
+
+///|
+/// Encode a Subtitle into packet bytes (avcodec_encode_subtitle).
+pub fn CodecContext::encode_subtitle(
+  self : CodecContext,
+  sub : Subtitle,
+  max_size~ : Int32 = 65536,
+) -> Bytes raise @FfmpegRuntime.FFmpegError {
+  let status : FixedArray[Int32] = FixedArray::make(1, 0)
+  let payload = serialize_subtitle(sub)
+  let out = mbt_avcodec_encode_subtitle(self, payload, max_size, status)
+  let rc = status[0]
+  if rc < 0 {
+    @FfmpegRuntime.check(rc)
+  }
+  out
+}

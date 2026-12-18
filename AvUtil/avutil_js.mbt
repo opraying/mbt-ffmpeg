@@ -254,6 +254,7 @@ pub struct Frame {
   priv mut color_primaries : Int32
   priv mut color_trc : Int32
   priv mut colorspace : Int32
+  priv mut side_data : Array[(Int32, Bytes)]
   priv mut channels : Int32
   priv mut ch_layout_mask : UInt64
   priv mut wasm_handle : Int32
@@ -303,6 +304,7 @@ pub fn Frame::new() -> Frame raise @FfmpegRuntime.FFmpegError {
     color_primaries: 2,
     color_trc: 2,
     colorspace: 2,
+    side_data: [],
     channels: 0,
     ch_layout_mask: 0UL,
     wasm_handle: 0,
@@ -376,6 +378,7 @@ pub fn Frame::unref(self : Frame) -> Unit {
   self.color_primaries = 2
   self.color_trc = 2
   self.colorspace = 2
+  self.side_data = []
   self.channels = 0
   self.ch_layout_mask = 0UL
 }
@@ -1150,6 +1153,7 @@ pub fn Frame::clone(self : Frame) -> Frame raise @FfmpegRuntime.FFmpegError {
     color_primaries: self.color_primaries,
     color_trc: self.color_trc,
     colorspace: self.colorspace,
+    side_data: self.side_data.copy(),
     channels: self.channels,
     ch_layout_mask: self.ch_layout_mask,
     wasm_handle: 0,
@@ -1902,6 +1906,20 @@ pub fn wasm_adopt_frame(
 }
 
 ///|
+///|
+extern "js" fn js_avutil_call4(
+  name : String,
+  a0 : Int32,
+  a1 : Int32,
+  a2 : Int32,
+  a3 : Int32,
+) -> Int32 =
+  #| (name, a0, a1, a2, a3) => {
+  #|   const b = globalThis.__mbt_ffmpeg_wasm;
+  #|   if (!b || !b.call) return -38;
+  #|   return b.call(name, a0, a1, a2, a3) | 0;
+  #| }
+
 extern "js" fn js_avutil_call6(
   name : String,
   a0 : Int32,
@@ -2089,4 +2107,85 @@ pub fn Frame::is_hw_frame(self : Frame) -> Bool {
   } else {
     false
   }
+}
+
+///|
+pub fn Frame::side_data_types(self : Frame) -> Array[Int32] {
+  if self.closed {
+    return []
+  }
+  if self.has_live_wasm() && @FfmpegRuntime.is_wasm_ready() {
+    let n = js_avutil_call1("mbt_wasm_frame_side_data_count", self.wasm_handle)
+    let out : Array[Int32] = []
+    for i = 0; i < n; i = i + 1 {
+      let t = js_avutil_call2("mbt_wasm_frame_side_data_type_at", self.wasm_handle, i)
+      if t >= 0 {
+        out.push(t)
+      }
+    }
+    return out
+  }
+  let out : Array[Int32] = []
+  for entry in self.side_data {
+    out.push(entry.0)
+  }
+  out
+}
+
+///|
+pub fn Frame::side_data(self : Frame, data_type : Int32) -> Bytes? {
+  if self.closed {
+    return None
+  }
+  if self.has_live_wasm() && @FfmpegRuntime.is_wasm_ready() {
+    let rc = js_avutil_call2("mbt_wasm_frame_side_data_get", self.wasm_handle, data_type)
+    if rc <= 0 {
+      return None
+    }
+    let ptr = js_avutil_call0("mbt_wasm_last_blob_ptr")
+    let len = js_avutil_call0("mbt_wasm_last_blob_len")
+    let out = if ptr != 0 && len > 0 {
+      @FfmpegRuntime.wasm_read_bytes(ptr, len)
+    } else {
+      b""
+    }
+    ignore(js_avutil_call0("mbt_wasm_last_blob_free"))
+    return Some(out)
+  }
+  for entry in self.side_data {
+    if entry.0 == data_type {
+      return Some(entry.1)
+    }
+  }
+  None
+}
+
+///|
+pub fn Frame::add_side_data(
+  self : Frame,
+  data_type : Int32,
+  data : Bytes,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  if self.closed {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  if self.has_live_wasm() && @FfmpegRuntime.is_wasm_ready() {
+    let ptr = if data.length() == 0 { 0 } else { @FfmpegRuntime.wasm_alloc_bytes(data) }
+    if data.length() > 0 && ptr == 0 {
+      @FfmpegRuntime.check(@FfmpegRuntime.averror_enomem())
+    }
+    let rc = js_avutil_call4("mbt_wasm_frame_add_side_data", self.wasm_handle, data_type, ptr, data.length())
+    if ptr != 0 {
+      @FfmpegRuntime.wasm_free(ptr)
+    }
+    @FfmpegRuntime.check(rc)
+  }
+  let next : Array[(Int32, Bytes)] = []
+  for entry in self.side_data {
+    if entry.0 != data_type {
+      next.push(entry)
+    }
+  }
+  next.push((data_type, js_bytes_clone(data)))
+  self.side_data = next
 }

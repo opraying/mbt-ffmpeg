@@ -54,6 +54,73 @@ extern "js" fn js_install_avformat_handle_mock() -> Unit =
   #|   function call(name, ...a) {
   #|     switch (name) {
   #|       case "mbt_wasm_avformat_version": return (60 << 16) | (16 << 8) | 100;
+  #|       case "mbt_wasm_fmt_output_add_chapter": {
+  #|         const s = outOf(slots.get(a[0] | 0));
+  #|         if (!s) return EINVAL;
+  #|         s.chapters = s.chapters || [];
+  #|         s.chapters.push({
+  #|           id: joinI64(a[1], a[2]), tbNum: a[3] | 0, tbDen: a[4] | 0,
+  #|           start: joinI64(a[5], a[6]), end: joinI64(a[7], a[8]),
+  #|           title: readStr(a[9], a[10]),
+  #|         });
+  #|         return 0;
+  #|       }
+  #|       case "mbt_wasm_fmt_chapter_count": {
+  #|         const s = inOf(slots.get(a[0] | 0));
+  #|         return s && s.chapters ? s.chapters.length : 0;
+  #|       }
+  #|       case "mbt_wasm_fmt_chapter_id": {
+  #|         const s = inOf(slots.get(a[0] | 0));
+  #|         const ch = s && s.chapters && s.chapters[a[1] | 0];
+  #|         lastI64 = ch ? ch.id : 0n; return 0;
+  #|       }
+  #|       case "mbt_wasm_fmt_chapter_tb_num": {
+  #|         const s = inOf(slots.get(a[0] | 0));
+  #|         const ch = s && s.chapters && s.chapters[a[1] | 0];
+  #|         return ch ? ch.tbNum : 0;
+  #|       }
+  #|       case "mbt_wasm_fmt_chapter_tb_den": {
+  #|         const s = inOf(slots.get(a[0] | 0));
+  #|         const ch = s && s.chapters && s.chapters[a[1] | 0];
+  #|         return ch ? ch.tbDen : 1;
+  #|       }
+  #|       case "mbt_wasm_fmt_chapter_start": {
+  #|         const s = inOf(slots.get(a[0] | 0));
+  #|         const ch = s && s.chapters && s.chapters[a[1] | 0];
+  #|         lastI64 = ch ? ch.start : 0n; return 0;
+  #|       }
+  #|       case "mbt_wasm_fmt_chapter_end": {
+  #|         const s = inOf(slots.get(a[0] | 0));
+  #|         const ch = s && s.chapters && s.chapters[a[1] | 0];
+  #|         lastI64 = ch ? ch.end : 0n; return 0;
+  #|       }
+  #|       case "mbt_wasm_fmt_chapter_metadata_count": {
+  #|         const s = inOf(slots.get(a[0] | 0));
+  #|         const ch = s && s.chapters && s.chapters[a[1] | 0];
+  #|         return ch && ch.title ? 1 : 0;
+  #|       }
+  #|       case "mbt_wasm_open_input_custom_io": {
+  #|         const ioId = a[0] | 0;
+  #|         const m = globalThis.__mbt_ffmpeg_custom_io;
+  #|         const entry = m && m.get(ioId);
+  #|         if (!entry || !entry.read) return EINVAL;
+  #|         const chunk = entry.read(64);
+  #|         if (entry.seek) entry.seek(0n, 65536);
+  #|         return allocSlot({
+  #|           kind: "fmt_in", streams: 1, codecId: 65536, mediaType: 1,
+  #|           width: 0, height: 0, sampleRate: 44100, channels: 1,
+  #|           duration: 1000000n, bitRate: 705600n, tbNum: 1, tbDen: 44100,
+  #|           pktIndex: 0, packets: [chunk], chapters: [{ id: 1n, tbNum: 1, tbDen: 1000, start: 0n, end: 5000n, title: "Intro" }],
+  #|         });
+  #|       }
+  #|       case "mbt_wasm_open_output_custom_io": {
+  #|         const ioId = a[2] | 0;
+  #|         const m = globalThis.__mbt_ffmpeg_custom_io;
+  #|         const entry = m && m.get(ioId);
+  #|         if (!entry || !entry.write) return EINVAL;
+  #|         entry.write(new Uint8Array([1, 2, 3, 4]));
+  #|         return allocSlot({ kind: "fmt_out", format: readStr(a[0], a[1]), streams: 0, packets: [], chapters: [] });
+  #|       }
   #|       case "mbt_wasm_open_input_bytes": {
   #|         if ((a[1] | 0) <= 0) return EINVAL;
   #|         return allocSlot({
@@ -329,6 +396,12 @@ extern "js" fn js_install_avformat_handle_mock() -> Unit =
   #|     }
   #|   }
   #|   function callString(name, ...a) {
+  #|     if (name === "mbt_wasm_fmt_chapter_metadata_key") return "title";
+  #|     if (name === "mbt_wasm_fmt_chapter_metadata_value") {
+  #|       const s = inOf(slots.get(a[0] | 0));
+  #|       const ch = s && s.chapters && s.chapters[a[1] | 0];
+  #|       return ch ? (ch.title || "") : "";
+  #|     }
   #|     if (name === "mbt_wasm_fmt_format_name") {
   #|       const s = inOf(slots.get(a[0] | 0)); return s ? s.formatName : "";
   #|     }
@@ -682,5 +755,46 @@ test "AvFormat (js): open_path and set_timeout_ms via mock MEMFS" {
   )
   assert_eq(out.format_name(), Some("wav"))
   out.close()
+  js_reset_ffmpeg_wasm()
+}
+
+///|
+test "AvFormat (js): custom IO callbacks and chapters via mock Wasm" {
+  js_reset_ffmpeg_wasm()
+  js_install_avformat_handle_mock()
+  let written : Ref[Int] = { val: 0 }
+  let out = @AvFormat.FormatOutputContext::open_custom_io(
+    "matroska",
+    fn(chunk) {
+      written.val = written.val + chunk.length()
+      chunk.length()
+    },
+  )
+  out.add_chapter(1L, @AvUtil.Rational::new(1L, 1000L), 0L, 5000L, title="Intro")
+  out.close()
+  assert_eq(written.val, 4)
+
+  let reads : Ref[Int] = { val: 0 }
+  let seeks : Ref[Int] = { val: 0 }
+  let inp = @AvFormat.FormatContext::open_custom_io(
+    fn(_max) {
+      reads.val = reads.val + 1
+      b"Eß£"
+    },
+    seek_cb=fn(_off, _w) {
+      seeks.val = seeks.val + 1
+      4L
+    },
+    format_name="matroska",
+  )
+  assert_eq(reads.val, 1)
+  assert_eq(seeks.val, 1)
+  let chs = inp.chapters()
+  assert_eq(chs.length(), 1)
+  assert_eq(chs[0].id, 1L)
+  assert_eq(chs[0].metadata.length(), 1)
+  assert_eq(chs[0].metadata[0].0, "title")
+  assert_eq(chs[0].metadata[0].1, "Intro")
+  inp.close()
   js_reset_ffmpeg_wasm()
 }

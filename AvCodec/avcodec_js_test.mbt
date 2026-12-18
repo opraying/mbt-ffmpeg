@@ -782,3 +782,41 @@ test "codec context threading js parity" {
   assert_eq(ctx.thread_count(), 0)
   assert_eq(ctx.thread_type(), 0)
 }
+
+///|
+test "packet side_data and subtitle js parity" {
+  let pkt = @AvCodec.Packet::new()
+  let dm = Bytes::make(36, b'K')
+  pkt.add_side_data(@AvCodec.AV_PKT_DATA_DISPLAYMATRIX, dm)
+  assert_eq(pkt.side_data_types().length(), 1)
+  assert_eq(pkt.side_data(@AvCodec.AV_PKT_DATA_DISPLAYMATRIX), Some(dm))
+  pkt.close()
+
+  let enc = match @AvCodec.find_encoder(@AvCodec.AV_CODEC_ID_PCM_S16LE) {
+    Some(c) => c
+    None => abort("pcm_s16le must exist")
+  }
+  let ctx = @AvCodec.CodecContext::new(enc)
+  ctx.set_sample_rate(44100)
+  ctx.set_channels(1)
+  ctx.open(enc)
+  let sub : @AvCodec.Subtitle = {
+    format: 1,
+    start_display_time: 0U,
+    end_display_time: 1000U,
+    pts: 500L,
+    rects: [{ rect_type: @AvCodec.SUBTITLE_TEXT, text: "JS Subtitle", ass: "", x: 0, y: 0, w: 0, h: 0 }],
+  }
+  let encoded = ctx.encode_subtitle(sub)
+  let spkt = @AvCodec.Packet::with_data(encoded)
+  spkt.set_pts(500L)
+  match ctx.decode_subtitle(spkt) {
+    Some(dec_sub) => {
+      assert_eq(dec_sub.rects.length(), 1)
+      assert_eq(dec_sub.rects[0].text, "JS Subtitle")
+    }
+    None => abort("expected JS subtitle decode")
+  }
+  spkt.close()
+  ctx.close()
+}

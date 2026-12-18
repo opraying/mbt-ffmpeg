@@ -22,6 +22,10 @@ pub const AVMEDIA_TYPE_UNKNOWN : Int32 = -1
 
 pub const AVMEDIA_TYPE_VIDEO : Int32 = 0
 
+pub const AVSEEK_CUR : Int32 = 1
+
+pub const AVSEEK_END : Int32 = 2
+
 pub const AVSEEK_FLAG_ANY : Int32 = 4
 
 pub const AVSEEK_FLAG_BACKWARD : Int32 = 1
@@ -29,6 +33,12 @@ pub const AVSEEK_FLAG_BACKWARD : Int32 = 1
 pub const AVSEEK_FLAG_BYTE : Int32 = 2
 
 pub const AVSEEK_FLAG_FRAME : Int32 = 8
+
+pub const AVSEEK_FORCE : Int32 = 131072
+
+pub const AVSEEK_SET : Int32 = 0
+
+pub const AVSEEK_SIZE : Int32 = 65536
 
 pub fn error_message(Int32) -> String
 
@@ -49,14 +59,24 @@ pub fn version_minor() -> UInt32
 // Errors
 
 // Types and methods
+pub(all) struct Chapter {
+  id : Int64
+  time_base : @AvUtil.Rational
+  start : Int64
+  end : Int64
+  metadata : Array[(String, String)]
+}
+
 #alias(InputContext)
 pub type FormatContext
+pub fn FormatContext::chapters(Self) -> Array[Chapter]
 pub fn FormatContext::close(Self) -> Unit
 pub fn FormatContext::duration(Self) -> Int64?
 pub fn FormatContext::find_best_stream(Self, Int32) -> Int32?
 pub fn FormatContext::format_name(Self) -> String?
 pub fn FormatContext::metadata(Self) -> @AvUtil.Dictionary
 pub fn FormatContext::metadata_get(Self, String) -> String?
+pub fn FormatContext::open_custom_io((Int32) -> Bytes, seek_cb? : (Int64, Int32) -> Int64, format_name? : String, buffer_size? : Int32) -> Self raise @FfmpegRuntime.FFmpegError
 pub fn FormatContext::open_path(String) -> Self raise @FfmpegRuntime.FFmpegError
 pub fn FormatContext::read_packet(Self) -> @AvCodec.Packet? raise @FfmpegRuntime.FFmpegError
 pub fn FormatContext::seek_frame(Self, Int32, Int64, Int32) -> Unit raise @FfmpegRuntime.FFmpegError
@@ -76,6 +96,7 @@ pub fn FormatContext::stream_width(Self, Int32) -> Int32?
 
 #alias(OutputContext)
 pub type FormatOutputContext
+pub fn FormatOutputContext::add_chapter(Self, Int64, @AvUtil.Rational, Int64, Int64, title? : String) -> Unit raise @FfmpegRuntime.FFmpegError
 pub fn FormatOutputContext::add_stream(Self, Int32) -> Int32 raise @FfmpegRuntime.FFmpegError
 pub fn FormatOutputContext::close(Self) -> Unit
 pub fn FormatOutputContext::copy_codec_parameters(Self, Int32, @AvCodec.CodecParameters) -> Unit raise @FfmpegRuntime.FFmpegError
@@ -84,6 +105,7 @@ pub fn FormatOutputContext::copy_stream_parameters_from_context(Self, Int32, @Av
 pub fn FormatOutputContext::finalize(Self) -> Bytes raise @FfmpegRuntime.FFmpegError
 pub fn FormatOutputContext::format_name(Self) -> String?
 pub fn FormatOutputContext::interleaved_write_frame(Self, @AvCodec.Packet) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn FormatOutputContext::open_custom_io(String, (Bytes) -> Int32, seek_cb? : (Int64, Int32) -> Int64, buffer_size? : Int32) -> Self raise @FfmpegRuntime.FFmpegError
 pub fn FormatOutputContext::open_path(String, format_name? : String) -> Self raise @FfmpegRuntime.FFmpegError
 pub fn FormatOutputContext::set_metadata(Self, String, String) -> Unit raise @FfmpegRuntime.FFmpegError
 pub fn FormatOutputContext::set_metadata_dict(Self, @AvUtil.Dictionary) -> Unit raise @FfmpegRuntime.FFmpegError

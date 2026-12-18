@@ -531,7 +531,11 @@ pub fn open_output_bytes(
 /// Explicit, idempotent close; see the type doc. After `close`, probing
 /// accessors behave as on an empty context (0 streams, no durations).
 pub fn FormatContext::close(self : FormatContext) -> Unit {
+  let id = mbt_avformat_custom_io_id(self)
   mbt_avformat_close(self)
+  if id > 0 {
+    custom_io_table.remove(id)
+  }
 }
 
 ///|
@@ -864,7 +868,11 @@ pub fn FormatContext::read_packet(
 /// Explicit, idempotent close of an output context. If a header was
 /// written and a trailer was not, the trailer is flushed first.
 pub fn FormatOutputContext::close(self : FormatOutputContext) -> Unit {
+  let id = mbt_avformat_output_custom_io_id(self)
   mbt_avformat_output_close(self)
+  if id > 0 {
+    custom_io_table.remove(id)
+  }
 }
 
 ///|
@@ -1330,4 +1338,219 @@ pub fn FormatContext::metadata(self : FormatContext) -> @AvUtil.Dictionary {
     }
   }
   dict
+}
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avformat_chapter_count(ctx : FormatContext) -> Int32 = "mbt_avformat_chapter_count"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avformat_chapter_id(ctx : FormatContext, index : Int32) -> Int64 = "mbt_avformat_chapter_id"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avformat_chapter_tb_num(ctx : FormatContext, index : Int32) -> Int32 = "mbt_avformat_chapter_tb_num"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avformat_chapter_tb_den(ctx : FormatContext, index : Int32) -> Int32 = "mbt_avformat_chapter_tb_den"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avformat_chapter_start(ctx : FormatContext, index : Int32) -> Int64 = "mbt_avformat_chapter_start"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avformat_chapter_end(ctx : FormatContext, index : Int32) -> Int64 = "mbt_avformat_chapter_end"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avformat_chapter_metadata_count(ctx : FormatContext, index : Int32) -> Int32 = "mbt_avformat_chapter_metadata_count"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avformat_chapter_metadata_key(ctx : FormatContext, index : Int32, n : Int32) -> Bytes = "mbt_avformat_chapter_metadata_key"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avformat_chapter_metadata_value(ctx : FormatContext, index : Int32, n : Int32) -> Bytes = "mbt_avformat_chapter_metadata_value"
+
+///|
+#borrow(ctx, title)
+extern "C" fn mbt_avformat_output_add_chapter(
+  ctx : FormatOutputContext,
+  id : Int64,
+  tb_num : Int32,
+  tb_den : Int32,
+  start : Int64,
+  end : Int64,
+  title : Bytes,
+) -> Int32 = "mbt_avformat_output_add_chapter"
+
+///|
+/// Read all container chapters (AVFormatContext.chapters).
+pub fn FormatContext::chapters(self : FormatContext) -> Array[Chapter] {
+  let n = mbt_avformat_chapter_count(self)
+  let out : Array[Chapter] = []
+  for i = 0; i < n; i = i + 1 {
+    let id = mbt_avformat_chapter_id(self, i)
+    let tb_num = mbt_avformat_chapter_tb_num(self, i)
+    let tb_den = mbt_avformat_chapter_tb_den(self, i)
+    let start = mbt_avformat_chapter_start(self, i)
+    let end = mbt_avformat_chapter_end(self, i)
+    let mcnt = mbt_avformat_chapter_metadata_count(self, i)
+    let meta : Array[(String, String)] = []
+    for j = 0; j < mcnt; j = j + 1 {
+      let k = @utf8.decode_lossy(mbt_avformat_chapter_metadata_key(self, i, j))
+      let v = @utf8.decode_lossy(mbt_avformat_chapter_metadata_value(self, i, j))
+      meta.push((k, v))
+    }
+    out.push({ id, time_base: @AvUtil.Rational::new(tb_num.to_int64(), tb_den.to_int64()), start, end, metadata: meta })
+  }
+  out
+}
+
+///|
+/// Add a chapter to this muxer before write_header.
+pub fn FormatOutputContext::add_chapter(
+  self : FormatOutputContext,
+  id : Int64,
+  time_base : @AvUtil.Rational,
+  start : Int64,
+  end : Int64,
+  title~ : String = "",
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(
+    mbt_avformat_output_add_chapter(
+      self,
+      id,
+      time_base.num.to_int(),
+      time_base.den.to_int(),
+      start,
+      end,
+      @utf8.encode(title),
+    ),
+  )
+}
+
+
+priv struct CustomIoEntry {
+  read_cb : ((Int32) -> Bytes)?
+  write_cb : ((Bytes) -> Int32)?
+  seek_cb : ((Int64, Int32) -> Int64)?
+}
+
+let custom_io_table : Map[Int32, CustomIoEntry] = Map([])
+
+let custom_io_next_id : Ref[Int32] = { val: 1 }
+
+let custom_io_registered : Ref[Bool] = { val: false }
+
+///|
+extern "C" fn mbt_avformat_register_io_callbacks(
+  read_fn : FuncRef[(Int32, Int32) -> Bytes],
+  write_fn : FuncRef[(Int32, Bytes) -> Int32],
+  seek_fn : FuncRef[(Int32, Int64, Int32) -> Int64],
+) -> Unit = "mbt_avformat_register_io_callbacks"
+
+///|
+#borrow(format_name, errbuf)
+extern "C" fn mbt_avformat_open_custom_io(
+  io_id : Int32,
+  has_seek : Int32,
+  format_name : Bytes,
+  buffer_size : Int32,
+  errbuf : FixedArray[Int32],
+) -> NullableFormatContext = "mbt_avformat_open_custom_io"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avformat_custom_io_id(ctx : FormatContext) -> Int32 = "mbt_avformat_custom_io_id"
+
+///|
+#borrow(format_name, errbuf)
+extern "C" fn mbt_avformat_open_output_custom_io(
+  format_name : Bytes,
+  io_id : Int32,
+  has_seek : Int32,
+  buffer_size : Int32,
+  errbuf : FixedArray[Int32],
+) -> NullableFormatOutputContext = "mbt_avformat_open_output_custom_io"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avformat_output_custom_io_id(ctx : FormatOutputContext) -> Int32 = "mbt_avformat_output_custom_io_id"
+
+///|
+fn ensure_custom_io_registered() -> Unit {
+  if !custom_io_registered.val {
+    mbt_avformat_register_io_callbacks(
+      fn(io_id, max_bytes) {
+        match custom_io_table.get(io_id) {
+          Some({ read_cb: Some(cb), .. }) => cb(max_bytes)
+          _ => b""
+        }
+      },
+      fn(io_id, chunk) {
+        match custom_io_table.get(io_id) {
+          Some({ write_cb: Some(cb), .. }) => cb(chunk)
+          _ => @FfmpegRuntime.averror_einval()
+        }
+      },
+      fn(io_id, offset, whence) {
+        match custom_io_table.get(io_id) {
+          Some({ seek_cb: Some(cb), .. }) => cb(offset, whence)
+          _ => @FfmpegRuntime.averror_enosys().to_int64()
+        }
+      },
+    )
+    custom_io_registered.val = true
+  }
+}
+
+///|
+/// Open a demuxer backed by user-provided streaming read (and optional seek) callbacks.
+pub fn FormatContext::open_custom_io(
+  read_cb : (Int32) -> Bytes,
+  seek_cb? : (Int64, Int32) -> Int64,
+  format_name~ : String = "",
+  buffer_size~ : Int32 = 32768,
+) -> FormatContext raise @FfmpegRuntime.FFmpegError {
+  ensure_custom_io_registered()
+  let io_id = custom_io_next_id.val
+  custom_io_next_id.val = io_id + 1
+  custom_io_table[io_id] = { read_cb: Some(read_cb), write_cb: None, seek_cb }
+  let errbuf : FixedArray[Int32] = FixedArray::make(1, 0)
+  let has_seek = match seek_cb { Some(_) => 1; None => 0 }
+  let p = mbt_avformat_open_custom_io(io_id, has_seek, @utf8.encode(format_name), buffer_size, errbuf)
+  if mbt_ffmpeg_is_null(p) != 0 {
+    custom_io_table.remove(io_id)
+    let code = if errbuf[0] < 0 { errbuf[0] } else { @FfmpegRuntime.averror_einval() }
+    raise @FfmpegRuntime.FFmpegError(code~, message=@AvUtil.error_message(code))
+  }
+  mbt_ffmpeg_assume_format_context(p)
+}
+
+///|
+/// Open a muxer backed by user-provided streaming write (and optional seek) callbacks.
+pub fn FormatOutputContext::open_custom_io(
+  format_name : String,
+  write_cb : (Bytes) -> Int32,
+  seek_cb? : (Int64, Int32) -> Int64,
+  buffer_size~ : Int32 = 32768,
+) -> FormatOutputContext raise @FfmpegRuntime.FFmpegError {
+  ensure_custom_io_registered()
+  let io_id = custom_io_next_id.val
+  custom_io_next_id.val = io_id + 1
+  custom_io_table[io_id] = { read_cb: None, write_cb: Some(write_cb), seek_cb }
+  let errbuf : FixedArray[Int32] = FixedArray::make(1, 0)
+  let has_seek = match seek_cb { Some(_) => 1; None => 0 }
+  let p = mbt_avformat_open_output_custom_io(@utf8.encode(format_name), io_id, has_seek, buffer_size, errbuf)
+  if mbt_ffmpeg_output_is_null(p) != 0 {
+    custom_io_table.remove(io_id)
+    let code = if errbuf[0] < 0 { errbuf[0] } else { @FfmpegRuntime.averror_einval() }
+    raise @FfmpegRuntime.FFmpegError(code~, message=@AvUtil.error_message(code))
+  }
+  mbt_ffmpeg_assume_output_context(p)
 }

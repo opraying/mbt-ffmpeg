@@ -283,6 +283,31 @@ void *mbt_avcodec_alloc_context(moonbit_value_t codec_obj) {
   return ctx == NULL ? NULL : mbt_wrap_codec_context(ctx);
 }
 
+static void mbt_ensure_subtitle_header(AVCodecContext *ctx, const AVCodec *codec) {
+  static const char kDefaultAssHeader[] =
+      "[Script Info]\r\n"
+      "ScriptType: v4.00+\r\n\r\n"
+      "[V4+ Styles]\r\n"
+      "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, "
+      "OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, "
+      "ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
+      "Alignment, MarginL, MarginR, MarginV, Encoding\r\n"
+      "Style: Default,Arial,16,&Hffffff,&Hffffff,&H0,&H0,0,0,0,0,"
+      "100,100,0,0,1,1,0,2,10,10,10,1\r\n\r\n"
+      "[Events]\r\n"
+      "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\r\n";
+  if (ctx != NULL && codec != NULL && codec->type == AVMEDIA_TYPE_SUBTITLE &&
+      av_codec_is_encoder(codec) && ctx->subtitle_header == NULL) {
+    size_t n = sizeof(kDefaultAssHeader) - 1;
+    uint8_t *hdr = (uint8_t *)av_malloc(n + 1);
+    if (hdr != NULL) {
+      memcpy(hdr, kDefaultAssHeader, n + 1);
+      ctx->subtitle_header = hdr;
+      ctx->subtitle_header_size = (int)n;
+    }
+  }
+}
+
 int32_t mbt_avcodec_context_is_null(void *p) { return p == NULL ? 1 : 0; }
 
 moonbit_value_t mbt_avcodec_assume_context(void *p) {
@@ -307,6 +332,7 @@ int32_t mbt_avcodec_open_context_opts(moonbit_value_t obj,
   if (dict_obj != NULL) {
     opts = &((mbt_avutil_dict_t *)dict_obj)->dict;
   }
+  mbt_ensure_subtitle_header(h->ctx, codec);
   int ret = avcodec_open2(h->ctx, codec, opts);
   if (ret >= 0) {
     h->opened = 1;
@@ -1335,4 +1361,310 @@ void *mbt_avcodec_context_hw_frames_ctx(moonbit_value_t obj) {
     return NULL;
   }
   return mbt_avutil_wrap_hwframes(ref);
+}
+
+/* ------------------------------------------------------------------ */
+/* Packet side_data                                                    */
+/* ------------------------------------------------------------------ */
+
+int32_t mbt_avcodec_packet_side_data_count(moonbit_value_t obj) {
+  AVPacket *pkt = (AVPacket *)mbt_avcodec_packet_ptr(obj);
+  return pkt == NULL ? 0 : pkt->side_data_elems;
+}
+
+int32_t mbt_avcodec_packet_side_data_type_at(moonbit_value_t obj,
+                                             int32_t index) {
+  AVPacket *pkt = (AVPacket *)mbt_avcodec_packet_ptr(obj);
+  if (pkt == NULL || index < 0 || index >= pkt->side_data_elems) {
+    return -1;
+  }
+  return (int32_t)pkt->side_data[index].type;
+}
+
+moonbit_bytes_t mbt_avcodec_packet_side_data_get(moonbit_value_t obj,
+                                                 int32_t data_type,
+                                                 void *foundbuf) {
+  AVPacket *pkt = (AVPacket *)mbt_avcodec_packet_ptr(obj);
+  size_t sz = 0;
+  uint8_t *ptr;
+  if (foundbuf != NULL && Moonbit_array_length(foundbuf) > 0) {
+    ((int32_t *)foundbuf)[0] = 0;
+  }
+  if (pkt == NULL) {
+    return moonbit_make_bytes(0, 0);
+  }
+  ptr = av_packet_get_side_data(pkt, (enum AVPacketSideDataType)data_type, &sz);
+  if (ptr == NULL) {
+    return moonbit_make_bytes(0, 0);
+  }
+  if (foundbuf != NULL && Moonbit_array_length(foundbuf) > 0) {
+    ((int32_t *)foundbuf)[0] = 1;
+  }
+  if (sz == 0) {
+    return moonbit_make_bytes(0, 0);
+  }
+  moonbit_bytes_t out = moonbit_make_bytes_raw((int32_t)sz);
+  memcpy(out, ptr, sz);
+  return out;
+}
+
+int32_t mbt_avcodec_packet_add_side_data(moonbit_value_t obj, int32_t data_type,
+                                         moonbit_bytes_t data) {
+  AVPacket *pkt = (AVPacket *)mbt_avcodec_packet_ptr(obj);
+  size_t len = mbt_ffmpeg_bytes_len(data);
+  uint8_t *dst;
+  if (pkt == NULL) {
+    return AVERROR(EINVAL);
+  }
+  dst = av_packet_new_side_data(pkt, (enum AVPacketSideDataType)data_type, len);
+  if (dst == NULL) {
+    return AVERROR(ENOMEM);
+  }
+  if (len > 0) {
+    memcpy(dst, mbt_ffmpeg_bytes_ptr(data), len);
+  }
+  return 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* AVSubtitle decode & encode                                          */
+/* ------------------------------------------------------------------ */
+
+static void mbt_sub_put_i32(uint8_t *p, int32_t v) {
+  p[0] = (uint8_t)(v & 0xFF);
+  p[1] = (uint8_t)((v >> 8) & 0xFF);
+  p[2] = (uint8_t)((v >> 16) & 0xFF);
+  p[3] = (uint8_t)((v >> 24) & 0xFF);
+}
+
+static void mbt_sub_put_i64(uint8_t *p, int64_t v) {
+  mbt_sub_put_i32(p, (int32_t)(v & 0xFFFFFFFFLL));
+  mbt_sub_put_i32(p + 4, (int32_t)((v >> 32) & 0xFFFFFFFFLL));
+}
+
+static int32_t mbt_sub_get_i32(const uint8_t *p) {
+  return (int32_t)((uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+                   ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24));
+}
+
+static int64_t mbt_sub_get_i64(const uint8_t *p) {
+  uint64_t lo = (uint32_t)mbt_sub_get_i32(p);
+  uint64_t hi = (uint32_t)mbt_sub_get_i32(p + 4);
+  return (int64_t)((hi << 32) | lo);
+}
+
+moonbit_bytes_t mbt_avcodec_decode_subtitle(moonbit_value_t ctx_obj,
+                                            moonbit_value_t pkt_obj,
+                                            void *statusbuf) {
+  mbt_codec_context_t *h = mbt_unwrap_context_handle(ctx_obj);
+  AVPacket *pkt = (AVPacket *)mbt_avcodec_packet_ptr(pkt_obj);
+  AVSubtitle sub;
+  int got_sub = 0;
+  int rc;
+  if (statusbuf != NULL && Moonbit_array_length(statusbuf) > 0) {
+    ((int32_t *)statusbuf)[0] = 0;
+  }
+  if (h == NULL || h->ctx == NULL || !h->opened || pkt == NULL) {
+    if (statusbuf != NULL && Moonbit_array_length(statusbuf) > 0) {
+      ((int32_t *)statusbuf)[0] = AVERROR(EINVAL);
+    }
+    return moonbit_make_bytes(0, 0);
+  }
+  memset(&sub, 0, sizeof(sub));
+  rc = avcodec_decode_subtitle2(h->ctx, &sub, &got_sub, pkt);
+  if (rc < 0) {
+    avsubtitle_free(&sub);
+    if (statusbuf != NULL && Moonbit_array_length(statusbuf) > 0) {
+      ((int32_t *)statusbuf)[0] = rc;
+    }
+    return moonbit_make_bytes(0, 0);
+  }
+  if (!got_sub) {
+    avsubtitle_free(&sub);
+    return moonbit_make_bytes(0, 0);
+  }
+  size_t total = 24;
+  for (unsigned i = 0; i < sub.num_rects; i++) {
+    AVSubtitleRect *r = sub.rects[i];
+    size_t tlen = (r != NULL && r->text != NULL) ? strlen(r->text) : 0;
+    size_t alen = (r != NULL && r->ass != NULL) ? strlen(r->ass) : 0;
+    total += 28 + tlen + alen;
+  }
+  moonbit_bytes_t out = moonbit_make_bytes_raw((int32_t)total);
+  uint8_t *p = (uint8_t *)out;
+  mbt_sub_put_i32(p, (int32_t)sub.format);
+  mbt_sub_put_i32(p + 4, (int32_t)sub.start_display_time);
+  mbt_sub_put_i32(p + 8, (int32_t)sub.end_display_time);
+  mbt_sub_put_i64(p + 12, sub.pts);
+  mbt_sub_put_i32(p + 20, (int32_t)sub.num_rects);
+  p += 24;
+  for (unsigned i = 0; i < sub.num_rects; i++) {
+    AVSubtitleRect *r = sub.rects[i];
+    int32_t rtype = r == NULL ? 0 : (int32_t)r->type;
+    int32_t rx = r == NULL ? 0 : r->x;
+    int32_t ry = r == NULL ? 0 : r->y;
+    int32_t rw = r == NULL ? 0 : r->w;
+    int32_t rh = r == NULL ? 0 : r->h;
+    size_t tlen = (r != NULL && r->text != NULL) ? strlen(r->text) : 0;
+    size_t alen = (r != NULL && r->ass != NULL) ? strlen(r->ass) : 0;
+    mbt_sub_put_i32(p, rtype);
+    mbt_sub_put_i32(p + 4, rx);
+    mbt_sub_put_i32(p + 8, ry);
+    mbt_sub_put_i32(p + 12, rw);
+    mbt_sub_put_i32(p + 16, rh);
+    mbt_sub_put_i32(p + 20, (int32_t)tlen);
+    p += 24;
+    if (tlen > 0) {
+      memcpy(p, r->text, tlen);
+      p += tlen;
+    }
+    mbt_sub_put_i32(p, (int32_t)alen);
+    p += 4;
+    if (alen > 0) {
+      memcpy(p, r->ass, alen);
+      p += alen;
+    }
+  }
+  avsubtitle_free(&sub);
+  if (statusbuf != NULL && Moonbit_array_length(statusbuf) > 0) {
+    ((int32_t *)statusbuf)[0] = 1;
+  }
+  return out;
+}
+
+moonbit_bytes_t mbt_avcodec_encode_subtitle(moonbit_value_t ctx_obj,
+                                            moonbit_bytes_t payload,
+                                            int32_t max_size,
+                                            void *statusbuf) {
+  mbt_codec_context_t *h = mbt_unwrap_context_handle(ctx_obj);
+  const uint8_t *src = (const uint8_t *)mbt_ffmpeg_bytes_ptr(payload);
+  size_t slen = mbt_ffmpeg_bytes_len(payload);
+  AVSubtitle sub;
+  uint8_t *out_buf = NULL;
+  int rc;
+  if (statusbuf != NULL && Moonbit_array_length(statusbuf) > 0) {
+    ((int32_t *)statusbuf)[0] = 0;
+  }
+  if (h == NULL || h->ctx == NULL || !h->opened || max_size <= 0 || slen < 24) {
+    if (statusbuf != NULL && Moonbit_array_length(statusbuf) > 0) {
+      ((int32_t *)statusbuf)[0] = AVERROR(EINVAL);
+    }
+    return moonbit_make_bytes(0, 0);
+  }
+  memset(&sub, 0, sizeof(sub));
+  sub.format = (uint16_t)mbt_sub_get_i32(src);
+  sub.start_display_time = (uint32_t)mbt_sub_get_i32(src + 4);
+  sub.end_display_time = (uint32_t)mbt_sub_get_i32(src + 8);
+  sub.pts = mbt_sub_get_i64(src + 12);
+  int32_t nrects = mbt_sub_get_i32(src + 20);
+  if (nrects < 0) {
+    if (statusbuf != NULL && Moonbit_array_length(statusbuf) > 0) {
+      ((int32_t *)statusbuf)[0] = AVERROR(EINVAL);
+    }
+    return moonbit_make_bytes(0, 0);
+  }
+  size_t off = 24;
+  if (nrects > 0) {
+    sub.rects = (AVSubtitleRect **)av_calloc((size_t)nrects, sizeof(AVSubtitleRect *));
+    if (sub.rects == NULL) {
+      if (statusbuf != NULL && Moonbit_array_length(statusbuf) > 0) {
+        ((int32_t *)statusbuf)[0] = AVERROR(ENOMEM);
+      }
+      return moonbit_make_bytes(0, 0);
+    }
+    sub.num_rects = (unsigned)nrects;
+    for (int32_t i = 0; i < nrects; i++) {
+      if (off + 24 > slen) {
+        avsubtitle_free(&sub);
+        if (statusbuf != NULL && Moonbit_array_length(statusbuf) > 0) {
+          ((int32_t *)statusbuf)[0] = AVERROR(EINVAL);
+        }
+        return moonbit_make_bytes(0, 0);
+      }
+      AVSubtitleRect *r = (AVSubtitleRect *)av_mallocz(sizeof(AVSubtitleRect));
+      if (r == NULL) {
+        avsubtitle_free(&sub);
+        if (statusbuf != NULL && Moonbit_array_length(statusbuf) > 0) {
+          ((int32_t *)statusbuf)[0] = AVERROR(ENOMEM);
+        }
+        return moonbit_make_bytes(0, 0);
+      }
+      sub.rects[i] = r;
+      r->type = (enum AVSubtitleType)mbt_sub_get_i32(src + off);
+      r->x = mbt_sub_get_i32(src + off + 4);
+      r->y = mbt_sub_get_i32(src + off + 8);
+      r->w = mbt_sub_get_i32(src + off + 12);
+      r->h = mbt_sub_get_i32(src + off + 16);
+      int32_t tlen = mbt_sub_get_i32(src + off + 20);
+      off += 24;
+      if (tlen < 0 || off + (size_t)tlen + 4 > slen) {
+        avsubtitle_free(&sub);
+        if (statusbuf != NULL && Moonbit_array_length(statusbuf) > 0) {
+          ((int32_t *)statusbuf)[0] = AVERROR(EINVAL);
+        }
+        return moonbit_make_bytes(0, 0);
+      }
+      if (tlen > 0) {
+        r->text = (char *)av_malloc((size_t)tlen + 1);
+        if (r->text == NULL) {
+          avsubtitle_free(&sub);
+          if (statusbuf != NULL && Moonbit_array_length(statusbuf) > 0) {
+            ((int32_t *)statusbuf)[0] = AVERROR(ENOMEM);
+          }
+          return moonbit_make_bytes(0, 0);
+        }
+        memcpy(r->text, src + off, (size_t)tlen);
+        r->text[tlen] = 0;
+      }
+      off += (size_t)tlen;
+      int32_t alen = mbt_sub_get_i32(src + off);
+      off += 4;
+      if (alen < 0 || off + (size_t)alen > slen) {
+        avsubtitle_free(&sub);
+        if (statusbuf != NULL && Moonbit_array_length(statusbuf) > 0) {
+          ((int32_t *)statusbuf)[0] = AVERROR(EINVAL);
+        }
+        return moonbit_make_bytes(0, 0);
+      }
+      if (alen > 0) {
+        r->ass = (char *)av_malloc((size_t)alen + 1);
+        if (r->ass == NULL) {
+          avsubtitle_free(&sub);
+          if (statusbuf != NULL && Moonbit_array_length(statusbuf) > 0) {
+            ((int32_t *)statusbuf)[0] = AVERROR(ENOMEM);
+          }
+          return moonbit_make_bytes(0, 0);
+        }
+        memcpy(r->ass, src + off, (size_t)alen);
+        r->ass[alen] = 0;
+      }
+      off += (size_t)alen;
+    }
+  }
+  out_buf = (uint8_t *)av_malloc((size_t)max_size);
+  if (out_buf == NULL) {
+    avsubtitle_free(&sub);
+    if (statusbuf != NULL && Moonbit_array_length(statusbuf) > 0) {
+      ((int32_t *)statusbuf)[0] = AVERROR(ENOMEM);
+    }
+    return moonbit_make_bytes(0, 0);
+  }
+  rc = avcodec_encode_subtitle(h->ctx, out_buf, max_size, &sub);
+  avsubtitle_free(&sub);
+  if (rc < 0) {
+    av_free(out_buf);
+    if (statusbuf != NULL && Moonbit_array_length(statusbuf) > 0) {
+      ((int32_t *)statusbuf)[0] = rc;
+    }
+    return moonbit_make_bytes(0, 0);
+  }
+  moonbit_bytes_t res = moonbit_make_bytes_raw(rc);
+  if (rc > 0) {
+    memcpy(res, out_buf, (size_t)rc);
+  }
+  av_free(out_buf);
+  if (statusbuf != NULL && Moonbit_array_length(statusbuf) > 0) {
+    ((int32_t *)statusbuf)[0] = rc;
+  }
+  return res;
 }

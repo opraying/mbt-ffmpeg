@@ -39,6 +39,16 @@ pub const AV_CH_LAYOUT_STEREO : UInt64 = 3
 
 pub const AV_CH_LAYOUT_SURROUND : UInt64 = 7
 
+pub const AV_FRAME_DATA_A53_CC : Int32 = 1
+
+pub const AV_FRAME_DATA_CONTENT_LIGHT_LEVEL : Int32 = 14
+
+pub const AV_FRAME_DATA_DISPLAYMATRIX : Int32 = 6
+
+pub const AV_FRAME_DATA_GOP_TIMECODE : Int32 = 12
+
+pub const AV_FRAME_DATA_MASTERING_DISPLAY_METADATA : Int32 = 11
+
 pub const AV_LOG_DEBUG : Int32 = 48
 
 pub const AV_LOG_ERROR : Int32 = 16
@@ -243,6 +253,7 @@ pub fn Dictionary::set(Self, String, String) -> Unit raise @FfmpegRuntime.FFmpeg
 
 #alias(AVFrame)
 pub type Frame
+pub fn Frame::add_side_data(Self, Int32, Bytes) -> Unit raise @FfmpegRuntime.FFmpegError
 pub fn Frame::ch_layout_describe(Self) -> String
 pub fn Frame::channels(Self) -> Int32
 pub fn Frame::clone(Self) -> Self raise @FfmpegRuntime.FFmpegError
@@ -293,6 +304,8 @@ pub fn Frame::set_pts(Self, Int64) -> Unit
 pub fn Frame::set_sample_rate(Self, Int32) -> Unit
 pub fn Frame::set_time_base(Self, Rational) -> Unit
 pub fn Frame::set_width(Self, Int32) -> Unit
+pub fn Frame::side_data(Self, Int32) -> Bytes?
+pub fn Frame::side_data_types(Self) -> Array[Int32]
 pub fn Frame::time_base(Self) -> Rational
 pub fn Frame::unref(Self) -> Unit
 pub fn Frame::width(Self) -> Int32

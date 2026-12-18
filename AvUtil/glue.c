@@ -1188,3 +1188,66 @@ int32_t mbt_avutil_frame_is_hw_frame(moonbit_value_t obj) {
   AVFrame *f = (AVFrame *)mbt_avutil_frame_ptr(obj);
   return (f != NULL && f->hw_frames_ctx != NULL) ? 1 : 0;
 }
+
+/* ------------------------------------------------------------------ */
+/* Frame side_data (HDR metadata, display matrix, etc.)                */
+/* ------------------------------------------------------------------ */
+
+int32_t mbt_avutil_frame_side_data_count(moonbit_value_t obj) {
+  AVFrame *f = (AVFrame *)mbt_avutil_frame_ptr(obj);
+  return f == NULL ? 0 : f->nb_side_data;
+}
+
+int32_t mbt_avutil_frame_side_data_type_at(moonbit_value_t obj, int32_t index) {
+  AVFrame *f = (AVFrame *)mbt_avutil_frame_ptr(obj);
+  if (f == NULL || index < 0 || index >= f->nb_side_data ||
+      f->side_data[index] == NULL) {
+    return -1;
+  }
+  return (int32_t)f->side_data[index]->type;
+}
+
+moonbit_bytes_t mbt_avutil_frame_side_data_get(moonbit_value_t obj,
+                                               int32_t data_type,
+                                               void *foundbuf) {
+  AVFrame *f = (AVFrame *)mbt_avutil_frame_ptr(obj);
+  AVFrameSideData *sd;
+  if (foundbuf != NULL && Moonbit_array_length(foundbuf) > 0) {
+    ((int32_t *)foundbuf)[0] = 0;
+  }
+  if (f == NULL) {
+    return moonbit_make_bytes(0, 0);
+  }
+  sd = av_frame_get_side_data(f, (enum AVFrameSideDataType)data_type);
+  if (sd == NULL) {
+    return moonbit_make_bytes(0, 0);
+  }
+  if (foundbuf != NULL && Moonbit_array_length(foundbuf) > 0) {
+    ((int32_t *)foundbuf)[0] = 1;
+  }
+  if (sd->size == 0 || sd->data == NULL) {
+    return moonbit_make_bytes(0, 0);
+  }
+  moonbit_bytes_t out = moonbit_make_bytes_raw((int32_t)sd->size);
+  memcpy(out, sd->data, sd->size);
+  return out;
+}
+
+int32_t mbt_avutil_frame_add_side_data(moonbit_value_t obj, int32_t data_type,
+                                       moonbit_bytes_t data) {
+  AVFrame *f = (AVFrame *)mbt_avutil_frame_ptr(obj);
+  size_t len = mbt_ffmpeg_bytes_len(data);
+  AVFrameSideData *sd;
+  if (f == NULL) {
+    return AVERROR(EINVAL);
+  }
+  av_frame_remove_side_data(f, (enum AVFrameSideDataType)data_type);
+  sd = av_frame_new_side_data(f, (enum AVFrameSideDataType)data_type, len);
+  if (sd == NULL) {
+    return AVERROR(ENOMEM);
+  }
+  if (len > 0) {
+    memcpy(sd->data, mbt_ffmpeg_bytes_ptr(data), len);
+  }
+  return 0;
+}

@@ -1314,3 +1314,23 @@ pub fn list_hw_device_types() -> Array[Int32] {
   }
   out
 }
+
+///|
+/// AV_FRAME_DATA_A53_CC (1).
+pub const AV_FRAME_DATA_A53_CC : Int32 = 1
+
+///|
+/// AV_FRAME_DATA_DISPLAYMATRIX (6).
+pub const AV_FRAME_DATA_DISPLAYMATRIX : Int32 = 6
+
+///|
+/// AV_FRAME_DATA_MASTERING_DISPLAY_METADATA (11).
+pub const AV_FRAME_DATA_MASTERING_DISPLAY_METADATA : Int32 = 11
+
+///|
+/// AV_FRAME_DATA_GOP_TIMECODE (12).
+pub const AV_FRAME_DATA_GOP_TIMECODE : Int32 = 12
+
+///|
+/// AV_FRAME_DATA_CONTENT_LIGHT_LEVEL (14).
+pub const AV_FRAME_DATA_CONTENT_LIGHT_LEVEL : Int32 = 14

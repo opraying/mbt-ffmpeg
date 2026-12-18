@@ -670,3 +670,58 @@ test "codec context threading and hw contexts" {
     }
   }
 }
+
+///|
+test "packet side_data round-trip" {
+  let pkt = @AvCodec.Packet::new()
+  assert_eq(pkt.side_data_types().length(), 0)
+  assert_true(pkt.side_data(@AvCodec.AV_PKT_DATA_DISPLAYMATRIX) is None)
+
+  let dm = Bytes::make(36, b'P')
+  let cll = Bytes::from_array([b'1', b'2', b'3', b'4'])
+  pkt.add_side_data(@AvCodec.AV_PKT_DATA_DISPLAYMATRIX, dm)
+  pkt.add_side_data(@AvCodec.AV_PKT_DATA_CONTENT_LIGHT_LEVEL, cll)
+  assert_eq(pkt.side_data_types().length(), 2)
+  assert_eq(pkt.side_data(@AvCodec.AV_PKT_DATA_DISPLAYMATRIX), Some(dm))
+  assert_eq(pkt.side_data(@AvCodec.AV_PKT_DATA_CONTENT_LIGHT_LEVEL), Some(cll))
+  pkt.close()
+  assert_eq(pkt.side_data_types().length(), 0)
+}
+
+///|
+test "subtitle encode and decode round-trip (subrip)" {
+  let enc_opt = @AvCodec.find_encoder(@AvCodec.AV_CODEC_ID_SUBRIP)
+  let dec_opt = @AvCodec.find_decoder(@AvCodec.AV_CODEC_ID_SUBRIP)
+  match (enc_opt, dec_opt) {
+    (Some(enc), Some(dec)) => {
+      // Decode a SubRip packet into AVSubtitle.
+      let dctx = @AvCodec.CodecContext::new(dec)
+      dctx.set_time_base(@AvUtil.Rational::new(1L, 1000L))
+      dctx.open(dec)
+      let pkt = @AvCodec.Packet::with_data(@utf8.encode("Hello MoonBit!"))
+      pkt.set_pts(1000L)
+      let decoded = match dctx.decode_subtitle(pkt) {
+        Some(s) => s
+        None => abort("expected decoded subtitle")
+      }
+      assert_true(decoded.rects.length() >= 1)
+      let r0 = decoded.rects[0]
+      assert_true(
+        r0.ass.contains("Hello MoonBit!") || r0.text.contains("Hello MoonBit!"),
+      )
+      pkt.close()
+      dctx.close()
+
+      // Re-encode the decoded AVSubtitle back into SubRip packet bytes.
+      let ectx = @AvCodec.CodecContext::new(enc)
+      ectx.set_time_base(@AvUtil.Rational::new(1L, 1000L))
+      ectx.open(enc)
+      let encoded = ectx.encode_subtitle(decoded)
+      assert_true(encoded.length() > 0)
+      let encoded_str = @utf8.decode_lossy(encoded)
+      assert_true(encoded_str.contains("Hello MoonBit!"))
+      ectx.close()
+    }
+    _ => ()
+  }
+}

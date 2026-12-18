@@ -1277,3 +1277,66 @@ pub fn Frame::hw_transfer_data(
 pub fn Frame::is_hw_frame(self : Frame) -> Bool {
   mbt_avutil_frame_is_hw_frame(self) != 0
 }
+
+///|
+#borrow(frame)
+extern "C" fn mbt_avutil_frame_side_data_count(frame : Frame) -> Int32 = "mbt_avutil_frame_side_data_count"
+
+///|
+#borrow(frame)
+extern "C" fn mbt_avutil_frame_side_data_type_at(
+  frame : Frame,
+  index : Int32,
+) -> Int32 = "mbt_avutil_frame_side_data_type_at"
+
+///|
+#borrow(frame, foundbuf)
+extern "C" fn mbt_avutil_frame_side_data_get(
+  frame : Frame,
+  data_type : Int32,
+  foundbuf : FixedArray[Int32],
+) -> Bytes = "mbt_avutil_frame_side_data_get"
+
+///|
+#borrow(frame, data)
+extern "C" fn mbt_avutil_frame_add_side_data(
+  frame : Frame,
+  data_type : Int32,
+  data : Bytes,
+) -> Int32 = "mbt_avutil_frame_add_side_data"
+
+///|
+/// Return all side_data type IDs currently attached to this Frame.
+pub fn Frame::side_data_types(self : Frame) -> Array[Int32] {
+  let n = mbt_avutil_frame_side_data_count(self)
+  let out : Array[Int32] = []
+  for i = 0; i < n; i = i + 1 {
+    let t = mbt_avutil_frame_side_data_type_at(self, i)
+    if t >= 0 {
+      out.push(t)
+    }
+  }
+  out
+}
+
+///|
+/// Read a copy of the side_data payload for data_type, or None if absent.
+pub fn Frame::side_data(self : Frame, data_type : Int32) -> Bytes? {
+  let foundbuf : FixedArray[Int32] = FixedArray::make(1, 0)
+  let b = mbt_avutil_frame_side_data_get(self, data_type, foundbuf)
+  if foundbuf[0] != 0 {
+    Some(b)
+  } else {
+    None
+  }
+}
+
+///|
+/// Attach or replace a side_data entry of data_type on this Frame.
+pub fn Frame::add_side_data(
+  self : Frame,
+  data_type : Int32,
+  data : Bytes,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(mbt_avutil_frame_add_side_data(self, data_type, data))
+}

@@ -146,6 +146,8 @@ typedef struct {
   AVFormatContext *ctx;
   AVIOContext *avio; /* custom IO; NULL for path-based input */
   mbt_mem_avio_t *mem;
+  void *custom_io;
+  int32_t custom_io_id;
   int64_t timeout_us;
   int64_t start_us;
 } mbt_format_context_t;
@@ -178,6 +180,11 @@ static void mbt_format_context_close_inner(mbt_format_context_t *h) {
   mbt_free_mem_avio(h->avio, h->mem);
   h->avio = NULL;
   h->mem = NULL;
+  if (h->custom_io != NULL) {
+    av_free(h->custom_io);
+    h->custom_io = NULL;
+  }
+  h->custom_io_id = 0;
 }
 
 static void mbt_format_context_finalize(void *p) {
@@ -192,6 +199,8 @@ static moonbit_value_t mbt_wrap_format_context(AVFormatContext *ctx,
   h->ctx = ctx;
   h->avio = avio;
   h->mem = mem;
+  h->custom_io = NULL;
+  h->custom_io_id = 0;
   h->timeout_us = 0;
   h->start_us = 0;
   return (moonbit_value_t)h;
@@ -644,6 +653,9 @@ int32_t mbt_avformat_unlink(moonbit_bytes_t path) {
 typedef struct {
   AVFormatContext *ctx;
   int is_memory;
+  int is_custom_io;
+  int32_t custom_io_id;
+  void *custom_io;
   int header_written;
   int trailer_written;
 } mbt_output_context_t;
@@ -664,6 +676,19 @@ static void mbt_output_close_inner(mbt_output_context_t *h, int write_trailer) {
       ctx->pb = NULL;
       av_free(buf);
     }
+  } else if (h->is_custom_io) {
+    if (ctx->pb != NULL) {
+      if (write_trailer) {
+        avio_flush(ctx->pb);
+      }
+      av_freep(&ctx->pb->buffer);
+      avio_context_free(&ctx->pb);
+    }
+    if (h->custom_io != NULL) {
+      av_free(h->custom_io);
+      h->custom_io = NULL;
+    }
+    h->custom_io_id = 0;
   } else if (ctx->pb != NULL && ctx->oformat != NULL &&
              !(ctx->oformat->flags & AVFMT_NOFILE)) {
     avio_closep(&ctx->pb);
@@ -681,6 +706,9 @@ static moonbit_value_t mbt_wrap_output(AVFormatContext *ctx, int is_memory) {
       mbt_output_finalize, sizeof(mbt_output_context_t));
   h->ctx = ctx;
   h->is_memory = is_memory;
+  h->is_custom_io = 0;
+  h->custom_io_id = 0;
+  h->custom_io = NULL;
   h->header_written = 0;
   h->trailer_written = 0;
   return (moonbit_value_t)h;
@@ -1093,6 +1121,18 @@ moonbit_bytes_t mbt_avformat_output_finalize(moonbit_value_t obj,
       memcpy(out, buf, (size_t)size);
     }
     av_free(buf);
+  } else if (h->is_custom_io) {
+    if (ctx->pb != NULL) {
+      avio_flush(ctx->pb);
+      av_freep(&ctx->pb->buffer);
+      avio_context_free(&ctx->pb);
+    }
+    if (h->custom_io != NULL) {
+      av_free(h->custom_io);
+      h->custom_io = NULL;
+    }
+    h->custom_io_id = 0;
+    out = moonbit_make_bytes_raw(0);
   } else {
     if (ctx->pb != NULL && ctx->oformat != NULL &&
         !(ctx->oformat->flags & AVFMT_NOFILE)) {
@@ -1196,4 +1236,335 @@ moonbit_bytes_t mbt_avformat_metadata_get(moonbit_value_t obj,
   }
   mbt_set_err(foundbuf, 1);
   return mbt_ffmpeg_copy_cstring(entry->value);
+}
+
+/* ------------------------------------------------------------------ */
+/* Chapters (AVChapter read + write)                                   */
+/* ------------------------------------------------------------------ */
+
+static AVChapter *mbt_chapter(AVFormatContext *ctx, int32_t index) {
+  if (ctx == NULL || index < 0 || (unsigned)index >= ctx->nb_chapters ||
+      ctx->chapters == NULL) {
+    return NULL;
+  }
+  return ctx->chapters[index];
+}
+
+int32_t mbt_avformat_chapter_count(moonbit_value_t obj) {
+  AVFormatContext *ctx = mbt_unwrap(obj);
+  return ctx == NULL ? 0 : (int32_t)ctx->nb_chapters;
+}
+
+int64_t mbt_avformat_chapter_id(moonbit_value_t obj, int32_t index) {
+  AVChapter *ch = mbt_chapter(mbt_unwrap(obj), index);
+  return ch == NULL ? 0 : (int64_t)ch->id;
+}
+
+int32_t mbt_avformat_chapter_tb_num(moonbit_value_t obj, int32_t index) {
+  AVChapter *ch = mbt_chapter(mbt_unwrap(obj), index);
+  return ch == NULL ? 0 : ch->time_base.num;
+}
+
+int32_t mbt_avformat_chapter_tb_den(moonbit_value_t obj, int32_t index) {
+  AVChapter *ch = mbt_chapter(mbt_unwrap(obj), index);
+  return ch == NULL ? 1 : ch->time_base.den;
+}
+
+int64_t mbt_avformat_chapter_start(moonbit_value_t obj, int32_t index) {
+  AVChapter *ch = mbt_chapter(mbt_unwrap(obj), index);
+  return ch == NULL ? 0 : ch->start;
+}
+
+int64_t mbt_avformat_chapter_end(moonbit_value_t obj, int32_t index) {
+  AVChapter *ch = mbt_chapter(mbt_unwrap(obj), index);
+  return ch == NULL ? 0 : ch->end;
+}
+
+int32_t mbt_avformat_chapter_metadata_count(moonbit_value_t obj, int32_t index) {
+  AVChapter *ch = mbt_chapter(mbt_unwrap(obj), index);
+  return (ch == NULL || ch->metadata == NULL) ? 0 : av_dict_count(ch->metadata);
+}
+
+moonbit_bytes_t mbt_avformat_chapter_metadata_key(moonbit_value_t obj,
+                                                  int32_t index, int32_t n) {
+  AVChapter *ch = mbt_chapter(mbt_unwrap(obj), index);
+  const AVDictionaryEntry *e = ch == NULL ? NULL : mbt_dict_nth(ch->metadata, n);
+  return mbt_ffmpeg_copy_cstring(e == NULL ? "" : e->key);
+}
+
+moonbit_bytes_t mbt_avformat_chapter_metadata_value(moonbit_value_t obj,
+                                                    int32_t index, int32_t n) {
+  AVChapter *ch = mbt_chapter(mbt_unwrap(obj), index);
+  const AVDictionaryEntry *e = ch == NULL ? NULL : mbt_dict_nth(ch->metadata, n);
+  return mbt_ffmpeg_copy_cstring(e == NULL || e->value == NULL ? "" : e->value);
+}
+
+int32_t mbt_avformat_output_add_chapter(moonbit_value_t obj, int64_t id,
+                                        int32_t tb_num, int32_t tb_den,
+                                        int64_t start, int64_t end,
+                                        moonbit_bytes_t title) {
+  mbt_output_context_t *h = mbt_output_handle(obj);
+  AVChapter **chapters;
+  AVChapter *ch;
+  if (h == NULL || h->ctx == NULL || h->header_written || tb_num <= 0 ||
+      tb_den <= 0) {
+    return AVERROR(EINVAL);
+  }
+  chapters = (AVChapter **)av_realloc_array(
+      h->ctx->chapters, h->ctx->nb_chapters + 1, sizeof(*chapters));
+  if (chapters == NULL) {
+    return AVERROR(ENOMEM);
+  }
+  h->ctx->chapters = chapters;
+  ch = (AVChapter *)av_mallocz(sizeof(AVChapter));
+  if (ch == NULL) {
+    return AVERROR(ENOMEM);
+  }
+  ch->id = id;
+  ch->time_base.num = tb_num;
+  ch->time_base.den = tb_den;
+  ch->start = start;
+  ch->end = end;
+  if (mbt_ffmpeg_bytes_len(title) > 0) {
+    char tstack[256];
+    int theap = 0;
+    int32_t terr = 0;
+    char *t = mbt_ffmpeg_path_to_cstr(title, tstack, sizeof(tstack), &theap, &terr);
+    if (t == NULL) {
+      av_free(ch);
+      return terr == 0 ? AVERROR(EINVAL) : terr;
+    }
+    int rc = av_dict_set(&ch->metadata, "title", t, 0);
+    mbt_ffmpeg_free_cstr(t, theap);
+    if (rc < 0) {
+      av_dict_free(&ch->metadata);
+      av_free(ch);
+      return rc;
+    }
+  }
+  h->ctx->chapters[h->ctx->nb_chapters++] = ch;
+  return 0;
+}
+
+
+/* ------------------------------------------------------------------ */
+/* Streaming Custom AVIOContext callbacks (via MoonBit FuncRef table)  */
+/* ------------------------------------------------------------------ */
+
+typedef moonbit_bytes_t (*mbt_io_read_fn)(int32_t io_id, int32_t max_bytes);
+typedef int32_t (*mbt_io_write_fn)(int32_t io_id, moonbit_bytes_t chunk);
+typedef int64_t (*mbt_io_seek_fn)(int32_t io_id, int64_t offset, int32_t whence);
+
+static mbt_io_read_fn g_io_read_cb = NULL;
+static mbt_io_write_fn g_io_write_cb = NULL;
+static mbt_io_seek_fn g_io_seek_cb = NULL;
+
+typedef struct {
+  int32_t io_id;
+  int has_seek;
+} mbt_custom_avio_t;
+
+void mbt_avformat_register_io_callbacks(void *read_fn, void *write_fn,
+                                        void *seek_fn) {
+  g_io_read_cb = (mbt_io_read_fn)read_fn;
+  g_io_write_cb = (mbt_io_write_fn)write_fn;
+  g_io_seek_cb = (mbt_io_seek_fn)seek_fn;
+}
+
+static int mbt_custom_read(void *opaque, uint8_t *buf, int buf_size) {
+  mbt_custom_avio_t *c = (mbt_custom_avio_t *)opaque;
+  if (c == NULL || buf == NULL || buf_size <= 0 || g_io_read_cb == NULL) {
+    return AVERROR(EINVAL);
+  }
+  moonbit_bytes_t b = g_io_read_cb(c->io_id, (int32_t)buf_size);
+  if (b == NULL) {
+    return AVERROR_EOF;
+  }
+  size_t len = mbt_ffmpeg_bytes_len(b);
+  if (len == 0) {
+    moonbit_decref(b);
+    return AVERROR_EOF;
+  }
+  int n = len < (size_t)buf_size ? (int)len : buf_size;
+  memcpy(buf, mbt_ffmpeg_bytes_ptr(b), (size_t)n);
+  moonbit_decref(b);
+  return n;
+}
+
+#if LIBAVFORMAT_VERSION_MAJOR >= 61
+static int mbt_custom_write(void *opaque, const uint8_t *buf, int buf_size) {
+#else
+static int mbt_custom_write(void *opaque, uint8_t *buf, int buf_size) {
+#endif
+  mbt_custom_avio_t *c = (mbt_custom_avio_t *)opaque;
+  if (c == NULL || buf == NULL || buf_size < 0 || g_io_write_cb == NULL) {
+    return AVERROR(EINVAL);
+  }
+  moonbit_bytes_t b = moonbit_make_bytes_raw((int32_t)buf_size);
+  if (buf_size > 0) {
+    memcpy(b, buf, (size_t)buf_size);
+  }
+  int32_t rc = g_io_write_cb(c->io_id, b);
+  return (int)rc;
+}
+
+static int64_t mbt_custom_seek(void *opaque, int64_t offset, int whence) {
+  mbt_custom_avio_t *c = (mbt_custom_avio_t *)opaque;
+  if (c == NULL || !c->has_seek || g_io_seek_cb == NULL) {
+    return AVERROR(ENOSYS);
+  }
+  return g_io_seek_cb(c->io_id, offset, (int32_t)whence);
+}
+
+void *mbt_avformat_open_custom_io(int32_t io_id, int32_t has_seek,
+                                  moonbit_bytes_t format_name,
+                                  int32_t buffer_size, void *errbuf) {
+  mbt_set_err(errbuf, 0);
+  if (io_id <= 0 || buffer_size <= 0 || g_io_read_cb == NULL) {
+    mbt_set_err(errbuf, AVERROR(EINVAL));
+    return NULL;
+  }
+  mbt_custom_avio_t *cio = (mbt_custom_avio_t *)av_mallocz(sizeof(*cio));
+  if (cio == NULL) {
+    mbt_set_err(errbuf, AVERROR(ENOMEM));
+    return NULL;
+  }
+  cio->io_id = io_id;
+  cio->has_seek = has_seek ? 1 : 0;
+  uint8_t *avio_buf = (uint8_t *)av_malloc((size_t)buffer_size);
+  if (avio_buf == NULL) {
+    av_free(cio);
+    mbt_set_err(errbuf, AVERROR(ENOMEM));
+    return NULL;
+  }
+  AVIOContext *avio = avio_alloc_context(
+      avio_buf, buffer_size, 0, cio, mbt_custom_read, NULL,
+      cio->has_seek ? mbt_custom_seek : NULL);
+  if (avio == NULL) {
+    av_free(avio_buf);
+    av_free(cio);
+    mbt_set_err(errbuf, AVERROR(ENOMEM));
+    return NULL;
+  }
+  if (!cio->has_seek) {
+    avio->seekable = 0;
+  }
+  AVFormatContext *ctx = avformat_alloc_context();
+  if (ctx == NULL) {
+    av_freep(&avio->buffer);
+    avio_context_free(&avio);
+    av_free(cio);
+    mbt_set_err(errbuf, AVERROR(ENOMEM));
+    return NULL;
+  }
+  ctx->pb = avio;
+  ctx->flags |= AVFMT_FLAG_CUSTOM_IO;
+  const AVInputFormat *ifmt = NULL;
+  if (mbt_ffmpeg_bytes_len(format_name) > 0) {
+    char fstack[128];
+    int fheap = 0;
+    int32_t ferr = 0;
+    char *fname = mbt_ffmpeg_path_to_cstr(format_name, fstack, sizeof(fstack),
+                                          &fheap, &ferr);
+    if (fname != NULL && fname[0] != 0) {
+      ifmt = av_find_input_format(fname);
+    }
+    mbt_ffmpeg_free_cstr(fname, fheap);
+  }
+  int ret = avformat_open_input(&ctx, NULL, ifmt, NULL);
+  if (ret < 0) {
+    av_freep(&avio->buffer);
+    avio_context_free(&avio);
+    av_free(cio);
+    mbt_set_err(errbuf, ret);
+    return NULL;
+  }
+  ret = avformat_find_stream_info(ctx, NULL);
+  if (ret < 0) {
+    ctx->pb = NULL;
+    avformat_close_input(&ctx);
+    av_freep(&avio->buffer);
+    avio_context_free(&avio);
+    av_free(cio);
+    mbt_set_err(errbuf, ret);
+    return NULL;
+  }
+  moonbit_value_t wrapped = mbt_wrap_format_context(ctx, avio, NULL);
+  mbt_format_context_t *h = (mbt_format_context_t *)wrapped;
+  h->custom_io = cio;
+  h->custom_io_id = io_id;
+  return wrapped;
+}
+
+int32_t mbt_avformat_custom_io_id(moonbit_value_t obj) {
+  mbt_format_context_t *h = (mbt_format_context_t *)obj;
+  return h == NULL ? 0 : h->custom_io_id;
+}
+
+void *mbt_avformat_open_output_custom_io(moonbit_bytes_t format_name,
+                                         int32_t io_id, int32_t has_seek,
+                                         int32_t buffer_size, void *errbuf) {
+  mbt_set_err(errbuf, 0);
+  if (io_id <= 0 || buffer_size <= 0 || g_io_write_cb == NULL ||
+      mbt_ffmpeg_bytes_len(format_name) == 0) {
+    mbt_set_err(errbuf, AVERROR(EINVAL));
+    return NULL;
+  }
+  char stack_buf[128];
+  int heap_flag = 0;
+  int32_t errnum = 0;
+  char *fmt = mbt_ffmpeg_path_to_cstr(format_name, stack_buf, sizeof(stack_buf),
+                                      &heap_flag, &errnum);
+  if (fmt == NULL) {
+    mbt_set_err(errbuf, errnum == 0 ? AVERROR(EINVAL) : errnum);
+    return NULL;
+  }
+  AVFormatContext *ctx = NULL;
+  int ret = avformat_alloc_output_context2(&ctx, NULL, fmt, NULL);
+  mbt_ffmpeg_free_cstr(fmt, heap_flag);
+  if (ret < 0 || ctx == NULL) {
+    mbt_set_err(errbuf, ret < 0 ? ret : AVERROR(ENOMEM));
+    return NULL;
+  }
+  mbt_custom_avio_t *cio = (mbt_custom_avio_t *)av_mallocz(sizeof(*cio));
+  if (cio == NULL) {
+    avformat_free_context(ctx);
+    mbt_set_err(errbuf, AVERROR(ENOMEM));
+    return NULL;
+  }
+  cio->io_id = io_id;
+  cio->has_seek = has_seek ? 1 : 0;
+  uint8_t *avio_buf = (uint8_t *)av_malloc((size_t)buffer_size);
+  if (avio_buf == NULL) {
+    av_free(cio);
+    avformat_free_context(ctx);
+    mbt_set_err(errbuf, AVERROR(ENOMEM));
+    return NULL;
+  }
+  AVIOContext *avio = avio_alloc_context(
+      avio_buf, buffer_size, 1, cio, NULL, mbt_custom_write,
+      cio->has_seek ? mbt_custom_seek : NULL);
+  if (avio == NULL) {
+    av_free(avio_buf);
+    av_free(cio);
+    avformat_free_context(ctx);
+    mbt_set_err(errbuf, AVERROR(ENOMEM));
+    return NULL;
+  }
+  if (!cio->has_seek) {
+    avio->seekable = 0;
+  }
+  ctx->pb = avio;
+  ctx->flags |= AVFMT_FLAG_CUSTOM_IO;
+  moonbit_value_t wrapped = mbt_wrap_output(ctx, 0);
+  mbt_output_context_t *h = (mbt_output_context_t *)wrapped;
+  h->is_custom_io = 1;
+  h->custom_io_id = io_id;
+  h->custom_io = cio;
+  return wrapped;
+}
+
+int32_t mbt_avformat_output_custom_io_id(moonbit_value_t obj) {
+  mbt_output_context_t *h = mbt_output_handle(obj);
+  return h == NULL ? 0 : h->custom_io_id;
 }

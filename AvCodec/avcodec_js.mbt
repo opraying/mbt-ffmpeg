@@ -808,6 +808,7 @@ pub struct Packet {
   priv mut wasm_handle : Int32
   priv mut wasm_gen : Int
   priv mut wasm_dirty : Bool
+  priv mut side_data : Array[(Int32, Bytes)]
   priv mut wasm_size : Int32
   priv mut js_data_dirty : Bool
   priv mut js_meta_dirty : Bool
@@ -827,6 +828,7 @@ pub fn Packet::new() -> Packet raise @FfmpegRuntime.FFmpegError {
     wasm_handle: 0,
     wasm_gen: 0,
     wasm_dirty: false,
+    side_data: [],
     wasm_size: 0,
     js_data_dirty: false,
     js_meta_dirty: false,
@@ -2028,4 +2030,175 @@ pub fn CodecContext::hw_frames_ctx(
   } else {
     Some(@AvUtil.wasm_adopt_hwframes(h))
   }
+}
+
+///|
+pub fn Packet::side_data_types(self : Packet) -> Array[Int32] {
+  if self.closed {
+    return []
+  }
+  if self.has_live_wasm() && @FfmpegRuntime.is_wasm_ready() {
+    let n = @FfmpegRuntime.wasm_call1("mbt_wasm_packet_side_data_count", self.wasm_handle)
+    let out : Array[Int32] = []
+    for i = 0; i < n; i = i + 1 {
+      let t = @FfmpegRuntime.wasm_call2("mbt_wasm_packet_side_data_type_at", self.wasm_handle, i)
+      if t >= 0 {
+        out.push(t)
+      }
+    }
+    return out
+  }
+  let out : Array[Int32] = []
+  for entry in self.side_data {
+    out.push(entry.0)
+  }
+  out
+}
+
+///|
+pub fn Packet::side_data(self : Packet, data_type : Int32) -> Bytes? {
+  if self.closed {
+    return None
+  }
+  if self.has_live_wasm() && @FfmpegRuntime.is_wasm_ready() {
+    let rc = @FfmpegRuntime.wasm_call2("mbt_wasm_packet_side_data_get", self.wasm_handle, data_type)
+    if rc <= 0 {
+      return None
+    }
+    let ptr = @FfmpegRuntime.wasm_call0("mbt_wasm_last_blob_ptr")
+    let len = @FfmpegRuntime.wasm_call0("mbt_wasm_last_blob_len")
+    let out = if ptr != 0 && len > 0 {
+      @FfmpegRuntime.wasm_read_bytes(ptr, len)
+    } else {
+      b""
+    }
+    ignore(@FfmpegRuntime.wasm_call0("mbt_wasm_last_blob_free"))
+    return Some(out)
+  }
+  for entry in self.side_data {
+    if entry.0 == data_type {
+      return Some(entry.1)
+    }
+  }
+  None
+}
+
+///|
+pub fn Packet::add_side_data(
+  self : Packet,
+  data_type : Int32,
+  data : Bytes,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  if self.closed {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  if self.has_live_wasm() && @FfmpegRuntime.is_wasm_ready() {
+    let ptr = if data.length() == 0 { 0 } else { @FfmpegRuntime.wasm_alloc_bytes(data) }
+    if data.length() > 0 && ptr == 0 {
+      @FfmpegRuntime.check(@FfmpegRuntime.averror_enomem())
+    }
+    let rc = @FfmpegRuntime.wasm_call4("mbt_wasm_packet_add_side_data", self.wasm_handle, data_type, ptr, data.length())
+    if ptr != 0 {
+      @FfmpegRuntime.wasm_free(ptr)
+    }
+    @FfmpegRuntime.check(rc)
+  }
+  let next : Array[(Int32, Bytes)] = []
+  for entry in self.side_data {
+    if entry.0 != data_type {
+      next.push(entry)
+    }
+  }
+  next.push((data_type, js_packet_bytes_clone(data)))
+  self.side_data = next
+}
+
+///|
+pub fn CodecContext::decode_subtitle(
+  self : CodecContext,
+  pkt : Packet,
+) -> Subtitle? raise @FfmpegRuntime.FFmpegError {
+  if self.closed || !self.opened || pkt.closed {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  if self.handle > 0 && @FfmpegRuntime.is_wasm_ready() {
+    let (ph, fresh) = pkt.wasm_borrow_handle()
+    let rc = @FfmpegRuntime.wasm_call2("mbt_wasm_avcodec_decode_subtitle", self.handle, ph)
+    if fresh {
+      wasm_close_slot("mbt_wasm_packet_close", ph)
+    }
+    if rc < 0 {
+      @FfmpegRuntime.check(rc)
+    }
+    if rc == 0 {
+      return None
+    }
+    let ptr = @FfmpegRuntime.wasm_call0("mbt_wasm_last_blob_ptr")
+    let len = @FfmpegRuntime.wasm_call0("mbt_wasm_last_blob_len")
+    let raw = if ptr != 0 && len > 0 {
+      @FfmpegRuntime.wasm_read_bytes(ptr, len)
+    } else {
+      b""
+    }
+    ignore(@FfmpegRuntime.wasm_call0("mbt_wasm_last_blob_free"))
+    return deserialize_subtitle(raw)
+  }
+  // Pure-JS text/ASS fallback for non-Wasm unit testing.
+  let data = pkt.data()
+  if data.length() == 0 {
+    return None
+  }
+  let s = @utf8.decode_lossy(data)
+  let is_ass = self.codec_id == AV_CODEC_ID_ASS
+  let rect : SubtitleRect = {
+    rect_type: if is_ass { SUBTITLE_ASS } else { SUBTITLE_TEXT },
+    text: if is_ass { "" } else { s },
+    ass: if is_ass { s } else { "" },
+    x: 0,
+    y: 0,
+    w: 0,
+    h: 0,
+  }
+  Some({ format: 1, start_display_time: 0U, end_display_time: 0U, pts: pkt.pts(), rects: [rect] })
+}
+
+///|
+pub fn CodecContext::encode_subtitle(
+  self : CodecContext,
+  sub : Subtitle,
+  max_size~ : Int32 = 65536,
+) -> Bytes raise @FfmpegRuntime.FFmpegError {
+  if self.closed || !self.opened || max_size <= 0 {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  if self.handle > 0 && @FfmpegRuntime.is_wasm_ready() {
+    let payload = serialize_subtitle(sub)
+    let ptr = if payload.length() == 0 { 0 } else { @FfmpegRuntime.wasm_alloc_bytes(payload) }
+    if payload.length() > 0 && ptr == 0 {
+      @FfmpegRuntime.check(@FfmpegRuntime.averror_enomem())
+    }
+    let rc = @FfmpegRuntime.wasm_call4("mbt_wasm_avcodec_encode_subtitle", self.handle, ptr, payload.length(), max_size)
+    if ptr != 0 {
+      @FfmpegRuntime.wasm_free(ptr)
+    }
+    if rc < 0 {
+      @FfmpegRuntime.check(rc)
+    }
+    let bptr = @FfmpegRuntime.wasm_call0("mbt_wasm_last_blob_ptr")
+    let blen = @FfmpegRuntime.wasm_call0("mbt_wasm_last_blob_len")
+    let out = if bptr != 0 && blen > 0 {
+      @FfmpegRuntime.wasm_read_bytes(bptr, blen)
+    } else {
+      b""
+    }
+    ignore(@FfmpegRuntime.wasm_call0("mbt_wasm_last_blob_free"))
+    return out
+  }
+  // Pure-JS text/ASS fallback for non-Wasm unit testing.
+  if sub.rects.length() == 0 {
+    return b""
+  }
+  let r = sub.rects[0]
+  let s = if !r.ass.is_empty() { r.ass } else { r.text }
+  @utf8.encode(s)
 }

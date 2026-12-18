@@ -229,6 +229,7 @@ fn avformat_version() -> UInt32 {
 pub struct FormatContext {
   priv mut closed : Bool
   priv mut handle : Int32
+  priv mut custom_io_id : Int32
 }
 
 ///|
@@ -253,6 +254,7 @@ fn empty_video_slots() -> Array[OutStreamVideo] {
 pub struct FormatOutputContext {
   priv mut closed : Bool
   priv mut handle : Int32
+  priv mut custom_io_id : Int32
   priv mut scratch_pkt : Int32
   priv mut video : Array[OutStreamVideo]
 }
@@ -287,7 +289,7 @@ pub fn open_input_bytes(
   )
   wasm_free_ptr(ptr)
   wasm_free_ptr(hptr)
-  { closed: false, handle: wasm_check_handle(rc), }
+  { closed: false, handle: wasm_check_handle(rc), custom_io_id: 0 }
 }
 
 ///|
@@ -297,6 +299,7 @@ pub fn open_output_path(
   let ctx : FormatOutputContext = {
     closed: false,
     handle: 0,
+    custom_io_id: 0,
     scratch_pkt: 0,
     video: empty_video_slots(),
   }
@@ -320,6 +323,7 @@ pub fn open_output_bytes(
   {
     closed: false,
     handle: wasm_check_handle(rc),
+    custom_io_id: 0,
     scratch_pkt: 0,
     video: empty_video_slots(),
   }
@@ -329,6 +333,10 @@ pub fn open_output_bytes(
 pub fn FormatContext::close(self : FormatContext) -> Unit {
   if wasm_live_handle(self.handle) {
     wasm_close_slot("mbt_wasm_close_input", self.handle)
+  }
+  if self.custom_io_id > 0 {
+    js_unregister_custom_io(self.custom_io_id)
+    self.custom_io_id = 0
   }
   self.handle = 0
   self.closed = true
@@ -713,6 +721,10 @@ pub fn FormatOutputContext::close(self : FormatOutputContext) -> Unit {
   self.scratch_pkt = 0
   if wasm_live_handle(self.handle) {
     wasm_close_slot("mbt_wasm_close_output", self.handle)
+  }
+  if self.custom_io_id > 0 {
+    js_unregister_custom_io(self.custom_io_id)
+    self.custom_io_id = 0
   }
   self.handle = 0
   self.closed = true
@@ -1184,6 +1196,10 @@ pub fn FormatOutputContext::finalize(
     wasm_close_slot("mbt_wasm_packet_close", self.scratch_pkt)
   }
   self.scratch_pkt = 0
+  if self.custom_io_id > 0 {
+    js_unregister_custom_io(self.custom_io_id)
+    self.custom_io_id = 0
+  }
   self.handle = 0
   self.closed = true
   self.video = empty_video_slots()
@@ -1211,7 +1227,7 @@ pub fn FormatContext::open_path(
   }
   let rc = @FfmpegRuntime.wasm_call2("mbt_wasm_open_input_path", ptr, len)
   wasm_free_ptr(ptr)
-  { closed: false, handle: wasm_check_handle(rc), }
+  { closed: false, handle: wasm_check_handle(rc), custom_io_id: 0 }
 }
 
 ///|
@@ -1240,6 +1256,7 @@ pub fn FormatOutputContext::open_path(
   {
     closed: false,
     handle: wasm_check_handle(rc),
+    custom_io_id: 0,
     scratch_pkt: 0,
     video: empty_video_slots(),
   }
@@ -1406,4 +1423,191 @@ pub fn FormatContext::metadata(ctx : FormatContext) -> @AvUtil.Dictionary {
     }
   }
   dict
+}
+
+///|
+extern "js" fn js_wasm_call11(
+  name : String,
+  a0 : Int32,
+  a1 : Int32,
+  a2 : Int32,
+  a3 : Int32,
+  a4 : Int32,
+  a5 : Int32,
+  a6 : Int32,
+  a7 : Int32,
+  a8 : Int32,
+  a9 : Int32,
+  a10 : Int32,
+) -> Int32 =
+  #| (name, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10) => {
+  #|   const b = globalThis.__mbt_ffmpeg_wasm;
+  #|   if (!b || !b.call) return -38;
+  #|   return b.call(name, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10) | 0;
+  #| }
+
+///|
+pub fn FormatContext::chapters(self : FormatContext) -> Array[Chapter] {
+  if self.closed || self.handle <= 0 || !@FfmpegRuntime.is_wasm_ready() {
+    return []
+  }
+  let n = @FfmpegRuntime.wasm_call1("mbt_wasm_fmt_chapter_count", self.handle)
+  let out : Array[Chapter] = []
+  for i = 0; i < n; i = i + 1 {
+    ignore(@FfmpegRuntime.wasm_call2("mbt_wasm_fmt_chapter_id", self.handle, i))
+    let id = wasm_last_i64()
+    let tb_num = @FfmpegRuntime.wasm_call2("mbt_wasm_fmt_chapter_tb_num", self.handle, i)
+    let tb_den = @FfmpegRuntime.wasm_call2("mbt_wasm_fmt_chapter_tb_den", self.handle, i)
+    ignore(@FfmpegRuntime.wasm_call2("mbt_wasm_fmt_chapter_start", self.handle, i))
+    let start = wasm_last_i64()
+    ignore(@FfmpegRuntime.wasm_call2("mbt_wasm_fmt_chapter_end", self.handle, i))
+    let end = wasm_last_i64()
+    let mcnt = @FfmpegRuntime.wasm_call2("mbt_wasm_fmt_chapter_metadata_count", self.handle, i)
+    let meta : Array[(String, String)] = []
+    for j = 0; j < mcnt; j = j + 1 {
+      let k = js_wasm_call_string3("mbt_wasm_fmt_chapter_metadata_key", self.handle, i, j)
+      let v = js_wasm_call_string3("mbt_wasm_fmt_chapter_metadata_value", self.handle, i, j)
+      meta.push((k, v))
+    }
+    out.push({ id, time_base: @AvUtil.Rational::new(tb_num.to_int64(), tb_den.to_int64()), start, end, metadata: meta })
+  }
+  out
+}
+
+///|
+pub fn FormatOutputContext::add_chapter(
+  self : FormatOutputContext,
+  id : Int64,
+  time_base : @AvUtil.Rational,
+  start : Int64,
+  end : Int64,
+  title~ : String = "",
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  require_wasm("AvFormat::add_chapter")
+  if self.closed || self.handle <= 0 || time_base.num <= 0 || time_base.den <= 0 {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  let (tptr, tlen) = wasm_alloc_str(title)
+  let rc = js_wasm_call11(
+    "mbt_wasm_fmt_output_add_chapter",
+    self.handle,
+    js_i64_lo(id),
+    js_i64_hi(id),
+    time_base.num.to_int(),
+    time_base.den.to_int(),
+    js_i64_lo(start),
+    js_i64_hi(start),
+    js_i64_lo(end),
+    js_i64_hi(end),
+    tptr,
+    tlen,
+  )
+  wasm_free_ptr(tptr)
+  @FfmpegRuntime.check(rc)
+}
+
+
+let js_custom_io_next_id : Ref[Int32] = { val: 1 }
+
+///|
+extern "js" fn js_register_custom_io_read(
+  io_id : Int32,
+  read_cb : (Int32) -> Bytes,
+  has_seek : Bool,
+  seek_cb : (Int64, Int32) -> Int64,
+) -> Unit =
+  #| (ioId, readCb, hasSeek, seekCb) => {
+  #|   const m = (globalThis.__mbt_ffmpeg_custom_io ||= new Map());
+  #|   m.set(ioId | 0, { read: readCb, seek: hasSeek ? seekCb : null });
+  #| }
+
+///|
+extern "js" fn js_register_custom_io_write(
+  io_id : Int32,
+  write_cb : (Bytes) -> Int32,
+  has_seek : Bool,
+  seek_cb : (Int64, Int32) -> Int64,
+) -> Unit =
+  #| (ioId, writeCb, hasSeek, seekCb) => {
+  #|   const m = (globalThis.__mbt_ffmpeg_custom_io ||= new Map());
+  #|   m.set(ioId | 0, { write: writeCb, seek: hasSeek ? seekCb : null });
+  #| }
+
+///|
+extern "js" fn js_unregister_custom_io(io_id : Int32) -> Unit =
+  #| (ioId) => {
+  #|   const m = globalThis.__mbt_ffmpeg_custom_io;
+  #|   if (m) m.delete(ioId | 0);
+  #| }
+
+///|
+pub fn FormatContext::open_custom_io(
+  read_cb : (Int32) -> Bytes,
+  seek_cb? : (Int64, Int32) -> Int64,
+  format_name~ : String = "",
+  buffer_size~ : Int32 = 32768,
+) -> FormatContext raise @FfmpegRuntime.FFmpegError {
+  require_wasm("AvFormat::open_custom_io")
+  if buffer_size <= 0 {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  let io_id = js_custom_io_next_id.val
+  js_custom_io_next_id.val = io_id + 1
+  let has_seek = match seek_cb { Some(_) => true; None => false }
+  let sfn = match seek_cb {
+    Some(f) => f
+    None => fn(_off, _whence) { @FfmpegRuntime.averror_enosys().to_int64() }
+  }
+  js_register_custom_io_read(io_id, read_cb, has_seek, sfn)
+  let (fptr, flen) = wasm_alloc_str(format_name)
+  let rc = @FfmpegRuntime.wasm_call5(
+    "mbt_wasm_open_input_custom_io",
+    io_id,
+    if has_seek { 1 } else { 0 },
+    fptr,
+    flen,
+    buffer_size,
+  )
+  wasm_free_ptr(fptr)
+  if rc <= 0 {
+    js_unregister_custom_io(io_id)
+    @FfmpegRuntime.check(if rc < 0 { rc } else { @FfmpegRuntime.averror_enomem() })
+  }
+  { closed: false, handle: rc, custom_io_id: io_id }
+}
+
+///|
+pub fn FormatOutputContext::open_custom_io(
+  format_name : String,
+  write_cb : (Bytes) -> Int32,
+  seek_cb? : (Int64, Int32) -> Int64,
+  buffer_size~ : Int32 = 32768,
+) -> FormatOutputContext raise @FfmpegRuntime.FFmpegError {
+  require_wasm("AvFormat::open_output_custom_io")
+  if format_name.is_empty() || buffer_size <= 0 {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  let io_id = js_custom_io_next_id.val
+  js_custom_io_next_id.val = io_id + 1
+  let has_seek = match seek_cb { Some(_) => true; None => false }
+  let sfn = match seek_cb {
+    Some(f) => f
+    None => fn(_off, _whence) { @FfmpegRuntime.averror_enosys().to_int64() }
+  }
+  js_register_custom_io_write(io_id, write_cb, has_seek, sfn)
+  let (fptr, flen) = wasm_alloc_str(format_name)
+  let rc = @FfmpegRuntime.wasm_call5(
+    "mbt_wasm_open_output_custom_io",
+    fptr,
+    flen,
+    io_id,
+    if has_seek { 1 } else { 0 },
+    buffer_size,
+  )
+  wasm_free_ptr(fptr)
+  if rc <= 0 {
+    js_unregister_custom_io(io_id)
+    @FfmpegRuntime.check(if rc < 0 { rc } else { @FfmpegRuntime.averror_enomem() })
+  }
+  { closed: false, handle: rc, custom_io_id: io_id, scratch_pkt: 0, video: empty_video_slots() }
 }
