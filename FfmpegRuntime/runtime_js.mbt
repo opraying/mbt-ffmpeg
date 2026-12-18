@@ -49,6 +49,63 @@ pub extern "js" fn wasm_read_bytes(ptr : Int32, len : Int32) -> Bytes =
   #| }
 
 ///|
+/// Copy len bytes out of Wasm linear memory directly into an existing
+/// caller-owned MoonBit Bytes buffer (starting at offset 0).
+pub extern "js" fn wasm_read_bytes_into(
+  ptr : Int32,
+  len : Int32,
+  dst : Bytes,
+) -> Unit =
+  #| (ptr, len, dst) => {
+  #|   const b = globalThis.__mbt_ffmpeg_wasm;
+  #|   if (!b || !b.ready || (len | 0) <= 0 || (ptr | 0) === 0) return;
+  #|   if (typeof b.readBytesInto === "function") {
+  #|     b.readBytesInto(ptr | 0, len | 0, dst);
+  #|   } else if (typeof b.readBytes === "function") {
+  #|     dst.set(b.readBytes(ptr | 0, len | 0), 0);
+  #|   }
+  #| }
+
+///|
+/// Ensure the bridge's reusable Wasm scratch buffer has at least len bytes
+/// and return its pointer (0 when uninitialized or OOM). Pair with
+/// wasm_scratch_release (a no-op on real bridges; frees fallback allocs on
+/// lightweight mock bridges).
+pub extern "js" fn wasm_scratch_alloc(len : Int32) -> Int32 =
+  #| (len) => {
+  #|   const b = globalThis.__mbt_ffmpeg_wasm;
+  #|   if (!b || !b.ready || (len | 0) <= 0) return 0;
+  #|   if (typeof b.scratchAlloc === "function") return b.scratchAlloc(len | 0) | 0;
+  #|   if (typeof b.allocBytes === "function") return b.allocBytes(new Uint8Array(len | 0)) | 0;
+  #|   return 0;
+  #| }
+
+///|
+/// Copy bytes into the bridge's reusable Wasm scratch buffer and return its
+/// pointer (0 when empty, uninitialized, or OOM). Pair with
+/// wasm_scratch_release.
+pub extern "js" fn wasm_scratch_write(bytes : Bytes) -> Int32 =
+  #| (bytes) => {
+  #|   const b = globalThis.__mbt_ffmpeg_wasm;
+  #|   if (!b || !b.ready) return 0;
+  #|   if (typeof b.scratchWrite === "function") return b.scratchWrite(bytes) | 0;
+  #|   if (typeof b.allocBytes === "function") return b.allocBytes(bytes) | 0;
+  #|   return 0;
+  #| }
+
+///|
+/// Release a scratch pointer when the active bridge does not support
+/// reusable scratch buffers (instant no-op on real bridges).
+pub extern "js" fn wasm_scratch_release(ptr : Int32) -> Unit =
+  #| (ptr) => {
+  #|   if ((ptr | 0) === 0) return;
+  #|   const b = globalThis.__mbt_ffmpeg_wasm;
+  #|   if (!b || !b.ready) return;
+  #|   if (typeof b.scratchAlloc === "function") return;
+  #|   if (typeof b.free === "function") b.free(ptr | 0);
+  #| }
+
+///|
 /// Free a pointer previously allocated via wasm_alloc_bytes.
 pub extern "js" fn wasm_free(ptr : Int32) -> Unit =
   #| (ptr) => {
@@ -63,8 +120,10 @@ pub extern "js" fn wasm_free(ptr : Int32) -> Unit =
 pub extern "js" fn wasm_call0(name : String) -> Int32 =
   #| (name) => {
   #|   const b = globalThis.__mbt_ffmpeg_wasm;
-  #|   if (!b || !b.ready || typeof b.call !== "function") return -1347179086;
-  #|   return b.call(name) | 0;
+  #|   if (!b || !b.ready) return -1347179086;
+  #|   if (typeof b.call0 === "function") return b.call0(name) | 0;
+  #|   if (typeof b.call === "function") return b.call(name) | 0;
+  #|   return -1347179086;
   #| }
 
 ///|
@@ -72,8 +131,10 @@ pub extern "js" fn wasm_call0(name : String) -> Int32 =
 pub extern "js" fn wasm_call1(name : String, a0 : Int32) -> Int32 =
   #| (name, a0) => {
   #|   const b = globalThis.__mbt_ffmpeg_wasm;
-  #|   if (!b || !b.ready || typeof b.call !== "function") return -1347179086;
-  #|   return b.call(name, a0 | 0) | 0;
+  #|   if (!b || !b.ready) return -1347179086;
+  #|   if (typeof b.call1 === "function") return b.call1(name, a0 | 0) | 0;
+  #|   if (typeof b.call === "function") return b.call(name, a0 | 0) | 0;
+  #|   return -1347179086;
   #| }
 
 ///|
@@ -81,8 +142,61 @@ pub extern "js" fn wasm_call1(name : String, a0 : Int32) -> Int32 =
 pub extern "js" fn wasm_call2(name : String, a0 : Int32, a1 : Int32) -> Int32 =
   #| (name, a0, a1) => {
   #|   const b = globalThis.__mbt_ffmpeg_wasm;
-  #|   if (!b || !b.ready || typeof b.call !== "function") return -1347179086;
-  #|   return b.call(name, a0 | 0, a1 | 0) | 0;
+  #|   if (!b || !b.ready) return -1347179086;
+  #|   if (typeof b.call2 === "function") return b.call2(name, a0 | 0, a1 | 0) | 0;
+  #|   if (typeof b.call === "function") return b.call(name, a0 | 0, a1 | 0) | 0;
+  #|   return -1347179086;
+  #| }
+
+///|
+/// Invoke a 3-arg C-ABI export returning int32 on the Wasm bridge.
+pub extern "js" fn wasm_call3(
+  name : String,
+  a0 : Int32,
+  a1 : Int32,
+  a2 : Int32,
+) -> Int32 =
+  #| (name, a0, a1, a2) => {
+  #|   const b = globalThis.__mbt_ffmpeg_wasm;
+  #|   if (!b || !b.ready) return -1347179086;
+  #|   if (typeof b.call3 === "function") return b.call3(name, a0 | 0, a1 | 0, a2 | 0) | 0;
+  #|   if (typeof b.call === "function") return b.call(name, a0 | 0, a1 | 0, a2 | 0) | 0;
+  #|   return -1347179086;
+  #| }
+
+///|
+/// Invoke a 4-arg C-ABI export returning int32 on the Wasm bridge.
+pub extern "js" fn wasm_call4(
+  name : String,
+  a0 : Int32,
+  a1 : Int32,
+  a2 : Int32,
+  a3 : Int32,
+) -> Int32 =
+  #| (name, a0, a1, a2, a3) => {
+  #|   const b = globalThis.__mbt_ffmpeg_wasm;
+  #|   if (!b || !b.ready) return -1347179086;
+  #|   if (typeof b.call4 === "function") return b.call4(name, a0 | 0, a1 | 0, a2 | 0, a3 | 0) | 0;
+  #|   if (typeof b.call === "function") return b.call(name, a0 | 0, a1 | 0, a2 | 0, a3 | 0) | 0;
+  #|   return -1347179086;
+  #| }
+
+///|
+/// Invoke a 5-arg C-ABI export returning int32 on the Wasm bridge.
+pub extern "js" fn wasm_call5(
+  name : String,
+  a0 : Int32,
+  a1 : Int32,
+  a2 : Int32,
+  a3 : Int32,
+  a4 : Int32,
+) -> Int32 =
+  #| (name, a0, a1, a2, a3, a4) => {
+  #|   const b = globalThis.__mbt_ffmpeg_wasm;
+  #|   if (!b || !b.ready) return -1347179086;
+  #|   if (typeof b.call5 === "function") return b.call5(name, a0 | 0, a1 | 0, a2 | 0, a3 | 0, a4 | 0) | 0;
+  #|   if (typeof b.call === "function") return b.call(name, a0 | 0, a1 | 0, a2 | 0, a3 | 0, a4 | 0) | 0;
+  #|   return -1347179086;
   #| }
 
 ///|
@@ -103,11 +217,16 @@ fn runtime_averror_eof() -> Int32 {
 extern "js" fn js_wasm_error_code(name : String, fallback : Int32) -> Int32 =
   #| (name, fallback) => {
   #|   const b = globalThis.__mbt_ffmpeg_wasm;
-  #|   if (b && b.ready && typeof b.call === "function") {
-  #|     try {
-  #|       const v = b.call(name) | 0;
-  #|       if (v < 0 && v !== -1347179086) return v;
-  #|     } catch (_) {}
+  #|   if (b && b.ready) {
+  #|     if (typeof b.errorCode === "function") {
+  #|       return b.errorCode(name, fallback | 0) | 0;
+  #|     }
+  #|     if (typeof b.call === "function") {
+  #|       try {
+  #|         const v = b.call(name) | 0;
+  #|         if (v < 0 && v !== -1347179086) return v;
+  #|       } catch (_) {}
+  #|     }
   #|   }
   #|   return fallback | 0;
   #| }

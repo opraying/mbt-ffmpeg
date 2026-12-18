@@ -224,14 +224,27 @@ int32_t mbt_avcodec_codec_type(moonbit_value_t obj) {
 typedef struct {
   AVCodecContext *ctx;
   int opened; /* 1 only after a successful avcodec_open2 */
+  AVFrame *scratch_frame;
+  AVPacket *scratch_pkt;
+  int32_t last_receive_rc;
 } mbt_codec_context_t;
 
 static void mbt_codec_context_finalize(void *p) {
   mbt_codec_context_t *h = (mbt_codec_context_t *)p;
-  if (h != NULL && h->ctx != NULL) {
-    avcodec_free_context(&h->ctx);
-    h->ctx = NULL;
-    h->opened = 0;
+  if (h != NULL) {
+    if (h->scratch_frame != NULL) {
+      av_frame_free(&h->scratch_frame);
+      h->scratch_frame = NULL;
+    }
+    if (h->scratch_pkt != NULL) {
+      av_packet_free(&h->scratch_pkt);
+      h->scratch_pkt = NULL;
+    }
+    if (h->ctx != NULL) {
+      avcodec_free_context(&h->ctx);
+      h->ctx = NULL;
+      h->opened = 0;
+    }
   }
 }
 
@@ -240,6 +253,9 @@ static moonbit_value_t mbt_wrap_codec_context(AVCodecContext *ctx) {
       mbt_codec_context_finalize, sizeof(mbt_codec_context_t));
   h->ctx = ctx;
   h->opened = 0;
+  h->scratch_frame = NULL;
+  h->scratch_pkt = NULL;
+  h->last_receive_rc = 0;
   return (moonbit_value_t)h;
 }
 
@@ -304,10 +320,20 @@ int32_t mbt_avcodec_open_context(moonbit_value_t obj,
  * new one instead of reopening. */
 void mbt_avcodec_close_context(moonbit_value_t obj) {
   mbt_codec_context_t *h = mbt_unwrap_context_handle(obj);
-  if (h != NULL && h->ctx != NULL) {
-    avcodec_free_context(&h->ctx);
-    h->ctx = NULL;
-    h->opened = 0;
+  if (h != NULL) {
+    if (h->scratch_frame != NULL) {
+      av_frame_free(&h->scratch_frame);
+      h->scratch_frame = NULL;
+    }
+    if (h->scratch_pkt != NULL) {
+      av_packet_free(&h->scratch_pkt);
+      h->scratch_pkt = NULL;
+    }
+    if (h->ctx != NULL) {
+      avcodec_free_context(&h->ctx);
+      h->ctx = NULL;
+      h->opened = 0;
+    }
   }
 }
 
@@ -881,6 +907,36 @@ int32_t mbt_avcodec_receive_frame(moonbit_value_t ctx_obj, void *raw_frame) {
   return avcodec_receive_frame(h->ctx, (AVFrame *)raw_frame);
 }
 
+void *mbt_avcodec_receive_frame_raw(moonbit_value_t ctx_obj) {
+  mbt_codec_context_t *h = mbt_unwrap_context_handle(ctx_obj);
+  if (h == NULL || h->ctx == NULL || !h->opened) {
+    if (h != NULL) {
+      h->last_receive_rc = AVERROR(EINVAL);
+    }
+    return NULL;
+  }
+  if (h->scratch_frame == NULL) {
+    h->scratch_frame = av_frame_alloc();
+    if (h->scratch_frame == NULL) {
+      h->last_receive_rc = AVERROR(ENOMEM);
+      return NULL;
+    }
+  }
+  int ret = avcodec_receive_frame(h->ctx, h->scratch_frame);
+  h->last_receive_rc = (int32_t)ret;
+  if (ret < 0) {
+    return NULL;
+  }
+  AVFrame *out = h->scratch_frame;
+  h->scratch_frame = NULL;
+  return (void *)out;
+}
+
+int32_t mbt_avcodec_last_receive_rc(moonbit_value_t ctx_obj) {
+  mbt_codec_context_t *h = mbt_unwrap_context_handle(ctx_obj);
+  return h != NULL ? h->last_receive_rc : AVERROR(EINVAL);
+}
+
 /* ------------------------------------------------------------------ */
 /* Encode send/receive                                                 */
 /* ------------------------------------------------------------------ */
@@ -937,6 +993,35 @@ int32_t mbt_avcodec_receive_packet(moonbit_value_t ctx_obj,
     return AVERROR(EINVAL);
   }
   return avcodec_receive_packet(h->ctx, pkt);
+}
+
+void *mbt_avcodec_receive_packet_raw(moonbit_value_t ctx_obj) {
+  mbt_codec_context_t *h = mbt_unwrap_context_handle(ctx_obj);
+  if (h == NULL || h->ctx == NULL || !h->opened) {
+    if (h != NULL) {
+      h->last_receive_rc = AVERROR(EINVAL);
+    }
+    return NULL;
+  }
+  if (h->scratch_pkt == NULL) {
+    h->scratch_pkt = av_packet_alloc();
+    if (h->scratch_pkt == NULL) {
+      h->last_receive_rc = AVERROR(ENOMEM);
+      return NULL;
+    }
+  }
+  int ret = avcodec_receive_packet(h->ctx, h->scratch_pkt);
+  h->last_receive_rc = (int32_t)ret;
+  if (ret < 0) {
+    return NULL;
+  }
+  AVPacket *out = h->scratch_pkt;
+  h->scratch_pkt = NULL;
+  return (void *)out;
+}
+
+int32_t mbt_avcodec_raw_packet_is_null(void *raw) {
+  return raw == NULL ? 1 : 0;
 }
 
 /* Copy codec-context video/audio params onto a caller-owned AvUtil

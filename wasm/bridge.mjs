@@ -161,6 +161,7 @@ export const WASM_C_EXPORTS = Object.freeze([
   "mbt_wasm_sws_is_supported_endianness_conversion",
   "mbt_wasm_sws_get_context",
   "mbt_wasm_sws_scale",
+  "mbt_wasm_sws_scale_slice",
   "mbt_wasm_sws_free",
   "mbt_wasm_swresample_version",
   "mbt_wasm_swresample_configuration",
@@ -228,9 +229,19 @@ export const BRIDGE_RUNTIME_KEYS = Object.freeze([
   "ready",
   "allocBytes",
   "readBytes",
+  "readBytesInto",
+  "scratchAlloc",
+  "scratchWrite",
   "free",
   "errorMessage",
+  "errorCode",
   "call",
+  "call0",
+  "call1",
+  "call2",
+  "call3",
+  "call4",
+  "call5",
   "callString",
 ]);
 
@@ -319,22 +330,81 @@ export function createMbtFfmpegWasmBridge(wasmModule) {
     throw new Error("createMbtFfmpegWasmBridge: wasmModule is required");
   }
   const mod = wasmModule;
+  const exportCache = Object.create(null);
+  const errCache = Object.create(null);
+
+  const getExport = (name) => {
+    const cached = exportCache[name];
+    if (cached !== undefined) return cached;
+    const fn = resolveExport(mod, name);
+    exportCache[name] = fn;
+    return fn;
+  };
+
+  const requireExport = (name) => {
+    const fn = getExport(name);
+    if (typeof fn !== "function") {
+      throw new Error(`mbt_ffmpeg_wasm export not found: _${name}`);
+    }
+    return fn;
+  };
+
+  const mallocFn =
+    getExport("mbt_wasm_malloc") ||
+    getExport("malloc") ||
+    (typeof mod._malloc === "function" ? mod._malloc : null);
+
+  const freeFn =
+    getExport("mbt_wasm_free") ||
+    getExport("free") ||
+    (typeof mod._free === "function" ? mod._free : null);
 
   const malloc = (n) => {
-    const fn =
-      resolveExport(mod, "mbt_wasm_malloc") ||
-      resolveExport(mod, "malloc") ||
-      (typeof mod._malloc === "function" ? mod._malloc : null);
-    if (typeof fn !== "function" || n <= 0) return 0;
-    return fn(n | 0) | 0;
+    if (typeof mallocFn !== "function" || n <= 0) return 0;
+    return mallocFn(n | 0) | 0;
   };
 
   const nativeFree = (ptr) => {
-    const fn =
-      resolveExport(mod, "mbt_wasm_free") ||
-      resolveExport(mod, "free") ||
-      (typeof mod._free === "function" ? mod._free : null);
-    if (typeof fn === "function" && ptr) fn(ptr | 0);
+    if (typeof freeFn === "function" && ptr) freeFn(ptr | 0);
+  };
+
+  let scratchPtr = 0;
+  let scratchCap = 0;
+
+  const resetScratch = () => {
+    if (scratchPtr) {
+      nativeFree(scratchPtr);
+      scratchPtr = 0;
+      scratchCap = 0;
+    }
+  };
+
+  const scratchAlloc = (n) => {
+    const need = n | 0;
+    if (need <= 0) return 0;
+    if (need <= scratchCap && scratchPtr !== 0) return scratchPtr;
+    if (scratchPtr !== 0) {
+      nativeFree(scratchPtr);
+      scratchPtr = 0;
+      scratchCap = 0;
+    }
+    const nextCap = need > 4096 ? need : 4096;
+    const ptr = malloc(nextCap) | 0;
+    if (ptr === 0) return 0;
+    scratchPtr = ptr;
+    scratchCap = nextCap;
+    return ptr;
+  };
+
+  const scratchWrite = (bytes) => {
+    const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    if (u8.length === 0) return 0;
+    const ptr = scratchAlloc(u8.length);
+    if (ptr === 0) return 0;
+    const heap = getHeapU8(mod);
+    if (!heap) return 0;
+    heap.set(u8, ptr);
+    return ptr;
   };
 
   const allocBytes = (bytes) => {
@@ -358,12 +428,19 @@ export function createMbtFfmpegWasmBridge(wasmModule) {
     return heap.slice(ptr, ptr + len);
   };
 
+  const readBytesInto = (ptr, len, dst) => {
+    if (!ptr || len <= 0 || !dst) return;
+    const heap = getHeapU8(mod);
+    if (!heap) return;
+    dst.set(heap.subarray(ptr, ptr + len), 0);
+  };
+
   const free = (ptr) => {
     if (ptr) nativeFree(ptr | 0);
   };
 
   const errorMessage = (code) => {
-    const strFn = resolveExport(mod, "mbt_wasm_strerror");
+    const strFn = getExport("mbt_wasm_strerror");
     if (typeof strFn === "function") {
       const p = strFn(code | 0) | 0;
       if (p) return utf8ToString(mod, p);
@@ -372,7 +449,7 @@ export function createMbtFfmpegWasmBridge(wasmModule) {
     const ptr = malloc(cap) | 0;
     if (!ptr) return `Error number ${code} occurred`;
     try {
-      const fn = resolveExport(mod, "mbt_wasm_error_message");
+      const fn = getExport("mbt_wasm_error_message");
       if (typeof fn === "function") fn(code | 0, ptr, cap);
       return utf8ToString(mod, ptr);
     } finally {
@@ -380,19 +457,39 @@ export function createMbtFfmpegWasmBridge(wasmModule) {
     }
   };
 
-  const call = (name, ...args) => {
-    const fn = resolveExport(mod, name);
-    if (typeof fn !== "function") {
-      throw new Error(`mbt_ffmpeg_wasm export not found: _${name}`);
-    }
-    return fn(...args) | 0;
-  };
+  const call0 = (name) => requireExport(name)() | 0;
+  const call1 = (name, a0) => requireExport(name)(a0 | 0) | 0;
+  const call2 = (name, a0, a1) => requireExport(name)(a0 | 0, a1 | 0) | 0;
+  const call3 = (name, a0, a1, a2) =>
+    requireExport(name)(a0 | 0, a1 | 0, a2 | 0) | 0;
+  const call4 = (name, a0, a1, a2, a3) =>
+    requireExport(name)(a0 | 0, a1 | 0, a2 | 0, a3 | 0) | 0;
+  const call5 = (name, a0, a1, a2, a3, a4) =>
+    requireExport(name)(a0 | 0, a1 | 0, a2 | 0, a3 | 0, a4 | 0) | 0;
+
+  const call = (name, ...args) => requireExport(name)(...args) | 0;
 
   const callString = (name, ...args) => {
-    const fn = resolveExport(mod, name);
+    const fn = getExport(name);
     if (typeof fn !== "function") return "";
     const ptr = fn(...args) | 0;
     return ptr ? utf8ToString(mod, ptr) : "";
+  };
+
+  const errorCode = (name, fallback) => {
+    const hit = errCache[name];
+    if (hit !== undefined) return hit;
+    const fn = getExport(name);
+    if (typeof fn === "function") {
+      try {
+        const v = fn() | 0;
+        if (v < 0 && v !== -1347179086) {
+          errCache[name] = v;
+          return v;
+        }
+      } catch (_) {}
+    }
+    return fallback | 0;
   };
 
   const withBytes = (bytes, fn) => {
@@ -427,9 +524,19 @@ export function createMbtFfmpegWasmBridge(wasmModule) {
     module: mod,
     allocBytes,
     readBytes,
+    readBytesInto,
+    scratchAlloc,
+    scratchWrite,
     free,
     errorMessage,
+    errorCode,
     call,
+    call0,
+    call1,
+    call2,
+    call3,
+    call4,
+    call5,
     callString,
     exports: WASM_C_EXPORTS,
     stringExports: STRING_EXPORTS,
@@ -437,7 +544,10 @@ export function createMbtFfmpegWasmBridge(wasmModule) {
     lastHandle,
     lastI64,
     takeBlob,
-    handlesReset: () => call("mbt_wasm_handles_reset"),
+    handlesReset: () => {
+      resetScratch();
+      return call0("mbt_wasm_handles_reset");
+    },
 
     openInputBytes: (bytes, formatHint = "") =>
       withBytes(bytes, (ptr, len) =>

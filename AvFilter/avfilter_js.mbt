@@ -42,22 +42,6 @@ extern "js" fn js_avf_call4(
   #| }
 
 ///|
-extern "js" fn js_avf_call5(
-  name : String,
-  a0 : Int32,
-  a1 : Int32,
-  a2 : Int32,
-  a3 : Int32,
-  a4 : Int32,
-) -> Int32 =
-  #| (name, a0, a1, a2, a3, a4) => {
-  #|   const b = globalThis.__mbt_ffmpeg_wasm;
-  #|   if (!b || !b.ready || typeof b.call !== "function") return -1347179086;
-  #|   try { return b.call(name, a0 | 0, a1 | 0, a2 | 0, a3 | 0, a4 | 0) | 0; }
-  #|   catch { return -1347179086; }
-  #| }
-
-///|
 extern "js" fn js_avf_call7(
   name : String,
   a0 : Int32,
@@ -621,85 +605,7 @@ pub fn FilterGraph::nb_filters(self : FilterGraph) -> Int32 {
 fn upload_frame(
   frame : @AvUtil.Frame,
 ) -> Int32 raise @FfmpegRuntime.FFmpegError {
-  if frame.is_closed() {
-    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
-  }
-  let id = @FfmpegRuntime.wasm_call0("mbt_wasm_frame_new")
-  if id <= 0 {
-    if id < 0 {
-      @FfmpegRuntime.check(id)
-    }
-    @FfmpegRuntime.check(@FfmpegRuntime.averror_enomem())
-  }
-  ignore(
-    @FfmpegRuntime.wasm_call2("mbt_wasm_frame_set_width", id, frame.width()),
-  )
-  ignore(
-    @FfmpegRuntime.wasm_call2("mbt_wasm_frame_set_height", id, frame.height()),
-  )
-  ignore(
-    @FfmpegRuntime.wasm_call2("mbt_wasm_frame_set_format", id, frame.format()),
-  )
-  ignore(
-    @FfmpegRuntime.wasm_call2(
-      "mbt_wasm_frame_set_nb_samples",
-      id,
-      frame.nb_samples(),
-    ),
-  )
-  ignore(
-    @FfmpegRuntime.wasm_call2(
-      "mbt_wasm_frame_set_sample_rate",
-      id,
-      frame.sample_rate(),
-    ),
-  )
-  if frame.channels() > 0 {
-    ignore(
-      @FfmpegRuntime.wasm_call2(
-        "mbt_wasm_frame_set_channels",
-        id,
-        frame.channels(),
-      ),
-    )
-  }
-  let needs_buf = (frame.width() > 0 && frame.height() > 0) ||
-    frame.nb_samples() > 0
-  if needs_buf {
-    let brc = @FfmpegRuntime.wasm_call2("mbt_wasm_frame_get_buffer", id, 0)
-    if brc < 0 {
-      close_frame_slot(id)
-      @FfmpegRuntime.check(brc)
-    }
-  }
-  for i in 0..<8 {
-    if frame.has_plane(i) {
-      match frame.plane_bytes(i, 2147483647) {
-        Some(buf) =>
-          if buf.length() > 0 {
-            let ptr = @FfmpegRuntime.wasm_alloc_bytes(buf)
-            if ptr == 0 {
-              close_frame_slot(id)
-              @FfmpegRuntime.check(@FfmpegRuntime.averror_enomem())
-            }
-            let crc = js_avf_call4(
-              "mbt_wasm_frame_copy_plane_from",
-              id,
-              i,
-              ptr,
-              buf.length(),
-            )
-            @FfmpegRuntime.wasm_free(ptr)
-            if crc < 0 {
-              close_frame_slot(id)
-              @FfmpegRuntime.check(crc)
-            }
-          }
-        None => ()
-      }
-    }
-  }
-  id
+  @AvUtil.wasm_upload_frame(frame)
 }
 
 ///|
@@ -707,64 +613,7 @@ fn download_into(
   handle : Int32,
   dst : @AvUtil.Frame,
 ) -> Unit raise @FfmpegRuntime.FFmpegError {
-  if dst.is_closed() {
-    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
-  }
-  let w = @FfmpegRuntime.wasm_call1("mbt_wasm_frame_width", handle)
-  let h = @FfmpegRuntime.wasm_call1("mbt_wasm_frame_height", handle)
-  let fmt = @FfmpegRuntime.wasm_call1("mbt_wasm_frame_format", handle)
-  let ns = @FfmpegRuntime.wasm_call1("mbt_wasm_frame_nb_samples", handle)
-  let sr = @FfmpegRuntime.wasm_call1("mbt_wasm_frame_sample_rate", handle)
-  let ch = @FfmpegRuntime.wasm_call1("mbt_wasm_frame_channels", handle)
-  dst.set_width(w)
-  dst.set_height(h)
-  dst.set_format(fmt)
-  dst.set_nb_samples(ns)
-  dst.set_sample_rate(sr)
-  if ch > 0 {
-    dst.set_channels(ch)
-  }
-  if (w > 0 && h > 0 && fmt != @AvUtil.PIX_FMT_NONE) || ns > 0 {
-    dst.get_buffer(0)
-  }
-  for i in 0..<8 {
-    if !dst.has_plane(i) {
-      continue
-    }
-    if @FfmpegRuntime.wasm_call2("mbt_wasm_frame_has_plane", handle, i) == 0 {
-      continue
-    }
-    let size = @FfmpegRuntime.wasm_call2("mbt_wasm_frame_plane_size", handle, i)
-    if size <= 0 {
-      continue
-    }
-    match dst.plane_bytes(i, 2147483647) {
-      None => ()
-      Some(existing) => {
-        let want = existing.length()
-        if want <= 0 {
-          continue
-        }
-        let n = if size.to_int() < want { size.to_int() } else { want }
-        let scratch = Bytes::make(n, b'\x00')
-        let ptr = @FfmpegRuntime.wasm_alloc_bytes(scratch)
-        if ptr == 0 {
-          @FfmpegRuntime.check(@FfmpegRuntime.averror_enomem())
-        }
-        let copied = js_avf_call4(
-          "mbt_wasm_frame_copy_plane_to", handle, i, ptr, n,
-        )
-        if copied < 0 {
-          @FfmpegRuntime.wasm_free(ptr)
-          @FfmpegRuntime.check(copied)
-        }
-        let take = if copied > 0 { copied } else { n }
-        let data = @FfmpegRuntime.wasm_read_bytes(ptr, take)
-        @FfmpegRuntime.wasm_free(ptr)
-        dst.copy_plane_from(i, data)
-      }
-    }
-  }
+  @AvUtil.wasm_download_frame_into(handle, dst)
 }
 
 ///|
@@ -818,16 +667,25 @@ fn filter_buffersrc_add_frame(
   if fh <= 0 {
     return fh
   }
-  let rc = with_bytes(name, fn(ptr, len) {
-    js_avf_call5(
+  let ptr = if name.length() == 0 {
+    0
+  } else {
+    @FfmpegRuntime.wasm_scratch_write(name)
+  }
+  let rc = if name.length() > 0 && ptr == 0 {
+    @FfmpegRuntime.averror_enomem()
+  } else {
+    let r = @FfmpegRuntime.wasm_call5(
       "mbt_wasm_avfilter_buffersrc_add_frame",
       graph.handle,
       ptr,
-      len,
+      name.length(),
       fh,
       flags,
     )
-  })
+    @FfmpegRuntime.wasm_scratch_release(ptr)
+    r
+  }
   close_frame_slot(fh)
   rc
 }
@@ -868,15 +726,24 @@ fn filter_buffersink_get_frame(
   if fh <= 0 {
     return if fh < 0 { fh } else { @FfmpegRuntime.averror_enomem() }
   }
-  let rc = with_bytes(name, fn(ptr, len) {
-    js_avf_call4(
+  let ptr = if name.length() == 0 {
+    0
+  } else {
+    @FfmpegRuntime.wasm_scratch_write(name)
+  }
+  let rc = if name.length() > 0 && ptr == 0 {
+    @FfmpegRuntime.averror_enomem()
+  } else {
+    let r = @FfmpegRuntime.wasm_call4(
       "mbt_wasm_avfilter_buffersink_get_frame",
       graph.handle,
       ptr,
-      len,
+      name.length(),
       fh,
     )
-  })
+    @FfmpegRuntime.wasm_scratch_release(ptr)
+    r
+  }
   if rc >= 0 {
     download_into(fh, frame) catch {
       e => {

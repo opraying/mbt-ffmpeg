@@ -950,9 +950,6 @@ priv type RawFramePtr
 extern "C" fn mbt_avutil_frame_is_null(p : RawFramePtr) -> Int32 = "mbt_avutil_frame_is_null"
 
 ///|
-extern "C" fn mbt_avutil_frame_new_raw() -> RawFramePtr = "mbt_avutil_frame_new_raw"
-
-///|
 /// AvUtil cross-package contract: wrap an owned `AVFrame*` as a
 /// `@AvUtil.Frame` (finalizer frees). NULL in -> NULL out; callers
 /// null-check via `FrameRawPtr::is_null` first.
@@ -960,11 +957,12 @@ extern "C" fn mbt_avutil_frame_new_raw() -> RawFramePtr = "mbt_avutil_frame_new_
 extern "C" fn mbt_avutil_wrap_frame(p : RawFramePtr) -> @AvUtil.Frame = "mbt_avutil_wrap_frame"
 
 ///|
-#borrow(ctx, raw_frame)
-extern "C" fn mbt_avcodec_receive_frame(
-  ctx : CodecContext,
-  raw_frame : RawFramePtr,
-) -> Int32 = "mbt_avcodec_receive_frame"
+#borrow(ctx)
+extern "C" fn mbt_avcodec_receive_frame_raw(ctx : CodecContext) -> RawFramePtr = "mbt_avcodec_receive_frame_raw"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avcodec_last_receive_rc(ctx : CodecContext) -> Int32 = "mbt_avcodec_last_receive_rc"
 
 ///|
 /// `AVERROR(EAGAIN)` of the linked libavutil (from headers in C).
@@ -1023,19 +1021,11 @@ pub fn CodecContext::send_packet(
 pub fn receive_frame_outcome(
   ctx : CodecContext,
 ) -> ReceiveOutcome raise @FfmpegRuntime.FFmpegError {
-  let raw = mbt_avutil_frame_new_raw()
-  if mbt_avutil_frame_is_null(raw) != 0 {
-    // AVERROR(ENOMEM) on POSIX.
-    let code = -12
-    raise @FfmpegRuntime.FFmpegError(code~, message=error_message(code))
-  }
-  let rc = mbt_avcodec_receive_frame(ctx, raw)
-  if rc >= 0 {
+  let raw = mbt_avcodec_receive_frame_raw(ctx)
+  if mbt_avutil_frame_is_null(raw) == 0 {
     ReceiveOutcome::Frame(mbt_avutil_wrap_frame(raw))
   } else {
-    // Failure: release the untouched raw frame (wrap + close runs
-    // the AvUtil finalizer path, `av_frame_free`).
-    mbt_avutil_wrap_frame(raw).close()
+    let rc = mbt_avcodec_last_receive_rc(ctx)
     if rc == mbt_avcodec_error_eagain() {
       ReceiveOutcome::Eagain
     } else if rc == mbt_avcodec_error_eof() {
@@ -1329,11 +1319,14 @@ pub fn CodecContext::send_frame(
 }
 
 ///|
-#borrow(ctx, pkt)
-extern "C" fn mbt_avcodec_receive_packet(
+#borrow(ctx)
+extern "C" fn mbt_avcodec_receive_packet_raw(
   ctx : CodecContext,
-  pkt : Packet,
-) -> Int32 = "mbt_avcodec_receive_packet"
+) -> PacketRawPtr = "mbt_avcodec_receive_packet_raw"
+
+///|
+#borrow(p)
+extern "C" fn mbt_avcodec_raw_packet_is_null(p : PacketRawPtr) -> Int32 = "mbt_avcodec_raw_packet_is_null"
 
 ///|
 /// One `avcodec_receive_packet` attempt, with EOF/EAGAIN as values
@@ -1342,12 +1335,11 @@ extern "C" fn mbt_avcodec_receive_packet(
 pub fn receive_packet_outcome(
   ctx : CodecContext,
 ) -> ReceivePacketOutcome raise @FfmpegRuntime.FFmpegError {
-  let pkt = Packet::new()
-  let rc = mbt_avcodec_receive_packet(ctx, pkt)
-  if rc >= 0 {
-    ReceivePacketOutcome::Packet(pkt)
+  let raw = mbt_avcodec_receive_packet_raw(ctx)
+  if mbt_avcodec_raw_packet_is_null(raw) == 0 {
+    ReceivePacketOutcome::Packet(mbt_avcodec_wrap_packet(raw))
   } else {
-    pkt.close()
+    let rc = mbt_avcodec_last_receive_rc(ctx)
     if rc == mbt_avcodec_error_eagain() {
       ReceivePacketOutcome::Eagain
     } else if rc == mbt_avcodec_error_eof() {

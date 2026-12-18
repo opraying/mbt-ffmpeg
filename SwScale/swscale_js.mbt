@@ -27,44 +27,6 @@ extern "js" fn js_sws_call1(name : String, a0 : Int32) -> Int32 =
   #| }
 
 ///|
-extern "js" fn js_sws_call2(name : String, a0 : Int32, a1 : Int32) -> Int32 =
-  #| (name, a0, a1) => {
-  #|   const b = globalThis.__mbt_ffmpeg_wasm;
-  #|   if (!b || !b.ready || typeof b.call !== "function") return -1347179086;
-  #|   try { return b.call(name, a0 | 0, a1 | 0) | 0; }
-  #|   catch { return -1347179086; }
-  #| }
-
-///|
-extern "js" fn js_sws_call3(
-  name : String,
-  a0 : Int32,
-  a1 : Int32,
-  a2 : Int32,
-) -> Int32 =
-  #| (name, a0, a1, a2) => {
-  #|   const b = globalThis.__mbt_ffmpeg_wasm;
-  #|   if (!b || !b.ready || typeof b.call !== "function") return -1347179086;
-  #|   try { return b.call(name, a0 | 0, a1 | 0, a2 | 0) | 0; }
-  #|   catch { return -1347179086; }
-  #| }
-
-///|
-extern "js" fn js_sws_call4(
-  name : String,
-  a0 : Int32,
-  a1 : Int32,
-  a2 : Int32,
-  a3 : Int32,
-) -> Int32 =
-  #| (name, a0, a1, a2, a3) => {
-  #|   const b = globalThis.__mbt_ffmpeg_wasm;
-  #|   if (!b || !b.ready || typeof b.call !== "function") return -1347179086;
-  #|   try { return b.call(name, a0 | 0, a1 | 0, a2 | 0, a3 | 0) | 0; }
-  #|   catch { return -1347179086; }
-  #| }
-
-///|
 extern "js" fn js_sws_get_context(
   src_w : Int32,
   src_h : Int32,
@@ -136,152 +98,10 @@ fn known_sws_format(pix_fmt : Int32) -> Bool {
 }
 
 ///|
-fn frame_close_slot(handle : Int32) -> Unit {
-  if handle > 0 {
-    let _ = js_sws_call1("mbt_wasm_frame_close", handle)
-  }
-}
-
-///|
 fn sws_free_slot(handle : Int32) -> Unit {
   if handle > 0 {
     let _ = js_sws_call1("mbt_wasm_sws_free", handle)
   }
-}
-
-///|
-fn each_plane(
-  f : (Int32) -> Unit raise @FfmpegRuntime.FFmpegError,
-) -> Unit raise @FfmpegRuntime.FFmpegError {
-  f(0)
-  f(1)
-  f(2)
-  f(3)
-  f(4)
-  f(5)
-  f(6)
-  f(7)
-}
-
-///|
-fn upload_frame(
-  frame : @AvUtil.Frame,
-) -> Int32 raise @FfmpegRuntime.FFmpegError {
-  if frame.is_closed() {
-    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
-  }
-  let id = @FfmpegRuntime.wasm_call0("mbt_wasm_frame_new")
-  if id <= 0 {
-    if id < 0 {
-      @FfmpegRuntime.check(id)
-    }
-    @FfmpegRuntime.check(@FfmpegRuntime.averror_enomem())
-  }
-  let wrc = js_sws_call2("mbt_wasm_frame_set_width", id, frame.width())
-  let hrc = js_sws_call2("mbt_wasm_frame_set_height", id, frame.height())
-  let frc = js_sws_call2("mbt_wasm_frame_set_format", id, frame.format())
-  let nrc = js_sws_call2(
-    "mbt_wasm_frame_set_nb_samples",
-    id,
-    frame.nb_samples(),
-  )
-  let rrc = js_sws_call2(
-    "mbt_wasm_frame_set_sample_rate",
-    id,
-    frame.sample_rate(),
-  )
-  if wrc < 0 || hrc < 0 || frc < 0 || nrc < 0 || rrc < 0 {
-    frame_close_slot(id)
-    let code = if wrc < 0 {
-      wrc
-    } else if hrc < 0 {
-      hrc
-    } else if frc < 0 {
-      frc
-    } else if nrc < 0 {
-      nrc
-    } else {
-      rrc
-    }
-    @FfmpegRuntime.check(code)
-  }
-  let brc = js_sws_call2("mbt_wasm_frame_get_buffer", id, 0)
-  if brc < 0 {
-    frame_close_slot(id)
-    @FfmpegRuntime.check(brc)
-  }
-  each_plane(fn(idx) raise @FfmpegRuntime.FFmpegError {
-    if !frame.has_plane(idx) {
-      return
-    }
-    match frame.plane_bytes(idx, 2147483647) {
-      None => ()
-      Some(buf) => {
-        if buf.length() == 0 {
-          return
-        }
-        let ptr = @FfmpegRuntime.wasm_alloc_bytes(buf)
-        if ptr == 0 {
-          frame_close_slot(id)
-          @FfmpegRuntime.check(@FfmpegRuntime.averror_enomem())
-        }
-        let crc = js_sws_call4(
-          "mbt_wasm_frame_copy_plane_from",
-          id,
-          idx,
-          ptr,
-          buf.length(),
-        )
-        @FfmpegRuntime.wasm_free(ptr)
-        if crc < 0 {
-          frame_close_slot(id)
-          @FfmpegRuntime.check(crc)
-        }
-      }
-    }
-  })
-  id
-}
-
-///|
-fn download_frame(
-  handle : Int32,
-  dst : @AvUtil.Frame,
-) -> Unit raise @FfmpegRuntime.FFmpegError {
-  each_plane(fn(idx) raise @FfmpegRuntime.FFmpegError {
-    if !dst.has_plane(idx) {
-      return
-    }
-    let size = js_sws_call2("mbt_wasm_frame_plane_size", handle, idx)
-    if size <= 0 {
-      return
-    }
-    match dst.plane_bytes(idx, 2147483647) {
-      None => ()
-      Some(existing) => {
-        let want = existing.length()
-        if want <= 0 {
-          return
-        }
-        let n = if size.to_int() < want { size.to_int() } else { want }
-        let scratch = Bytes::make(n, b'\x00')
-        let ptr = @FfmpegRuntime.wasm_alloc_bytes(scratch)
-        if ptr == 0 {
-          @FfmpegRuntime.check(@FfmpegRuntime.averror_enomem())
-        }
-        let copied = js_sws_call4(
-          "mbt_wasm_frame_copy_plane_to", handle, idx, ptr, n,
-        )
-        if copied < 0 {
-          @FfmpegRuntime.wasm_free(ptr)
-          @FfmpegRuntime.check(copied)
-        }
-        let out = @FfmpegRuntime.wasm_read_bytes(ptr, copied)
-        @FfmpegRuntime.wasm_free(ptr)
-        dst.copy_plane_from(idx, out)
-      }
-    }
-  })
 }
 
 ///|
@@ -307,16 +127,59 @@ fn scale_via_wasm(
     @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
   }
   ensure_dst_buffer(target, dst)
-  let src_h = upload_frame(src)
-  errdefer frame_close_slot(src_h)
-  let dst_h = upload_frame(dst)
-  errdefer frame_close_slot(dst_h)
-  let rc = js_sws_call3("mbt_wasm_sws_scale", target.handle, src_h, dst_h)
+  let src_h = @AvUtil.wasm_upload_frame(src)
+  errdefer @AvUtil.wasm_frame_close(src_h)
+  let dst_h = @AvUtil.wasm_prepare_frame_shell(dst)
+  errdefer @AvUtil.wasm_frame_close(dst_h)
+  let rc = @FfmpegRuntime.wasm_call3(
+    "mbt_wasm_sws_scale",
+    target.handle,
+    src_h,
+    dst_h,
+  )
   if rc >= 0 {
-    download_frame(dst_h, dst)
+    @AvUtil.wasm_download_frame_planes_into(dst_h, dst)
   }
-  frame_close_slot(src_h)
-  frame_close_slot(dst_h)
+  @AvUtil.wasm_frame_close(src_h)
+  @AvUtil.wasm_frame_close(dst_h)
+  if rc < 0 {
+    @FfmpegRuntime.check(rc)
+  }
+}
+
+///|
+fn scale_slice_via_wasm(
+  target : SwsContext,
+  src : @AvUtil.Frame,
+  src_slice_y : Int32,
+  src_slice_h : Int32,
+  dst : @AvUtil.Frame,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  if src_slice_y == 0 && src_slice_h == src.height() {
+    scale_via_wasm(target, src, dst)
+    return
+  }
+  if !src.has_plane(0) {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  ensure_dst_buffer(target, dst)
+  let src_h = @AvUtil.wasm_upload_frame(src)
+  errdefer @AvUtil.wasm_frame_close(src_h)
+  let dst_h = @AvUtil.wasm_upload_frame(dst)
+  errdefer @AvUtil.wasm_frame_close(dst_h)
+  let rc = @FfmpegRuntime.wasm_call5(
+    "mbt_wasm_sws_scale_slice",
+    target.handle,
+    src_h,
+    src_slice_y,
+    src_slice_h,
+    dst_h,
+  )
+  if rc >= 0 {
+    @AvUtil.wasm_download_frame_planes_into(dst_h, dst)
+  }
+  @AvUtil.wasm_frame_close(src_h)
+  @AvUtil.wasm_frame_close(dst_h)
   if rc < 0 {
     @FfmpegRuntime.check(rc)
   }
@@ -548,8 +411,7 @@ pub fn SwsContext::scale_slice(
     src_slice_y + src_slice_h > src.height() {
     @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
   }
-  // C-ABI `mbt_wasm_sws_scale` always scales the full frame (srcSliceY=0).
-  scale_via_wasm(self, src, dst)
+  scale_slice_via_wasm(self, src, src_slice_y, src_slice_h, dst)
 }
 
 ///|

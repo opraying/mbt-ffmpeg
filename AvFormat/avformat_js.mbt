@@ -237,6 +237,7 @@ fn empty_video_slots() -> Array[OutStreamVideo] {
 pub struct FormatOutputContext {
   priv mut closed : Bool
   priv mut handle : Int32
+  priv mut scratch_pkt : Int32
   priv mut video : Array[OutStreamVideo]
 }
 
@@ -280,6 +281,7 @@ pub fn open_output_path(
   let ctx : FormatOutputContext = {
     closed: false,
     handle: 0,
+    scratch_pkt: 0,
     video: empty_video_slots(),
   }
   ctx.close()
@@ -299,7 +301,7 @@ pub fn open_output_bytes(
   }
   let rc = @FfmpegRuntime.wasm_call2("mbt_wasm_open_output_bytes", ptr, len)
   wasm_free_ptr(ptr)
-  { closed: false, handle: wasm_check_handle(rc), video: empty_video_slots(), }
+  { closed: false, handle: wasm_check_handle(rc), scratch_pkt: 0, video: empty_video_slots(), }
 }
 
 ///|
@@ -709,6 +711,10 @@ pub fn FormatContext::read_packet(
 
 ///|
 pub fn FormatOutputContext::close(self : FormatOutputContext) -> Unit {
+  if wasm_live_handle(self.scratch_pkt) {
+    wasm_close_slot("mbt_wasm_packet_close", self.scratch_pkt)
+  }
+  self.scratch_pkt = 0
   if wasm_live_handle(self.handle) {
     wasm_close_slot("mbt_wasm_close_output", self.handle)
   }
@@ -1115,24 +1121,27 @@ pub fn FormatOutputContext::write_header(
 }
 
 ///|
-fn wasm_upload_packet(
+fn wasm_fill_packet(
+  h : Int32,
   pkt : @AvCodec.Packet,
-) -> Int32 raise @FfmpegRuntime.FFmpegError {
-  let h = wasm_check_handle(@FfmpegRuntime.wasm_call0("mbt_wasm_packet_new"))
+) -> Unit raise @FfmpegRuntime.FFmpegError {
   let data = pkt.data()
   let ptr = if data.length() == 0 {
     0
   } else {
-    @FfmpegRuntime.wasm_alloc_bytes(data)
+    @FfmpegRuntime.wasm_scratch_write(data)
   }
   if data.length() > 0 && ptr == 0 {
-    wasm_close_slot("mbt_wasm_packet_close", h)
     @FfmpegRuntime.check(@FfmpegRuntime.averror_enomem())
   }
-  let rc = js_wasm_call3("mbt_wasm_packet_set_data", h, ptr, data.length())
-  wasm_free_ptr(ptr)
+  let rc = @FfmpegRuntime.wasm_call3(
+    "mbt_wasm_packet_set_data",
+    h,
+    ptr,
+    data.length(),
+  )
+  @FfmpegRuntime.wasm_scratch_release(ptr)
   if rc < 0 {
-    wasm_close_slot("mbt_wasm_packet_close", h)
     @FfmpegRuntime.check(rc)
   }
   ignore(
@@ -1144,7 +1153,7 @@ fn wasm_upload_packet(
   )
   ignore(@FfmpegRuntime.wasm_call2("mbt_wasm_packet_set_flags", h, pkt.flags()))
   ignore(
-    js_wasm_call3(
+    @FfmpegRuntime.wasm_call3(
       "mbt_wasm_packet_set_pts",
       h,
       js_i64_lo(pkt.pts()),
@@ -1152,14 +1161,25 @@ fn wasm_upload_packet(
     ),
   )
   ignore(
-    js_wasm_call3(
+    @FfmpegRuntime.wasm_call3(
       "mbt_wasm_packet_set_dts",
       h,
       js_i64_lo(pkt.dts()),
       js_i64_hi(pkt.dts()),
     ),
   )
-  h
+}
+
+///|
+fn FormatOutputContext::ensure_scratch_pkt(
+  self : FormatOutputContext,
+) -> Int32 raise @FfmpegRuntime.FFmpegError {
+  if !wasm_live_handle(self.scratch_pkt) {
+    self.scratch_pkt = wasm_check_handle(
+      @FfmpegRuntime.wasm_call0("mbt_wasm_packet_new"),
+    )
+  }
+  self.scratch_pkt
 }
 
 ///|
@@ -1172,9 +1192,9 @@ pub fn FormatOutputContext::write_packet(
   }
   require_wasm("AvFormat::write_packet")
   require_output_open(self)
-  let ph = wasm_upload_packet(pkt)
+  let ph = self.ensure_scratch_pkt()
+  wasm_fill_packet(ph, pkt)
   let rc = @FfmpegRuntime.wasm_call2("mbt_wasm_write_packet", self.handle, ph)
-  wasm_close_slot("mbt_wasm_packet_close", ph)
   @FfmpegRuntime.check(rc)
 }
 
@@ -1188,13 +1208,13 @@ pub fn FormatOutputContext::interleaved_write_frame(
   }
   require_wasm("AvFormat::interleaved_write_frame")
   require_output_open(self)
-  let ph = wasm_upload_packet(pkt)
+  let ph = self.ensure_scratch_pkt()
+  wasm_fill_packet(ph, pkt)
   let rc = @FfmpegRuntime.wasm_call2(
     "mbt_wasm_interleaved_write_frame",
     self.handle,
     ph,
   )
-  wasm_close_slot("mbt_wasm_packet_close", ph)
   @FfmpegRuntime.check(rc)
 }
 
@@ -1222,6 +1242,10 @@ pub fn FormatOutputContext::finalize(
   require_wasm("AvFormat::finalize")
   require_output_open(self)
   let n = @FfmpegRuntime.wasm_call1("mbt_wasm_finalize_output", self.handle)
+  if wasm_live_handle(self.scratch_pkt) {
+    wasm_close_slot("mbt_wasm_packet_close", self.scratch_pkt)
+  }
+  self.scratch_pkt = 0
   self.handle = 0
   self.closed = true
   self.video = empty_video_slots()
@@ -1275,7 +1299,7 @@ pub fn FormatOutputContext::open_path(
   let rc = js_wasm_call4("mbt_wasm_open_output_path", pptr, plen, fptr, flen)
   wasm_free_ptr(pptr)
   wasm_free_ptr(fptr)
-  { closed: false, handle: wasm_check_handle(rc), video: empty_video_slots(), }
+  { closed: false, handle: wasm_check_handle(rc), scratch_pkt: 0, video: empty_video_slots(), }
 }
 
 ///|

@@ -2179,7 +2179,9 @@ int32_t mbt_wasm_sws_get_context(int32_t src_w, int32_t src_h, int32_t src_fmt,
 }
 
 EMSCRIPTEN_KEEPALIVE
-int32_t mbt_wasm_sws_scale(int32_t ctx_h, int32_t src_h, int32_t dst_h) {
+int32_t mbt_wasm_sws_scale_slice(int32_t ctx_h, int32_t src_h,
+                                 int32_t src_slice_y, int32_t src_slice_h,
+                                 int32_t dst_h) {
   mbt_slot *cs = mbt_ht_get(ctx_h, MBT_KIND_SWS);
   mbt_slot *ss = mbt_ht_get(src_h, MBT_KIND_FRAME);
   mbt_slot *ds = mbt_ht_get(dst_h, MBT_KIND_FRAME);
@@ -2196,7 +2198,9 @@ int32_t mbt_wasm_sws_scale(int32_t ctx_h, int32_t src_h, int32_t dst_h) {
   }
   src = ss->u.frame;
   dst = ds->u.frame;
-  if (src->height <= 0 || src->width != cs->u.sws.src_w ||
+  if (src->height <= 0 || src_slice_y < 0 || src_slice_h <= 0 ||
+      src_slice_y > src->height - src_slice_h ||
+      src->width != cs->u.sws.src_w ||
       src->height != cs->u.sws.src_h || src->format != cs->u.sws.src_fmt ||
       dst->width != cs->u.sws.dst_w || dst->height != cs->u.sws.dst_h ||
       dst->format != cs->u.sws.dst_fmt) {
@@ -2211,8 +2215,17 @@ int32_t mbt_wasm_sws_scale(int32_t ctx_h, int32_t src_h, int32_t dst_h) {
   if (src_slice[0] == NULL || dst_plane[0] == NULL) {
     return AVERROR(EINVAL);
   }
-  return sws_scale(cs->u.sws.ctx, src_slice, src_stride, 0, src->height,
-                   dst_plane, dst_stride);
+  return sws_scale(cs->u.sws.ctx, src_slice, src_stride, (int)src_slice_y,
+                   (int)src_slice_h, dst_plane, dst_stride);
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_sws_scale(int32_t ctx_h, int32_t src_h, int32_t dst_h) {
+  mbt_slot *ss = mbt_ht_get(src_h, MBT_KIND_FRAME);
+  if (ss == NULL || ss->u.frame == NULL) {
+    return AVERROR(EINVAL);
+  }
+  return mbt_wasm_sws_scale_slice(ctx_h, src_h, 0, ss->u.frame->height, dst_h);
 }
 
 EMSCRIPTEN_KEEPALIVE

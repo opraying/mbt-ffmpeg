@@ -198,11 +198,12 @@ pub fn Filter::flags(self : Filter) -> Int32 {
 pub struct FilterContext {
   priv graph : FilterGraph
   priv name : String
+  priv name_utf8 : Bytes
 }
 
 ///|
 fn FilterContext::of(graph : FilterGraph, name : String) -> FilterContext {
-  { graph, name, }
+  { graph, name, name_utf8: @utf8.encode(name), }
 }
 
 ///|
@@ -231,10 +232,10 @@ pub fn FilterContext::link(
   @FfmpegRuntime.check(
     filter_link(
       self.graph,
-      @utf8.encode(self.name),
+      self.name_utf8,
       src_pad,
       dst.graph,
-      @utf8.encode(dst.name),
+      dst.name_utf8,
       dst_pad,
     ),
   )
@@ -260,7 +261,7 @@ pub fn FilterContext::buffersrc_add_frame_flags(
   @FfmpegRuntime.check(
     filter_buffersrc_add_frame(
       self.graph,
-      @utf8.encode(self.name),
+      self.name_utf8,
       frame,
       flags,
     ),
@@ -273,7 +274,7 @@ pub fn FilterContext::buffersrc_close(
   self : FilterContext,
 ) -> Unit raise @FfmpegRuntime.FFmpegError {
   @FfmpegRuntime.check(
-    filter_buffersrc_close(self.graph, @utf8.encode(self.name)),
+    filter_buffersrc_close(self.graph, self.name_utf8),
   )
 }
 
@@ -286,7 +287,7 @@ pub fn FilterContext::buffersink_get_frame(
 ) -> ReceiveFrameOutcome raise @FfmpegRuntime.FFmpegError {
   let rc = filter_buffersink_get_frame(
     self.graph,
-    @utf8.encode(self.name),
+    self.name_utf8,
     frame,
   )
   if rc >= 0 {
@@ -314,7 +315,7 @@ pub fn FilterContext::buffersink_set_frame_size(
     @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
   }
   @FfmpegRuntime.check(
-    filter_buffersink_set_frame_size(self.graph, @utf8.encode(self.name), size),
+    filter_buffersink_set_frame_size(self.graph, self.name_utf8, size),
   )
 }
 
@@ -325,7 +326,7 @@ pub fn FilterContext::buffersink_get_time_base(
 ) -> @AvUtil.Rational {
   let num_den : FixedArray[Int32] = FixedArray::make(2, 0)
   ignore(
-    filter_buffersink_time_base(self.graph, @utf8.encode(self.name), num_den),
+    filter_buffersink_time_base(self.graph, self.name_utf8, num_den),
   )
   @AvUtil.Rational::new(num_den[0].to_int64(), num_den[1].to_int64())
 }
@@ -333,31 +334,31 @@ pub fn FilterContext::buffersink_get_time_base(
 ///|
 /// `av_buffersink_get_w`.
 pub fn FilterContext::buffersink_get_w(self : FilterContext) -> Int32 {
-  filter_buffersink_w(self.graph, @utf8.encode(self.name))
+  filter_buffersink_w(self.graph, self.name_utf8)
 }
 
 ///|
 /// `av_buffersink_get_h`.
 pub fn FilterContext::buffersink_get_h(self : FilterContext) -> Int32 {
-  filter_buffersink_h(self.graph, @utf8.encode(self.name))
+  filter_buffersink_h(self.graph, self.name_utf8)
 }
 
 ///|
 /// `av_buffersink_get_format`.
 pub fn FilterContext::buffersink_get_format(self : FilterContext) -> Int32 {
-  filter_buffersink_format(self.graph, @utf8.encode(self.name))
+  filter_buffersink_format(self.graph, self.name_utf8)
 }
 
 ///|
 /// `av_buffersink_get_sample_rate`.
 pub fn FilterContext::buffersink_get_sample_rate(self : FilterContext) -> Int32 {
-  filter_buffersink_sample_rate(self.graph, @utf8.encode(self.name))
+  filter_buffersink_sample_rate(self.graph, self.name_utf8)
 }
 
 ///|
 /// Channel count via `av_buffersink_get_ch_layout` (6.1–9.x portable).
 pub fn FilterContext::buffersink_get_channels(self : FilterContext) -> Int32 {
-  filter_buffersink_channels(self.graph, @utf8.encode(self.name))
+  filter_buffersink_channels(self.graph, self.name_utf8)
 }
 
 ///|

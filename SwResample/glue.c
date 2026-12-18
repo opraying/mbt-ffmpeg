@@ -71,6 +71,7 @@ typedef struct {
   int32_t out_fmt;
   int32_t out_rate;
   int32_t out_channels;
+  int32_t last_err;
 } mbt_swr_context_t;
 
 static void mbt_swr_context_finalize(void *p) {
@@ -251,27 +252,34 @@ static int mbt_swr_prepare_out_frame(mbt_swr_context_t *h, AVFrame *out,
  * the raw AVFrame*, or NULL with *errbuf[0] set: negative = AVERROR,
  * 0 = no output yet (input fully buffered, or flush exhausted).
  */
-static void *mbt_swr_convert_impl(mbt_swr_context_t *h, AVFrame *in,
-                                  void *errbuf) {
+int32_t mbt_swresample_last_err(moonbit_value_t ctx_obj) {
+  mbt_swr_context_t *h = (mbt_swr_context_t *)ctx_obj;
+  if (h == NULL) {
+    return -22; /* AVERROR(EINVAL) */
+  }
+  return h->last_err;
+}
+
+static void *mbt_swr_convert_impl(mbt_swr_context_t *h, AVFrame *in) {
+  h->last_err = 0;
   int32_t in_samples = in != NULL ? in->nb_samples : 0;
   int est = swr_get_out_samples(h->ctx, in_samples);
   if (est < 0) {
-    mbt_swr_set_err(errbuf, est);
+    h->last_err = est;
     return NULL;
   }
   if (est == 0) {
-    mbt_swr_set_err(errbuf, 0);
     return NULL;
   }
   AVFrame *out = (AVFrame *)mbt_avutil_frame_new_raw();
   if (out == NULL) {
-    mbt_swr_set_err(errbuf, -12); /* AVERROR(ENOMEM) */
+    h->last_err = -12; /* AVERROR(ENOMEM) */
     return NULL;
   }
   int ret = av_channel_layout_from_mask(&out->ch_layout, h->out_layout);
   if (ret < 0) {
     av_frame_free(&out);
-    mbt_swr_set_err(errbuf, ret);
+    h->last_err = ret;
     return NULL;
   }
   out->format = h->out_fmt;
@@ -280,48 +288,34 @@ static void *mbt_swr_convert_impl(mbt_swr_context_t *h, AVFrame *in,
   ret = av_frame_get_buffer(out, 0);
   if (ret < 0) {
     av_frame_free(&out);
-    mbt_swr_set_err(errbuf, ret);
+    h->last_err = ret;
     return NULL;
   }
   ret = swr_convert_frame(h->ctx, out, in);
   if (ret < 0) {
     av_frame_free(&out);
-    mbt_swr_set_err(errbuf, ret);
+    h->last_err = ret;
     return NULL;
   }
   if (out->nb_samples <= 0) {
     /* Resampler buffered everything: report "no output yet". */
     av_frame_free(&out);
-    mbt_swr_set_err(errbuf, 0);
     return NULL;
   }
-  mbt_swr_set_err(errbuf, 0);
   return (void *)out;
 }
 
-void *mbt_swresample_convert(moonbit_value_t ctx_obj, moonbit_value_t src_obj,
-                             void *errbuf) {
+void *mbt_swresample_convert(moonbit_value_t ctx_obj, moonbit_value_t src_obj) {
+  mbt_swr_context_t *raw = (mbt_swr_context_t *)ctx_obj;
   mbt_swr_context_t *h = mbt_unwrap_context(ctx_obj);
   AVFrame *in = src_obj != NULL ? (AVFrame *)mbt_avutil_frame_ptr(src_obj) : NULL;
   if (h == NULL || in == NULL) {
-    mbt_swr_set_err(errbuf, -22); /* AVERROR(EINVAL) */
+    if (raw != NULL) {
+      raw->last_err = -22; /* AVERROR(EINVAL) */
+    }
     return NULL;
   }
-  return mbt_swr_convert_impl(h, in, errbuf);
-}
-
-/*
- * EOF/flush path: drain the resampler delay/FIFO via swr_convert_frame
- * with a NULL input. Call repeatedly until NULL is returned with
- * *errbuf[0] == 0 (stream exhausted).
- */
-void *mbt_swresample_flush(moonbit_value_t ctx_obj, void *errbuf) {
-  mbt_swr_context_t *h = mbt_unwrap_context(ctx_obj);
-  if (h == NULL) {
-    mbt_swr_set_err(errbuf, -22); /* AVERROR(EINVAL) */
-    return NULL;
-  }
-  return mbt_swr_convert_impl(h, NULL, errbuf);
+  return mbt_swr_convert_impl(h, in);
 }
 
 int32_t mbt_swresample_convert_frame(moonbit_value_t ctx_obj,
@@ -367,11 +361,16 @@ int32_t mbt_swresample_flush_frame(moonbit_value_t ctx_obj,
  */
 moonbit_bytes_t mbt_swresample_convert_bytes(moonbit_value_t ctx_obj,
                                              moonbit_bytes_t src,
-                                             int32_t in_samples,
-                                             void *errbuf) {
+                                             int32_t in_samples) {
+  mbt_swr_context_t *raw = (mbt_swr_context_t *)ctx_obj;
   mbt_swr_context_t *h = mbt_unwrap_context(ctx_obj);
+  if (raw != NULL) {
+    raw->last_err = 0;
+  }
   if (h == NULL || in_samples < 0) {
-    mbt_swr_set_err(errbuf, -22);
+    if (raw != NULL) {
+      raw->last_err = -22;
+    }
     return moonbit_make_bytes_raw(0);
   }
   enum AVSampleFormat in_fmt = (enum AVSampleFormat)h->in_fmt;
@@ -379,7 +378,7 @@ moonbit_bytes_t mbt_swresample_convert_bytes(moonbit_value_t ctx_obj,
   int in_ch = h->in_channels;
   int out_ch = h->out_channels;
   if (in_ch <= 0 || out_ch <= 0) {
-    mbt_swr_set_err(errbuf, -22);
+    h->last_err = -22;
     return moonbit_make_bytes_raw(0);
   }
 
@@ -389,12 +388,12 @@ moonbit_bytes_t mbt_swresample_convert_bytes(moonbit_value_t ctx_obj,
   if (in_samples > 0) {
     int in_size = av_samples_get_buffer_size(NULL, in_ch, in_samples, in_fmt, 1);
     if (in_size < 0) {
-      mbt_swr_set_err(errbuf, in_size);
+      h->last_err = in_size;
       return moonbit_make_bytes_raw(0);
     }
     size_t src_len = mbt_ffmpeg_bytes_len(src);
     if ((int)src_len < in_size) {
-      mbt_swr_set_err(errbuf, -22);
+      h->last_err = -22;
       return moonbit_make_bytes_raw(0);
     }
     src_ptr = (const uint8_t *)mbt_ffmpeg_bytes_ptr(src);
@@ -402,29 +401,28 @@ moonbit_bytes_t mbt_swresample_convert_bytes(moonbit_value_t ctx_obj,
     int fill = av_samples_fill_arrays(in_planes, &in_linesize, src_ptr, in_ch,
                                       in_samples, in_fmt, 1);
     if (fill < 0) {
-      mbt_swr_set_err(errbuf, fill);
+      h->last_err = fill;
       return moonbit_make_bytes_raw(0);
     }
   }
 
   int out_samples = swr_get_out_samples(h->ctx, in_samples);
   if (out_samples < 0) {
-    mbt_swr_set_err(errbuf, out_samples);
+    h->last_err = out_samples;
     return moonbit_make_bytes_raw(0);
   }
   if (out_samples == 0) {
-    mbt_swr_set_err(errbuf, 0);
     return moonbit_make_bytes_raw(0);
   }
 
   int out_size = av_samples_get_buffer_size(NULL, out_ch, out_samples, out_fmt, 1);
   if (out_size < 0) {
-    mbt_swr_set_err(errbuf, out_size);
+    h->last_err = out_size;
     return moonbit_make_bytes_raw(0);
   }
   uint8_t *out_buf = (uint8_t *)av_malloc((size_t)out_size);
   if (out_buf == NULL) {
-    mbt_swr_set_err(errbuf, -12);
+    h->last_err = -12;
     return moonbit_make_bytes_raw(0);
   }
   uint8_t *out_planes[AV_NUM_DATA_POINTERS];
@@ -434,7 +432,7 @@ moonbit_bytes_t mbt_swresample_convert_bytes(moonbit_value_t ctx_obj,
                                     out_samples, out_fmt, 1);
   if (fill < 0) {
     av_free(out_buf);
-    mbt_swr_set_err(errbuf, fill);
+    h->last_err = fill;
     return moonbit_make_bytes_raw(0);
   }
 
@@ -442,7 +440,7 @@ moonbit_bytes_t mbt_swresample_convert_bytes(moonbit_value_t ctx_obj,
   int got = swr_convert(h->ctx, out_planes, out_samples, in_arg, in_samples);
   if (got < 0) {
     av_free(out_buf);
-    mbt_swr_set_err(errbuf, got);
+    h->last_err = got;
     return moonbit_make_bytes_raw(0);
   }
   int actual = 0;
@@ -450,7 +448,7 @@ moonbit_bytes_t mbt_swresample_convert_bytes(moonbit_value_t ctx_obj,
     actual = av_samples_get_buffer_size(NULL, out_ch, got, out_fmt, 1);
     if (actual < 0) {
       av_free(out_buf);
-      mbt_swr_set_err(errbuf, actual);
+      h->last_err = actual;
       return moonbit_make_bytes_raw(0);
     }
   }
@@ -459,7 +457,6 @@ moonbit_bytes_t mbt_swresample_convert_bytes(moonbit_value_t ctx_obj,
     memcpy(result, out_buf, (size_t)actual);
   }
   av_free(out_buf);
-  mbt_swr_set_err(errbuf, 0);
   return result;
 }
 

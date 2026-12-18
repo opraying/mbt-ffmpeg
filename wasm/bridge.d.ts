@@ -35,16 +35,30 @@ export interface MbtFfmpegWasmBridge {
   allocBytes(bytes: Uint8Array | ArrayLike<number>): WasmPtr;
   /** Copy `len` bytes out of Wasm linear memory. */
   readBytes(ptr: WasmPtr, len: number): Uint8Array;
+  /** Copy `len` bytes out of Wasm linear memory directly into `dst`. */
+  readBytesInto(ptr: WasmPtr, len: number, dst: Uint8Array): void;
+  /** Ensure reusable Wasm scratch buffer has at least `len` bytes. */
+  scratchAlloc(len: number): WasmPtr;
+  /** Copy `bytes` into the reusable Wasm scratch buffer. */
+  scratchWrite(bytes: Uint8Array | ArrayLike<number>): WasmPtr;
   /** Free a pointer from allocBytes / _malloc. No-op for 0. */
   free(ptr: WasmPtr): void;
   /** av_strerror(code) as a JS string. */
   errorMessage(code: number): string;
+  /** Cached AVERROR_* query with fallback. */
+  errorCode(name: string, fallback: number): number;
 
   /**
    * Invoke C export `_name` with i32 arguments.
    * Returns the i32 result (`| 0`). Throws if the export is missing.
    */
   call(name: string, ...args: number[]): number;
+  call0(name: string): number;
+  call1(name: string, a0: number): number;
+  call2(name: string, a0: number, a1: number): number;
+  call3(name: string, a0: number, a1: number, a2: number): number;
+  call4(name: string, a0: number, a1: number, a2: number, a3: number): number;
+  call5(name: string, a0: number, a1: number, a2: number, a3: number, a4: number): number;
   /**
    * Invoke a `const char *` C export and UTF-8-decode the pointer.
    * Returns "" if missing or NULL.

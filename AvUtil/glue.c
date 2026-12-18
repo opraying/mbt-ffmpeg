@@ -75,6 +75,7 @@ int64_t mbt_avutil_rescale_q(int64_t a, int64_t b_num, int64_t b_den,
 
 typedef struct {
   AVFrame *frame;
+  int32_t last_plane_ok;
 } mbt_avutil_frame_t;
 
 static void mbt_avutil_frame_finalize(void *p) {
@@ -105,6 +106,7 @@ moonbit_value_t mbt_avutil_wrap_frame(void *avframe) {
   mbt_avutil_frame_t *h = (mbt_avutil_frame_t *)moonbit_make_external_object(
       mbt_avutil_frame_finalize, sizeof(mbt_avutil_frame_t));
   h->frame = (AVFrame *)avframe;
+  h->last_plane_ok = 0;
   return (moonbit_value_t)h;
 }
 
@@ -367,9 +369,12 @@ int32_t mbt_avutil_frame_has_plane(moonbit_value_t obj, int32_t index) {
 }
 
 moonbit_bytes_t mbt_avutil_frame_plane_bytes(moonbit_value_t obj, int32_t index,
-                                             int32_t length, int32_t *ok_out) {
-  ok_out[0] = 0;
-  AVFrame *frame = mbt_avutil_unwrap_frame(obj);
+                                             int32_t length) {
+  mbt_avutil_frame_t *h = (mbt_avutil_frame_t *)obj;
+  if (h != NULL) {
+    h->last_plane_ok = 0;
+  }
+  AVFrame *frame = h != NULL ? h->frame : NULL;
   if (frame == NULL || index < 0 || index >= AV_NUM_DATA_POINTERS ||
       frame->data[index] == NULL || length < 0) {
     return moonbit_make_bytes_raw(0);
@@ -381,8 +386,13 @@ moonbit_bytes_t mbt_avutil_frame_plane_bytes(moonbit_value_t obj, int32_t index,
   if (length > 0) {
     memcpy(out, frame->data[index], (size_t)length);
   }
-  ok_out[0] = 1;
+  h->last_plane_ok = 1;
   return out;
+}
+
+int32_t mbt_avutil_frame_last_plane_ok(moonbit_value_t obj) {
+  mbt_avutil_frame_t *h = (mbt_avutil_frame_t *)obj;
+  return h != NULL ? h->last_plane_ok : 0;
 }
 
 int32_t mbt_avutil_frame_copy_plane_from(moonbit_value_t obj, int32_t index,
@@ -694,6 +704,7 @@ typedef struct {
   AVAudioFifo *fifo;
   enum AVSampleFormat fmt;
   int32_t channels;
+  int32_t last_err;
 } mbt_avutil_fifo_t;
 
 static void mbt_avutil_fifo_finalize(void *p) {
@@ -787,10 +798,14 @@ int32_t mbt_avutil_fifo_write_bytes(moonbit_value_t obj, moonbit_bytes_t src,
 
 static moonbit_bytes_t mbt_avutil_fifo_copy_samples(mbt_avutil_fifo_t *h,
                                                     int32_t nb_samples,
-                                                    int peek, int32_t *ok_out) {
-  ok_out[0] = 0;
+                                                    int peek) {
+  if (h != NULL) {
+    h->last_err = 0;
+  }
   if (h == NULL || h->fifo == NULL || nb_samples < 0) {
-    ok_out[0] = AVERROR(EINVAL);
+    if (h != NULL) {
+      h->last_err = AVERROR(EINVAL);
+    }
     return moonbit_make_bytes_raw(0);
   }
   int have = av_audio_fifo_size(h->fifo);
@@ -800,12 +815,12 @@ static moonbit_bytes_t mbt_avutil_fifo_copy_samples(mbt_avutil_fifo_t *h,
   }
   int need = av_samples_get_buffer_size(NULL, h->channels, n, h->fmt, 1);
   if (need < 0) {
-    ok_out[0] = need;
+    h->last_err = need;
     return moonbit_make_bytes_raw(0);
   }
   moonbit_bytes_t out = moonbit_make_bytes_raw(need);
   if (out == NULL) {
-    ok_out[0] = AVERROR(ENOMEM);
+    h->last_err = AVERROR(ENOMEM);
     return moonbit_make_bytes_raw(0);
   }
   if (need > 0) {
@@ -817,7 +832,7 @@ static moonbit_bytes_t mbt_avutil_fifo_copy_samples(mbt_avutil_fifo_t *h,
   int ret = av_samples_fill_arrays(data, &linesize, (uint8_t *)out, h->channels,
                                    n, h->fmt, 1);
   if (ret < 0) {
-    ok_out[0] = ret;
+    h->last_err = ret;
     return moonbit_make_bytes_raw(0);
   }
   if (peek) {
@@ -826,24 +841,27 @@ static moonbit_bytes_t mbt_avutil_fifo_copy_samples(mbt_avutil_fifo_t *h,
     ret = av_audio_fifo_read(h->fifo, (void **)data, n);
   }
   if (ret < 0) {
-    ok_out[0] = ret;
+    h->last_err = ret;
     return moonbit_make_bytes_raw(0);
   }
   return out;
 }
 
 moonbit_bytes_t mbt_avutil_fifo_read_bytes(moonbit_value_t obj,
-                                           int32_t nb_samples,
-                                           int32_t *ok_out) {
+                                           int32_t nb_samples) {
   return mbt_avutil_fifo_copy_samples(mbt_avutil_unwrap_fifo(obj), nb_samples,
-                                      0, ok_out);
+                                      0);
 }
 
 moonbit_bytes_t mbt_avutil_fifo_peek_bytes(moonbit_value_t obj,
-                                           int32_t nb_samples,
-                                           int32_t *ok_out) {
+                                           int32_t nb_samples) {
   return mbt_avutil_fifo_copy_samples(mbt_avutil_unwrap_fifo(obj), nb_samples,
-                                      1, ok_out);
+                                      1);
+}
+
+int32_t mbt_avutil_fifo_last_err(moonbit_value_t obj) {
+  mbt_avutil_fifo_t *h = mbt_avutil_unwrap_fifo(obj);
+  return h != NULL ? h->last_err : AVERROR(EINVAL);
 }
 
 int32_t mbt_avutil_fifo_drain(moonbit_value_t obj, int32_t nb_samples) {

@@ -107,12 +107,15 @@ fn adopt_raw_frame(p : RawFramePtr) -> @AvUtil.Frame? {
 }
 
 ///|
-#borrow(ctx, src, errbuf)
+#borrow(ctx, src)
 extern "C" fn mbt_swresample_convert(
   ctx : Context,
   src : @AvUtil.Frame,
-  errbuf : FixedArray[Int32],
 ) -> RawFramePtr = "mbt_swresample_convert"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_swresample_last_err(ctx : Context) -> Int32 = "mbt_swresample_last_err"
 
 ///|
 #borrow(ctx, src, dst)
@@ -130,12 +133,11 @@ extern "C" fn mbt_swresample_flush_frame(
 ) -> Int32 = "mbt_swresample_flush_frame"
 
 ///|
-#borrow(ctx, src, errbuf)
+#borrow(ctx, src)
 extern "C" fn mbt_swresample_convert_bytes(
   ctx : Context,
   src : Bytes,
   in_samples : Int32,
-  errbuf : FixedArray[Int32],
 ) -> Bytes = "mbt_swresample_convert_bytes"
 
 ///|
@@ -214,19 +216,17 @@ pub fn Context::convert(
   self : Context,
   src : @AvUtil.Frame,
 ) -> @AvUtil.Frame? raise @FfmpegRuntime.FFmpegError {
-  let errbuf : FixedArray[Int32] = FixedArray::make(1, 0)
-  match adopt_raw_frame(mbt_swresample_convert(self, src, errbuf)) {
-    Some(frame) => Some(frame)
-    None => {
-      if errbuf[0] < 0 {
-        raise @FfmpegRuntime.FFmpegError(
-          code=errbuf[0],
-          message=@FfmpegRuntime.error_message(errbuf[0]),
-        )
-      }
-      None
+  let res = adopt_raw_frame(mbt_swresample_convert(self, src))
+  if res is None {
+    let err = mbt_swresample_last_err(self)
+    if err < 0 {
+      raise @FfmpegRuntime.FFmpegError(
+        code=err,
+        message=@FfmpegRuntime.error_message(err),
+      )
     }
   }
+  res
 }
 
 ///|
@@ -299,12 +299,12 @@ pub fn Context::convert_bytes(
   if in_samples < 0 {
     @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
   }
-  let errbuf : FixedArray[Int32] = FixedArray::make(1, 0)
-  let out = mbt_swresample_convert_bytes(self, src, in_samples, errbuf)
-  if errbuf[0] < 0 {
+  let out = mbt_swresample_convert_bytes(self, src, in_samples)
+  let err = mbt_swresample_last_err(self)
+  if err < 0 {
     raise @FfmpegRuntime.FFmpegError(
-      code=errbuf[0],
-      message=@FfmpegRuntime.error_message(errbuf[0]),
+      code=err,
+      message=@FfmpegRuntime.error_message(err),
     )
   }
   out

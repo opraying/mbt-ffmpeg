@@ -49,21 +49,6 @@ extern "js" fn js_swr_call2(name : String, a0 : Int32, a1 : Int32) -> Int32 =
   #| }
 
 ///|
-extern "js" fn js_swr_call4(
-  name : String,
-  a0 : Int32,
-  a1 : Int32,
-  a2 : Int32,
-  a3 : Int32,
-) -> Int32 =
-  #| (name, a0, a1, a2, a3) => {
-  #|   const b = globalThis.__mbt_ffmpeg_wasm;
-  #|   if (!b || !b.ready || typeof b.call !== "function") return -1347179086;
-  #|   try { return b.call(name, a0 | 0, a1 | 0, a2 | 0, a3 | 0) | 0; }
-  #|   catch { return -1347179086; }
-  #| }
-
-///|
 extern "js" fn js_swr_open(
   in_layout : UInt64,
   in_fmt : Int32,
@@ -162,88 +147,10 @@ fn swr_free_slot(handle : Int32) -> Unit {
 }
 
 ///|
-fn each_plane(
-  f : (Int32) -> Unit raise @FfmpegRuntime.FFmpegError,
-) -> Unit raise @FfmpegRuntime.FFmpegError {
-  f(0)
-  f(1)
-  f(2)
-  f(3)
-  f(4)
-  f(5)
-  f(6)
-  f(7)
-}
-
-///|
 fn upload_audio_frame(
   frame : @AvUtil.Frame,
 ) -> Int32 raise @FfmpegRuntime.FFmpegError {
-  if frame.is_closed() {
-    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
-  }
-  let id = @FfmpegRuntime.wasm_call0("mbt_wasm_frame_new")
-  if id <= 0 {
-    if id < 0 {
-      @FfmpegRuntime.check(id)
-    }
-    @FfmpegRuntime.check(@FfmpegRuntime.averror_enomem())
-  }
-  let frc = js_swr_call2("mbt_wasm_frame_set_format", id, frame.format())
-  let nrc = js_swr_call2(
-    "mbt_wasm_frame_set_nb_samples",
-    id,
-    frame.nb_samples(),
-  )
-  let rrc = js_swr_call2(
-    "mbt_wasm_frame_set_sample_rate",
-    id,
-    frame.sample_rate(),
-  )
-  if frc < 0 || nrc < 0 || rrc < 0 {
-    frame_close_slot(id)
-    let code = if frc < 0 { frc } else if nrc < 0 { nrc } else { rrc }
-    @FfmpegRuntime.check(code)
-  }
-  if frame.channels() > 0 {
-    ignore(js_swr_call2("mbt_wasm_frame_set_channels", id, frame.channels()))
-  }
-  let brc = js_swr_call2("mbt_wasm_frame_get_buffer", id, 0)
-  if brc < 0 {
-    frame_close_slot(id)
-    @FfmpegRuntime.check(brc)
-  }
-  each_plane(fn(idx) raise @FfmpegRuntime.FFmpegError {
-    if !frame.has_plane(idx) {
-      return
-    }
-    match frame.plane_bytes(idx, 2147483647) {
-      None => ()
-      Some(buf) => {
-        if buf.length() == 0 {
-          return
-        }
-        let ptr = @FfmpegRuntime.wasm_alloc_bytes(buf)
-        if ptr == 0 {
-          frame_close_slot(id)
-          @FfmpegRuntime.check(@FfmpegRuntime.averror_enomem())
-        }
-        let crc = js_swr_call4(
-          "mbt_wasm_frame_copy_plane_from",
-          id,
-          idx,
-          ptr,
-          buf.length(),
-        )
-        @FfmpegRuntime.wasm_free(ptr)
-        if crc < 0 {
-          frame_close_slot(id)
-          @FfmpegRuntime.check(crc)
-        }
-      }
-    }
-  })
-  id
+  @AvUtil.wasm_upload_frame(frame)
 }
 
 ///|
@@ -251,59 +158,7 @@ fn download_audio_frame(
   handle : Int32,
   dst : @AvUtil.Frame,
 ) -> Unit raise @FfmpegRuntime.FFmpegError {
-  let nb = js_swr_call1("mbt_wasm_frame_nb_samples", handle)
-  let fmt = js_swr_call1("mbt_wasm_frame_format", handle)
-  let rate = js_swr_call1("mbt_wasm_frame_sample_rate", handle)
-  let ch = js_swr_call1("mbt_wasm_frame_channels", handle)
-  if nb >= 0 {
-    dst.set_nb_samples(nb)
-  }
-  if fmt >= 0 {
-    dst.set_format(fmt)
-  }
-  if rate >= 0 {
-    dst.set_sample_rate(rate)
-  }
-  if ch > 0 {
-    dst.set_channels(ch)
-  }
-  if !dst.has_plane(0) && dst.nb_samples() > 0 && dst.format() >= 0 {
-    dst.get_buffer(0)
-  }
-  each_plane(fn(idx) raise @FfmpegRuntime.FFmpegError {
-    if !dst.has_plane(idx) {
-      return
-    }
-    let size = js_swr_call2("mbt_wasm_frame_plane_size", handle, idx)
-    if size <= 0 {
-      return
-    }
-    match dst.plane_bytes(idx, 2147483647) {
-      None => ()
-      Some(existing) => {
-        let want = existing.length()
-        if want <= 0 {
-          return
-        }
-        let n = if size.to_int() < want { size.to_int() } else { want }
-        let scratch = Bytes::make(n, b'\x00')
-        let ptr = @FfmpegRuntime.wasm_alloc_bytes(scratch)
-        if ptr == 0 {
-          @FfmpegRuntime.check(@FfmpegRuntime.averror_enomem())
-        }
-        let copied = js_swr_call4(
-          "mbt_wasm_frame_copy_plane_to", handle, idx, ptr, n,
-        )
-        if copied < 0 {
-          @FfmpegRuntime.wasm_free(ptr)
-          @FfmpegRuntime.check(copied)
-        }
-        let out = @FfmpegRuntime.wasm_read_bytes(ptr, copied)
-        @FfmpegRuntime.wasm_free(ptr)
-        dst.copy_plane_from(idx, out)
-      }
-    }
-  })
+  @AvUtil.wasm_download_frame_into(handle, dst)
 }
 
 ///|

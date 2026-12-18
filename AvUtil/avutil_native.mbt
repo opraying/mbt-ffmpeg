@@ -351,13 +351,16 @@ pub fn Frame::set_sample_rate(self : Frame, v : Int32) -> Unit {
 extern "C" fn mbt_avutil_frame_has_plane(frame : Frame, index : Int32) -> Int32 = "mbt_avutil_frame_has_plane"
 
 ///|
-#borrow(frame, ok_out)
+#borrow(frame)
 extern "C" fn mbt_avutil_frame_plane_bytes(
   frame : Frame,
   index : Int32,
   length : Int32,
-  ok_out : FixedArray[Int32],
 ) -> Bytes = "mbt_avutil_frame_plane_bytes"
+
+///|
+#borrow(frame)
+extern "C" fn mbt_avutil_frame_last_plane_ok(frame : Frame) -> Int32 = "mbt_avutil_frame_last_plane_ok"
 
 ///|
 #borrow(frame, src)
@@ -392,9 +395,8 @@ pub fn Frame::plane_bytes(
   if length < 0 {
     return None
   }
-  let ok_out : FixedArray[Int32] = FixedArray::make(1, 0)
-  let data = mbt_avutil_frame_plane_bytes(self, index, length, ok_out)
-  if ok_out[0] != 0 {
+  let data = mbt_avutil_frame_plane_bytes(self, index, length)
+  if mbt_avutil_frame_last_plane_ok(self) != 0 {
     Some(data)
   } else {
     None
@@ -866,20 +868,22 @@ extern "C" fn mbt_avutil_fifo_write_bytes(
 ) -> Int32 = "mbt_avutil_fifo_write_bytes"
 
 ///|
-#borrow(fifo, ok_out)
+#borrow(fifo)
 extern "C" fn mbt_avutil_fifo_read_bytes(
   fifo : AudioFifo,
   nb_samples : Int32,
-  ok_out : FixedArray[Int32],
 ) -> Bytes = "mbt_avutil_fifo_read_bytes"
 
 ///|
-#borrow(fifo, ok_out)
+#borrow(fifo)
 extern "C" fn mbt_avutil_fifo_peek_bytes(
   fifo : AudioFifo,
   nb_samples : Int32,
-  ok_out : FixedArray[Int32],
 ) -> Bytes = "mbt_avutil_fifo_peek_bytes"
+
+///|
+#borrow(fifo)
+extern "C" fn mbt_avutil_fifo_last_err(fifo : AudioFifo) -> Int32 = "mbt_avutil_fifo_last_err"
 
 ///|
 #borrow(fifo)
@@ -954,10 +958,10 @@ pub fn AudioFifo::read_bytes(
   self : AudioFifo,
   nb_samples : Int32,
 ) -> Bytes raise @FfmpegRuntime.FFmpegError {
-  let ok_out : FixedArray[Int32] = FixedArray::make(1, 0)
-  let data = mbt_avutil_fifo_read_bytes(self, nb_samples, ok_out)
-  if ok_out[0] < 0 {
-    @FfmpegRuntime.check(ok_out[0])
+  let data = mbt_avutil_fifo_read_bytes(self, nb_samples)
+  let err = mbt_avutil_fifo_last_err(self)
+  if err < 0 {
+    @FfmpegRuntime.check(err)
   }
   data
 }
@@ -968,10 +972,10 @@ pub fn AudioFifo::peek_bytes(
   self : AudioFifo,
   nb_samples : Int32,
 ) -> Bytes raise @FfmpegRuntime.FFmpegError {
-  let ok_out : FixedArray[Int32] = FixedArray::make(1, 0)
-  let data = mbt_avutil_fifo_peek_bytes(self, nb_samples, ok_out)
-  if ok_out[0] < 0 {
-    @FfmpegRuntime.check(ok_out[0])
+  let data = mbt_avutil_fifo_peek_bytes(self, nb_samples)
+  let err = mbt_avutil_fifo_last_err(self)
+  if err < 0 {
+    @FfmpegRuntime.check(err)
   }
   data
 }
