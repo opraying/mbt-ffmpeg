@@ -172,3 +172,282 @@ test "AvUtil: Dictionary close is idempotent and empties lookups" {
   assert_eq(dict.count(), 0)
   assert_eq(dict.get("k"), None)
 }
+
+///|
+test "AvUtil: Rational from_int/zero/to_double/inv/reduce/add/sub/mul/div/cmp" {
+  let half = @AvUtil.Rational::new(1L, 2L)
+  let third = @AvUtil.Rational::new(1L, 3L)
+  assert_eq(@AvUtil.Rational::from_int(4L), @AvUtil.Rational::new(4L, 1L))
+  assert_eq(@AvUtil.Rational::zero(), @AvUtil.Rational::new(0L, 1L))
+  assert_eq(half.to_double(), 0.5)
+  assert_eq(half.q2d(), 0.5)
+  assert_eq(half.inv(), @AvUtil.Rational::new(2L, 1L))
+  assert_eq(@AvUtil.Rational::new(2L, 4L).reduce(), half)
+  assert_eq(half.add(third), @AvUtil.Rational::new(5L, 6L))
+  assert_eq(half.sub(third), @AvUtil.Rational::new(1L, 6L))
+  assert_eq(half.mul(third), @AvUtil.Rational::new(1L, 6L))
+  assert_eq(half.div(third), @AvUtil.Rational::new(3L, 2L))
+  assert_eq(half.cmp(third), 1)
+  assert_eq(third.cmp(half), -1)
+  assert_eq(half.cmp(@AvUtil.Rational::new(2L, 4L)), 0)
+  assert_eq(
+    @AvUtil.rescale_q_rational(1L, half, @AvUtil.time_base_q()),
+    half.rescale(1L, @AvUtil.time_base_q()),
+  )
+  assert_eq(
+    @AvUtil.rescale_q_rnd(
+      5L,
+      @AvUtil.Rational::new(1L, 2L),
+      @AvUtil.Rational::new(1L, 1L),
+      @AvUtil.AV_ROUND_ZERO,
+    ),
+    2L,
+  )
+  assert_eq(
+    @AvUtil.rescale_q_rnd(
+      5L,
+      @AvUtil.Rational::new(1L, 2L),
+      @AvUtil.Rational::new(1L, 1L),
+      @AvUtil.AV_ROUND_UP,
+    ),
+    3L,
+  )
+  assert_eq(
+    @AvUtil.rescale_q_rnd(
+      @AvUtil.AV_NOPTS_VALUE,
+      half,
+      third,
+      @AvUtil.AV_ROUND_UP | @AvUtil.AV_ROUND_PASS_MINMAX,
+    ),
+    @AvUtil.AV_NOPTS_VALUE,
+  )
+}
+
+///|
+test "AvUtil: Dictionary remove, entries, keys, copy, parse_string, is_empty" {
+  let dict = @AvUtil.Dictionary::new()
+  assert_true(dict.is_empty())
+  dict.set("title", "probe")
+  dict.set("artist", "mbt")
+  assert_false(dict.is_empty())
+  dict.remove("artist")
+  assert_eq(dict.get("artist"), None)
+  assert_eq(dict.count(), 1)
+  dict.parse_string("album=demo:year=2026", "=", ":")
+  assert_eq(dict.get("album"), Some("demo"))
+  assert_eq(dict.get("year"), Some("2026"))
+  let ents = dict.entries()
+  assert_true(ents.length() >= 3)
+  let ks = dict.keys()
+  assert_eq(ks.length(), ents.length())
+  let copied = dict.copy()
+  assert_eq(copied.get("title"), Some("probe"))
+  assert_eq(copied.get("album"), Some("demo"))
+  copied.set("title", "other")
+  assert_eq(dict.get("title"), Some("probe"))
+  dict.close()
+  copied.close()
+}
+
+///|
+test "AvUtil: Frame pts/dts/duration/time_base/key/color/audio extras round-trip" {
+  let frame = @AvUtil.Frame::new()
+  assert_eq(frame.pts(), @AvUtil.AV_NOPTS_VALUE)
+  assert_eq(frame.pkt_dts(), @AvUtil.AV_NOPTS_VALUE)
+  assert_eq(frame.duration(), 0L)
+  assert_false(frame.key_frame())
+  assert_false(frame.is_key_frame())
+  assert_eq(frame.pict_type(), @AvUtil.AV_PICTURE_TYPE_NONE)
+  assert_eq(frame.channels(), 0)
+
+  frame.set_pts(90000L)
+  frame.set_pkt_dts(90000L)
+  frame.set_duration(3000L)
+  frame.set_time_base(@AvUtil.Rational::new(1L, 90000L))
+  frame.set_key_frame(true)
+  frame.set_pict_type(@AvUtil.AV_PICTURE_TYPE_I)
+  frame.set_color_range(@AvUtil.AVCOL_RANGE_JPEG)
+  frame.set_color_primaries(1)
+  frame.set_color_trc(1)
+  frame.set_colorspace(1)
+  frame.set_channels(2)
+  assert_eq(frame.pts(), 90000L)
+  assert_eq(frame.pkt_dts(), 90000L)
+  assert_eq(frame.duration(), 3000L)
+  assert_eq(frame.time_base(), @AvUtil.Rational::new(1L, 90000L))
+  assert_true(frame.key_frame())
+  assert_true(frame.is_key_frame())
+  assert_eq(frame.pict_type(), @AvUtil.AV_PICTURE_TYPE_I)
+  assert_eq(frame.color_range(), @AvUtil.AVCOL_RANGE_JPEG)
+  assert_eq(frame.color_primaries(), 1)
+  assert_eq(frame.color_trc(), 1)
+  assert_eq(frame.colorspace(), 1)
+  assert_eq(frame.channels(), 2)
+  assert_false(frame.ch_layout_describe().is_empty())
+
+  let clone = frame.clone()
+  assert_eq(clone.pts(), 90000L)
+  assert_eq(clone.channels(), 2)
+  clone.set_pts(1L)
+  assert_eq(frame.pts(), 90000L)
+
+  let dst = @AvUtil.Frame::new()
+  dst.copy_props(frame)
+  assert_eq(dst.pts(), 90000L)
+  assert_eq(dst.pict_type(), @AvUtil.AV_PICTURE_TYPE_I)
+  assert_eq(dst.width(), 0)
+
+  frame.close()
+  clone.close()
+  dst.close()
+}
+
+///|
+test "AvUtil: Frame linesize alias and copy_props does not copy buffers" {
+  let src = @AvUtil.Frame::new()
+  src.set_width(32)
+  src.set_height(16)
+  src.set_format(@AvUtil.PIX_FMT_RGB24)
+  src.get_buffer(0)
+  src.set_pts(42L)
+  assert_eq(src.linesize(0), src.plane_linesize(0))
+  assert_true(src.linesize(0) >= 32 * 3 || src.linesize(0) >= 32)
+
+  let dst = @AvUtil.Frame::new()
+  dst.copy_props(src)
+  assert_eq(dst.pts(), 42L)
+  assert_false(dst.has_plane(0))
+  dst.close()
+  src.close()
+}
+
+///|
+test "AvUtil: PixelFormat / SampleFormat / MediaType / ChannelLayout queries" {
+  match @AvUtil.PixelFormat::from_name("yuv420p") {
+    Some(fmt) => {
+      assert_eq(fmt.to_int(), @AvUtil.AV_PIX_FMT_YUV420P)
+      assert_eq(fmt.name(), "yuv420p")
+      assert_eq(fmt.nb_components(), 3)
+      assert_eq(fmt.bits_per_pixel(), 12)
+      assert_true(fmt.is_planar())
+      assert_false(fmt.is_rgb())
+      assert_false(fmt.has_alpha())
+    }
+    None => abort("yuv420p must resolve")
+  }
+  match @AvUtil.PixelFormat::from_name("rgba") {
+    Some(fmt) => {
+      assert_eq(fmt.to_int(), @AvUtil.AV_PIX_FMT_RGBA)
+      assert_true(fmt.is_rgb())
+      assert_true(fmt.has_alpha())
+      assert_false(fmt.is_planar())
+      assert_eq(fmt.bits_per_pixel(), 32)
+    }
+    None => abort("rgba must resolve")
+  }
+  assert_eq(@AvUtil.PixelFormat::from_name("nope"), None)
+  assert_eq(
+    @AvUtil.PixelFormat::from_int(@AvUtil.AV_PIX_FMT_BGRA).name(),
+    "bgra",
+  )
+  assert_eq(
+    @AvUtil.PixelFormat::from_int(@AvUtil.AV_PIX_FMT_NV12).bits_per_pixel(),
+    12,
+  )
+  assert_eq(
+    @AvUtil.PixelFormat::from_int(@AvUtil.AV_PIX_FMT_GRAY8).nb_components(),
+    1,
+  )
+
+  match @AvUtil.SampleFormat::from_name("s16") {
+    Some(fmt) => {
+      assert_eq(fmt.to_int(), @AvUtil.AV_SAMPLE_FMT_S16)
+      assert_eq(fmt.name(), "s16")
+      assert_eq(fmt.bytes_per_sample(), 2)
+      assert_false(fmt.is_planar())
+      assert_eq(fmt.get_planar().to_int(), @AvUtil.AV_SAMPLE_FMT_S16P)
+      assert_eq(fmt.get_packed().to_int(), @AvUtil.AV_SAMPLE_FMT_S16)
+    }
+    None => abort("s16 must resolve")
+  }
+  match @AvUtil.SampleFormat::from_name("fltp") {
+    Some(fmt) => {
+      assert_true(fmt.is_planar())
+      assert_eq(fmt.get_packed().to_int(), @AvUtil.AV_SAMPLE_FMT_FLT)
+      assert_eq(fmt.bytes_per_sample(), 4)
+    }
+    None => abort("fltp must resolve")
+  }
+  match @AvUtil.SampleFormat::from_name("u8p") {
+    Some(fmt) => assert_eq(fmt.name(), "u8p")
+    None => abort("u8p must resolve")
+  }
+  match @AvUtil.SampleFormat::from_name("dbl") {
+    Some(fmt) => assert_eq(fmt.bytes_per_sample(), 8)
+    None => abort("dbl must resolve")
+  }
+
+  assert_eq(@AvUtil.media_type_string(@AvUtil.AVMEDIA_TYPE_VIDEO), "video")
+  assert_eq(@AvUtil.media_type_string(@AvUtil.AVMEDIA_TYPE_AUDIO), "audio")
+  assert_eq(@AvUtil.media_type_string(@AvUtil.AVMEDIA_TYPE_DATA), "data")
+  assert_eq(
+    @AvUtil.media_type_string(@AvUtil.AVMEDIA_TYPE_SUBTITLE),
+    "subtitle",
+  )
+  assert_eq(
+    @AvUtil.media_type_string(@AvUtil.AVMEDIA_TYPE_ATTACHMENT),
+    "attachment",
+  )
+  assert_eq(@AvUtil.media_type_string(@AvUtil.AVMEDIA_TYPE_UNKNOWN), "unknown")
+  assert_eq(@AvUtil.MediaType::video().name(), "video")
+  assert_eq(@AvUtil.MediaType::audio().to_int(), @AvUtil.AVMEDIA_TYPE_AUDIO)
+
+  let stereo = @AvUtil.ChannelLayout::stereo()
+  assert_eq(stereo.nb_channels(), 2)
+  assert_eq(stereo.describe(), "stereo")
+  assert_eq(@AvUtil.ChannelLayout::mono().nb_channels(), 1)
+  assert_eq(@AvUtil.ChannelLayout::mono().describe(), "mono")
+  assert_eq(@AvUtil.ChannelLayout::layout_5point1().nb_channels(), 6)
+  assert_eq(@AvUtil.ChannelLayout::layout_5point1().describe(), "5.1")
+  assert_eq(
+    @AvUtil.ChannelLayout::default_for(2).to_mask(),
+    @AvUtil.AV_CH_LAYOUT_STEREO,
+  )
+  assert_eq(@AvUtil.ChannelLayout::layout_7point1().nb_channels(), 8)
+}
+
+///|
+test "AvUtil: Log get/set_level round-trip restores previous" {
+  let prev = @AvUtil.get_level()
+  @AvUtil.set_level(@AvUtil.AV_LOG_ERROR)
+  assert_eq(@AvUtil.get_level(), @AvUtil.AV_LOG_ERROR)
+  @AvUtil.set_level(@AvUtil.AV_LOG_QUIET)
+  assert_eq(@AvUtil.get_level(), @AvUtil.AV_LOG_QUIET)
+  @AvUtil.set_level(prev)
+  assert_eq(@AvUtil.get_level(), prev)
+}
+
+///|
+test "AvUtil: AudioFifo write/peek/read/drain/reset/realloc" {
+  let fifo = @AvUtil.AudioFifo::new(@AvUtil.AV_SAMPLE_FMT_S16, 1, 8)
+  assert_eq(fifo.size(), 0)
+  assert_true(fifo.space() >= 8)
+  let payload : Bytes = b"\x01\x00\x02\x00\x03\x00\x04\x00"
+  fifo.write_bytes(payload, 4)
+  assert_eq(fifo.size(), 4)
+  let peeked = fifo.peek_bytes(4)
+  assert_eq(peeked, payload)
+  assert_eq(fifo.size(), 4)
+  fifo.drain(1)
+  assert_eq(fifo.size(), 3)
+  let rest = fifo.read_bytes(3)
+  assert_eq(rest, b"\x02\x00\x03\x00\x04\x00")
+  assert_eq(fifo.size(), 0)
+  fifo.write_bytes(payload, 4)
+  fifo.reset()
+  assert_eq(fifo.size(), 0)
+  fifo.realloc(16)
+  assert_true(fifo.space() >= 16)
+  fifo.close()
+  fifo.close()
+}
