@@ -1,26 +1,14 @@
 ///|
-// port-status: smoke
+// port-status: accepted
 //
-// libavcodec (`opraying/ffmpeg/AvCodec`) — decode milestone.
+// libavcodec (`opraying/ffmpeg/AvCodec`) — decode + encode milestone.
 //
-// Day-one slice (versions, codec-id names, decoder existence) plus the
-// rust-ffmpeg-shaped decoder side: borrowed `Codec` handles (never
-// freed), owning `CodecContext` (typestate-lite: allocated with a codec,
-// then explicitly `open`ed; send/receive before open raise EINVAL),
-// owning `Packet`, and the `avcodec_send_packet` /
-// `avcodec_receive_frame` loop returning `@AvUtil.Frame`. No encoder
-// APIs this milestone (see docs/PORTING.md).
-//
-// `CodecParameters` from an `AVStream` is intentionally NOT here yet:
-// streams/codecpar are owned by AvFormat, and no opaque codecpar
-// handle contract exists on that side. Cheap codec-id helpers are
-// provided instead (`Codec::id`, `CodecContext::codec_id`,
-// `codec_name(Int32)`), plus before-open `set_sample_rate` /
-// `set_channels` setters — the minimal substitute that lets a
-// hand-built decoder (no stream to copy parameters from, e.g. raw
-// PCM) open at all. Applying full stream parameters
-// (`avcodec_parameters_to_context`) is a coordinator integration item
-// once AvFormat exports its stream codecpar accessor contract.
+// Borrowed `Codec` handles (never freed), owning `CodecContext`
+// (typestate-lite: allocated with a codec, then explicitly `open`ed;
+// send/receive before open raise EINVAL), owning `Packet`, owning
+// `CodecParameters`, the `avcodec_send_packet` /
+// `avcodec_receive_frame` decode loop, and the `avcodec_send_frame` /
+// `avcodec_receive_packet` encode loop.
 
 ///|
 /// `LIBAVCODEC_VERSION_INT` of the linked libavcodec.
@@ -47,6 +35,16 @@ pub fn codec_name(codec_id : Int32) -> String {
 /// Whether a decoder is registered under `name` (UTF-8 bytes).
 pub fn decoder_exists(name : Bytes) -> Bool {
   mbt_avcodec_find_decoder_by_name(name) == 1
+}
+
+///|
+#borrow(name)
+extern "C" fn mbt_avcodec_find_encoder_by_name(name : Bytes) -> Int32 = "mbt_avcodec_find_encoder_by_name"
+
+///|
+/// Whether an encoder is registered under `name` (UTF-8 bytes).
+pub fn encoder_exists(name : Bytes) -> Bool {
+  mbt_avcodec_find_encoder_by_name(name) == 1
 }
 
 // ------------------------------------------------------------------
@@ -129,6 +127,40 @@ pub fn Codec::id(self : Codec) -> Int32 {
   mbt_avcodec_codec_id(self)
 }
 
+///|
+#borrow(codec)
+extern "C" fn mbt_avcodec_codec_type(codec : Codec) -> Int32 = "mbt_avcodec_codec_type"
+
+///|
+/// `AVMediaType` of this codec (`AVMEDIA_TYPE_AUDIO` / `_VIDEO` / ...).
+pub fn Codec::codec_type(self : Codec) -> Int32 {
+  mbt_avcodec_codec_type(self)
+}
+
+///|
+extern "C" fn mbt_avcodec_find_encoder(codec_id : Int32) -> NullableCodec = "mbt_avcodec_find_encoder"
+
+///|
+/// `avcodec_find_encoder(codec_id)`: the registered encoder for a
+/// codec id, or `None` when no encoder is registered for it.
+pub fn find_encoder(codec_id : Int32) -> Codec? {
+  adopt_codec(mbt_avcodec_find_encoder(codec_id))
+}
+
+///|
+#borrow(name)
+extern "C" fn mbt_avcodec_find_encoder_by_name_ptr(
+  name : Bytes,
+) -> NullableCodec = "mbt_avcodec_find_encoder_by_name_ptr"
+
+///|
+/// `avcodec_find_encoder_by_name(name)`: the registered encoder named
+/// `name` (UTF-8 bytes), or `None` when not found — including names
+/// with an interior NUL, which cannot convert to a C string.
+pub fn find_encoder_by_name(name : Bytes) -> Codec? {
+  adopt_codec(mbt_avcodec_find_encoder_by_name_ptr(name))
+}
+
 // ------------------------------------------------------------------
 // CodecContext: owning AVCodecContext* + opened flag (typestate-lite)
 // ------------------------------------------------------------------
@@ -201,14 +233,38 @@ extern "C" fn mbt_avcodec_open_context(
 ) -> Int32 = "mbt_avcodec_open_context"
 
 ///|
+#borrow(ctx, codec, dict)
+extern "C" fn mbt_avcodec_open_context_opts(
+  ctx : CodecContext,
+  codec : Codec,
+  dict : @AvUtil.Dictionary,
+) -> Int32 = "mbt_avcodec_open_context_opts"
+
+///|
 /// Open the context with `codec` (`avcodec_open2`). Raises
 /// `FFmpegError` on failure — including opening an already-open or
-/// closed context (`AVERROR(EINVAL)`).
+/// closed context (`AVERROR(EINVAL)`). `options` is forwarded as the
+/// `avcodec_open2` dictionary (recognized keys consumed); `None` passes
+/// no options.
+pub fn CodecContext::open_with_options(
+  self : CodecContext,
+  codec : Codec,
+  options : @AvUtil.Dictionary?,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  let rc = match options {
+    Some(dict) => mbt_avcodec_open_context_opts(self, codec, dict)
+    None => mbt_avcodec_open_context(self, codec)
+  }
+  @FfmpegRuntime.check(rc)
+}
+
+///|
+/// Open the context with `codec` (`avcodec_open2`, no options).
 pub fn open_decoder(
   ctx : CodecContext,
   codec : Codec,
 ) -> Unit raise @FfmpegRuntime.FFmpegError {
-  @FfmpegRuntime.check(mbt_avcodec_open_context(ctx, codec))
+  ctx.open_with_options(codec, None)
 }
 
 ///|
@@ -217,7 +273,7 @@ pub fn CodecContext::open(
   self : CodecContext,
   codec : Codec,
 ) -> Unit raise @FfmpegRuntime.FFmpegError {
-  open_decoder(self, codec)
+  self.open_with_options(codec, None)
 }
 
 ///|
@@ -288,6 +344,301 @@ pub fn CodecContext::set_channels(
   channels : Int32,
 ) -> Unit raise @FfmpegRuntime.FFmpegError {
   @FfmpegRuntime.check(mbt_avcodec_context_set_channels(self, channels))
+}
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avcodec_context_is_closed(ctx : CodecContext) -> Int32 = "mbt_avcodec_context_is_closed"
+
+///|
+/// Whether `close()` has already released the underlying `AVCodecContext`.
+pub fn CodecContext::is_closed(self : CodecContext) -> Bool {
+  mbt_avcodec_context_is_closed(self) != 0
+}
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avcodec_context_set_channel_layout(
+  ctx : CodecContext,
+  mask : UInt64,
+) -> Int32 = "mbt_avcodec_context_set_channel_layout"
+
+///|
+/// Set `ch_layout` from an `AV_CH_LAYOUT_*` mask before `open`.
+pub fn CodecContext::set_channel_layout(
+  self : CodecContext,
+  mask : UInt64,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(mbt_avcodec_context_set_channel_layout(self, mask))
+}
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avcodec_context_set_width(
+  ctx : CodecContext,
+  v : Int32,
+) -> Int32 = "mbt_avcodec_context_set_width"
+
+///|
+/// Set encoder/decoder pixel width before `open`.
+pub fn CodecContext::set_width(
+  self : CodecContext,
+  v : Int32,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(mbt_avcodec_context_set_width(self, v))
+}
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avcodec_context_set_height(
+  ctx : CodecContext,
+  v : Int32,
+) -> Int32 = "mbt_avcodec_context_set_height"
+
+///|
+/// Set encoder/decoder pixel height before `open`.
+pub fn CodecContext::set_height(
+  self : CodecContext,
+  v : Int32,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(mbt_avcodec_context_set_height(self, v))
+}
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avcodec_context_set_pix_fmt(
+  ctx : CodecContext,
+  v : Int32,
+) -> Int32 = "mbt_avcodec_context_set_pix_fmt"
+
+///|
+/// Set encoder pixel format (`AVPixelFormat`) before `open`.
+pub fn CodecContext::set_pix_fmt(
+  self : CodecContext,
+  v : Int32,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(mbt_avcodec_context_set_pix_fmt(self, v))
+}
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avcodec_context_set_sample_fmt(
+  ctx : CodecContext,
+  v : Int32,
+) -> Int32 = "mbt_avcodec_context_set_sample_fmt"
+
+///|
+/// Set encoder sample format (`AVSampleFormat`) before `open`.
+pub fn CodecContext::set_sample_fmt(
+  self : CodecContext,
+  v : Int32,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(mbt_avcodec_context_set_sample_fmt(self, v))
+}
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avcodec_context_set_bit_rate(
+  ctx : CodecContext,
+  v : Int64,
+) -> Int32 = "mbt_avcodec_context_set_bit_rate"
+
+///|
+/// Set encoder bit rate (bits/s) before `open`.
+pub fn CodecContext::set_bit_rate(
+  self : CodecContext,
+  v : Int64,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(mbt_avcodec_context_set_bit_rate(self, v))
+}
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avcodec_context_set_gop_size(
+  ctx : CodecContext,
+  v : Int32,
+) -> Int32 = "mbt_avcodec_context_set_gop_size"
+
+///|
+/// Set encoder GOP size before `open`.
+pub fn CodecContext::set_gop_size(
+  self : CodecContext,
+  v : Int32,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(mbt_avcodec_context_set_gop_size(self, v))
+}
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avcodec_context_set_max_b_frames(
+  ctx : CodecContext,
+  v : Int32,
+) -> Int32 = "mbt_avcodec_context_set_max_b_frames"
+
+///|
+/// Set encoder `max_b_frames` before `open`.
+pub fn CodecContext::set_max_b_frames(
+  self : CodecContext,
+  v : Int32,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(mbt_avcodec_context_set_max_b_frames(self, v))
+}
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avcodec_context_set_time_base(
+  ctx : CodecContext,
+  num : Int64,
+  den : Int64,
+) -> Int32 = "mbt_avcodec_context_set_time_base"
+
+///|
+/// Set encoder time base (`AVRational`) before `open`.
+pub fn CodecContext::set_time_base(
+  self : CodecContext,
+  tb : @AvUtil.Rational,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(mbt_avcodec_context_set_time_base(self, tb.num, tb.den))
+}
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avcodec_context_codec_type(ctx : CodecContext) -> Int32 = "mbt_avcodec_context_codec_type"
+
+///|
+/// `AVMediaType` bound to this context (`AVMEDIA_TYPE_UNKNOWN` when closed).
+pub fn CodecContext::codec_type(self : CodecContext) -> Int32 {
+  mbt_avcodec_context_codec_type(self)
+}
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avcodec_context_sample_rate(ctx : CodecContext) -> Int32 = "mbt_avcodec_context_sample_rate"
+
+///|
+/// Sample rate in Hz (0 when closed/unset).
+pub fn CodecContext::sample_rate(self : CodecContext) -> Int32 {
+  mbt_avcodec_context_sample_rate(self)
+}
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avcodec_context_channels(ctx : CodecContext) -> Int32 = "mbt_avcodec_context_channels"
+
+///|
+/// Channel count (`ch_layout.nb_channels`; 0 when closed/unset).
+pub fn CodecContext::channels(self : CodecContext) -> Int32 {
+  mbt_avcodec_context_channels(self)
+}
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avcodec_context_channel_layout(ctx : CodecContext) -> UInt64 = "mbt_avcodec_context_channel_layout"
+
+///|
+/// Native-order `AV_CH_LAYOUT_*` mask (0 when closed or non-native order).
+pub fn CodecContext::channel_layout(self : CodecContext) -> UInt64 {
+  mbt_avcodec_context_channel_layout(self)
+}
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avcodec_context_width(ctx : CodecContext) -> Int32 = "mbt_avcodec_context_width"
+
+///|
+/// Pixel width (0 when closed/unset).
+pub fn CodecContext::width(self : CodecContext) -> Int32 {
+  mbt_avcodec_context_width(self)
+}
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avcodec_context_height(ctx : CodecContext) -> Int32 = "mbt_avcodec_context_height"
+
+///|
+/// Pixel height (0 when closed/unset).
+pub fn CodecContext::height(self : CodecContext) -> Int32 {
+  mbt_avcodec_context_height(self)
+}
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avcodec_context_pix_fmt(ctx : CodecContext) -> Int32 = "mbt_avcodec_context_pix_fmt"
+
+///|
+/// Pixel format (`AVPixelFormat`; `AV_PIX_FMT_NONE` when closed).
+pub fn CodecContext::pix_fmt(self : CodecContext) -> Int32 {
+  mbt_avcodec_context_pix_fmt(self)
+}
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avcodec_context_sample_fmt(ctx : CodecContext) -> Int32 = "mbt_avcodec_context_sample_fmt"
+
+///|
+/// Sample format (`AVSampleFormat`; `AV_SAMPLE_FMT_NONE` when closed).
+pub fn CodecContext::sample_fmt(self : CodecContext) -> Int32 {
+  mbt_avcodec_context_sample_fmt(self)
+}
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avcodec_context_bit_rate(ctx : CodecContext) -> Int64 = "mbt_avcodec_context_bit_rate"
+
+///|
+/// Bit rate in bits/s (0 when closed/unset).
+pub fn CodecContext::bit_rate(self : CodecContext) -> Int64 {
+  mbt_avcodec_context_bit_rate(self)
+}
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avcodec_context_gop_size(ctx : CodecContext) -> Int32 = "mbt_avcodec_context_gop_size"
+
+///|
+/// Encoder GOP size (0 when closed/unset).
+pub fn CodecContext::gop_size(self : CodecContext) -> Int32 {
+  mbt_avcodec_context_gop_size(self)
+}
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avcodec_context_max_b_frames(ctx : CodecContext) -> Int32 = "mbt_avcodec_context_max_b_frames"
+
+///|
+/// Encoder `max_b_frames` (0 when closed/unset).
+pub fn CodecContext::max_b_frames(self : CodecContext) -> Int32 {
+  mbt_avcodec_context_max_b_frames(self)
+}
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avcodec_context_time_base_num(ctx : CodecContext) -> Int64 = "mbt_avcodec_context_time_base_num"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avcodec_context_time_base_den(ctx : CodecContext) -> Int64 = "mbt_avcodec_context_time_base_den"
+
+///|
+/// Encoder/decoder time base as a `Rational` (`0/0` when closed).
+pub fn CodecContext::time_base(self : CodecContext) -> @AvUtil.Rational {
+  @AvUtil.Rational::new(
+    mbt_avcodec_context_time_base_num(self),
+    mbt_avcodec_context_time_base_den(self),
+  )
+}
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avcodec_flush_buffers(ctx : CodecContext) -> Int32 = "mbt_avcodec_flush_buffers"
+
+///|
+/// Reset the codec internal state (`avcodec_flush_buffers`). Raises
+/// `FFmpegError(EINVAL)` when the context is not open.
+pub fn CodecContext::flush_buffers(
+  self : CodecContext,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(mbt_avcodec_flush_buffers(self))
 }
 
 // ------------------------------------------------------------------
@@ -447,6 +798,114 @@ extern "C" fn mbt_avcodec_packet_flags(pkt : Packet) -> Int32 = "mbt_avcodec_pac
 /// `AV_PKT_FLAG_*` bitfield (0 for a closed packet).
 pub fn Packet::flags(self : Packet) -> Int32 {
   mbt_avcodec_packet_flags(self)
+}
+
+///|
+#borrow(pkt)
+extern "C" fn mbt_avcodec_packet_duration(pkt : Packet) -> Int64 = "mbt_avcodec_packet_duration"
+
+///|
+/// Packet duration in stream time-base units (0 when unset/closed).
+pub fn Packet::duration(self : Packet) -> Int64 {
+  mbt_avcodec_packet_duration(self)
+}
+
+///|
+#borrow(pkt)
+extern "C" fn mbt_avcodec_packet_set_pts(pkt : Packet, v : Int64) -> Int32 = "mbt_avcodec_packet_set_pts"
+
+///|
+/// Set presentation timestamp. Raises `FFmpegError(EINVAL)` if closed.
+pub fn Packet::set_pts(
+  self : Packet,
+  v : Int64,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(mbt_avcodec_packet_set_pts(self, v))
+}
+
+///|
+#borrow(pkt)
+extern "C" fn mbt_avcodec_packet_set_dts(pkt : Packet, v : Int64) -> Int32 = "mbt_avcodec_packet_set_dts"
+
+///|
+/// Set decompression timestamp. Raises `FFmpegError(EINVAL)` if closed.
+pub fn Packet::set_dts(
+  self : Packet,
+  v : Int64,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(mbt_avcodec_packet_set_dts(self, v))
+}
+
+///|
+#borrow(pkt)
+extern "C" fn mbt_avcodec_packet_set_duration(pkt : Packet, v : Int64) -> Int32 = "mbt_avcodec_packet_set_duration"
+
+///|
+/// Set packet duration. Raises `FFmpegError(EINVAL)` if closed.
+pub fn Packet::set_duration(
+  self : Packet,
+  v : Int64,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(mbt_avcodec_packet_set_duration(self, v))
+}
+
+///|
+#borrow(pkt)
+extern "C" fn mbt_avcodec_packet_set_stream_index(
+  pkt : Packet,
+  v : Int32,
+) -> Int32 = "mbt_avcodec_packet_set_stream_index"
+
+///|
+/// Set stream index. Raises `FFmpegError(EINVAL)` if closed.
+pub fn Packet::set_stream_index(
+  self : Packet,
+  v : Int32,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(mbt_avcodec_packet_set_stream_index(self, v))
+}
+
+///|
+#borrow(pkt)
+extern "C" fn mbt_avcodec_packet_set_flags(pkt : Packet, v : Int32) -> Int32 = "mbt_avcodec_packet_set_flags"
+
+///|
+/// Set `AV_PKT_FLAG_*` bitfield. Raises `FFmpegError(EINVAL)` if closed.
+pub fn Packet::set_flags(
+  self : Packet,
+  v : Int32,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(mbt_avcodec_packet_set_flags(self, v))
+}
+
+///|
+#borrow(pkt)
+extern "C" fn mbt_avcodec_packet_rescale_ts(
+  pkt : Packet,
+  src_num : Int64,
+  src_den : Int64,
+  dst_num : Int64,
+  dst_den : Int64,
+) -> Int32 = "mbt_avcodec_packet_rescale_ts"
+
+///|
+/// Rescale `pts`/`dts`/`duration` from `src_tb` to `dst_tb`
+/// (`av_packet_rescale_ts`). Raises `FFmpegError(EINVAL)` if closed
+/// or either time base has a zero denominator.
+pub fn Packet::rescale_ts(
+  self : Packet,
+  src_tb : @AvUtil.Rational,
+  dst_tb : @AvUtil.Rational,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(
+    mbt_avcodec_packet_rescale_ts(
+      self,
+      src_tb.num,
+      src_tb.den,
+      dst_tb.num,
+      dst_tb.den,
+    ),
+  )
 }
 
 ///|
@@ -623,4 +1082,364 @@ pub fn CodecContext::receive_frame(
   self : CodecContext,
 ) -> @AvUtil.Frame? raise @FfmpegRuntime.FFmpegError {
   receive_frame(self)
+}
+
+// ------------------------------------------------------------------
+// CodecParameters: owning AVCodecParameters*
+// ------------------------------------------------------------------
+
+///|
+/// GC-tracked handle owning an `AVCodecParameters*`
+/// (`avcodec_parameters_alloc` / `avcodec_parameters_free` finalizer).
+/// `close()` is the explicit, idempotent alternative; after `close`,
+/// accessors read as empty (0 / unknown / empty extradata).
+pub type CodecParameters
+
+///|
+#external
+priv type NullableCodecParameters
+
+///|
+#borrow(p)
+extern "C" fn mbt_avcodec_parameters_is_null(
+  p : NullableCodecParameters,
+) -> Int32 = "mbt_avcodec_parameters_is_null"
+
+///|
+#borrow(p)
+extern "C" fn mbt_avcodec_assume_parameters(
+  p : NullableCodecParameters,
+) -> CodecParameters = "mbt_avcodec_assume_parameters"
+
+///|
+fn adopt_parameters(p : NullableCodecParameters) -> CodecParameters? {
+  if mbt_avcodec_parameters_is_null(p) != 0 {
+    None
+  } else {
+    Some(mbt_avcodec_assume_parameters(p))
+  }
+}
+
+///|
+extern "C" fn mbt_avcodec_parameters_alloc() -> NullableCodecParameters = "mbt_avcodec_parameters_alloc"
+
+///|
+/// Allocate an empty `AVCodecParameters` (`avcodec_parameters_alloc`).
+pub fn CodecParameters::new() -> CodecParameters raise @FfmpegRuntime.FFmpegError {
+  match adopt_parameters(mbt_avcodec_parameters_alloc()) {
+    Some(par) => par
+    None => {
+      let code = -12
+      raise @FfmpegRuntime.FFmpegError(code~, message=error_message(code))
+    }
+  }
+}
+
+///|
+#borrow(par)
+extern "C" fn mbt_avcodec_parameters_close(par : CodecParameters) -> Unit = "mbt_avcodec_parameters_close"
+
+///|
+/// Explicitly free the parameters (idempotent).
+pub fn CodecParameters::close(self : CodecParameters) -> Unit {
+  mbt_avcodec_parameters_close(self)
+}
+
+///|
+/// Whether `close()` has already released the underlying parameters.
+pub fn CodecParameters::is_closed(self : CodecParameters) -> Bool {
+  mbt_avcodec_parameters_is_null(mbt_avcodec_parameters_ptr_as_nullable(self)) !=
+  0
+}
+
+///|
+#borrow(par)
+extern "C" fn mbt_avcodec_parameters_ptr_as_nullable(
+  par : CodecParameters,
+) -> NullableCodecParameters = "mbt_avcodec_parameters_ptr"
+
+///|
+#borrow(par)
+extern "C" fn mbt_avcodec_parameters_codec_type(par : CodecParameters) -> Int32 = "mbt_avcodec_parameters_codec_type"
+
+///|
+/// `AVMediaType` (`AVMEDIA_TYPE_UNKNOWN` when closed).
+pub fn CodecParameters::codec_type(self : CodecParameters) -> Int32 {
+  mbt_avcodec_parameters_codec_type(self)
+}
+
+///|
+#borrow(par)
+extern "C" fn mbt_avcodec_parameters_codec_id(par : CodecParameters) -> Int32 = "mbt_avcodec_parameters_codec_id"
+
+///|
+/// Numeric `AVCodecID` (`AV_CODEC_ID_NONE` when closed).
+pub fn CodecParameters::codec_id(self : CodecParameters) -> Int32 {
+  mbt_avcodec_parameters_codec_id(self)
+}
+
+///|
+#borrow(par)
+extern "C" fn mbt_avcodec_parameters_width(par : CodecParameters) -> Int32 = "mbt_avcodec_parameters_width"
+
+///|
+/// Video width in pixels (0 when closed/unset).
+pub fn CodecParameters::width(self : CodecParameters) -> Int32 {
+  mbt_avcodec_parameters_width(self)
+}
+
+///|
+#borrow(par)
+extern "C" fn mbt_avcodec_parameters_height(par : CodecParameters) -> Int32 = "mbt_avcodec_parameters_height"
+
+///|
+/// Video height in pixels (0 when closed/unset).
+pub fn CodecParameters::height(self : CodecParameters) -> Int32 {
+  mbt_avcodec_parameters_height(self)
+}
+
+///|
+#borrow(par)
+extern "C" fn mbt_avcodec_parameters_format(par : CodecParameters) -> Int32 = "mbt_avcodec_parameters_format"
+
+///|
+/// Pixel or sample format (`AVPixelFormat` / `AVSampleFormat`; -1 when closed).
+pub fn CodecParameters::format(self : CodecParameters) -> Int32 {
+  mbt_avcodec_parameters_format(self)
+}
+
+///|
+#borrow(par)
+extern "C" fn mbt_avcodec_parameters_sample_rate(
+  par : CodecParameters,
+) -> Int32 = "mbt_avcodec_parameters_sample_rate"
+
+///|
+/// Audio sample rate in Hz (0 when closed/unset).
+pub fn CodecParameters::sample_rate(self : CodecParameters) -> Int32 {
+  mbt_avcodec_parameters_sample_rate(self)
+}
+
+///|
+#borrow(par)
+extern "C" fn mbt_avcodec_parameters_channels(par : CodecParameters) -> Int32 = "mbt_avcodec_parameters_channels"
+
+///|
+/// Audio channel count (0 when closed/unset).
+pub fn CodecParameters::channels(self : CodecParameters) -> Int32 {
+  mbt_avcodec_parameters_channels(self)
+}
+
+///|
+#borrow(par)
+extern "C" fn mbt_avcodec_parameters_bit_rate(par : CodecParameters) -> Int64 = "mbt_avcodec_parameters_bit_rate"
+
+///|
+/// Bit rate in bits/s (0 when closed/unset).
+pub fn CodecParameters::bit_rate(self : CodecParameters) -> Int64 {
+  mbt_avcodec_parameters_bit_rate(self)
+}
+
+///|
+#borrow(par)
+extern "C" fn mbt_avcodec_parameters_extradata(par : CodecParameters) -> Bytes = "mbt_avcodec_parameters_extradata"
+
+///|
+/// Codec extradata copied into fresh `Bytes` (empty when unset/closed).
+pub fn CodecParameters::extradata(self : CodecParameters) -> Bytes {
+  mbt_avcodec_parameters_extradata(self)
+}
+
+///|
+#borrow(ctx, par)
+extern "C" fn mbt_avcodec_parameters_to_context(
+  ctx : CodecContext,
+  par : CodecParameters,
+) -> Int32 = "mbt_avcodec_parameters_to_context"
+
+///|
+/// Copy `params` into this context (`avcodec_parameters_to_context`).
+/// Must be called before `open`. Raises `FFmpegError(EINVAL)` when
+/// already open, closed, or `params` is closed.
+pub fn CodecContext::from_parameters(
+  self : CodecContext,
+  params : CodecParameters,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(mbt_avcodec_parameters_to_context(self, params))
+}
+
+///|
+#borrow(par, ctx)
+extern "C" fn mbt_avcodec_parameters_from_context(
+  par : CodecParameters,
+  ctx : CodecContext,
+) -> Int32 = "mbt_avcodec_parameters_from_context"
+
+///|
+/// Allocate parameters and fill them from `ctx`
+/// (`avcodec_parameters_from_context`). Typically called after `open`
+/// so extradata is populated.
+pub fn parameters_from_context(
+  ctx : CodecContext,
+) -> CodecParameters raise @FfmpegRuntime.FFmpegError {
+  let par = CodecParameters::new()
+  @FfmpegRuntime.check(mbt_avcodec_parameters_from_context(par, ctx))
+  par
+}
+
+// ------------------------------------------------------------------
+// Encode loop: send_frame / receive_packet
+// ------------------------------------------------------------------
+
+///|
+#borrow(ctx, frame)
+extern "C" fn mbt_avcodec_send_frame(
+  ctx : CodecContext,
+  frame : @AvUtil.Frame,
+) -> Int32 = "mbt_avcodec_send_frame"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avcodec_send_frame_flush(ctx : CodecContext) -> Int32 = "mbt_avcodec_send_frame_flush"
+
+///|
+/// Feed one frame to the encoder (`avcodec_send_frame`). `None` sends
+/// the flush/EOF signal. Raises `FFmpegError` on failure — including
+/// `AVERROR(EAGAIN)` when the encoder must be drained first and
+/// `AVERROR(EINVAL)` when the context is not open. The frame is
+/// borrowed: ownership stays with the caller.
+pub fn send_frame(
+  ctx : CodecContext,
+  frame : @AvUtil.Frame?,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  let rc = match frame {
+    Some(f) => mbt_avcodec_send_frame(ctx, f)
+    None => mbt_avcodec_send_frame_flush(ctx)
+  }
+  @FfmpegRuntime.check(rc)
+}
+
+///|
+/// Method alias for `send_frame(self, frame)`.
+pub fn CodecContext::send_frame(
+  self : CodecContext,
+  frame : @AvUtil.Frame?,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  send_frame(self, frame)
+}
+
+///|
+#borrow(ctx, pkt)
+extern "C" fn mbt_avcodec_receive_packet(
+  ctx : CodecContext,
+  pkt : Packet,
+) -> Int32 = "mbt_avcodec_receive_packet"
+
+///|
+/// One `avcodec_receive_packet` attempt, with EOF/EAGAIN as values
+/// (see `ReceivePacketOutcome`). Raises `FFmpegError` on real failures
+/// and on allocation failure of the fresh output packet.
+pub fn receive_packet_outcome(
+  ctx : CodecContext,
+) -> ReceivePacketOutcome raise @FfmpegRuntime.FFmpegError {
+  let pkt = Packet::new()
+  let rc = mbt_avcodec_receive_packet(ctx, pkt)
+  if rc >= 0 {
+    ReceivePacketOutcome::Packet(pkt)
+  } else {
+    pkt.close()
+    if rc == mbt_avcodec_error_eagain() {
+      ReceivePacketOutcome::Eagain
+    } else if rc == mbt_avcodec_error_eof() {
+      ReceivePacketOutcome::Eof
+    } else {
+      raise @FfmpegRuntime.FFmpegError(code=rc, message=error_message(rc))
+    }
+  }
+}
+
+///|
+/// Method alias for `receive_packet_outcome(self)`.
+pub fn CodecContext::receive_packet_outcome(
+  self : CodecContext,
+) -> ReceivePacketOutcome raise @FfmpegRuntime.FFmpegError {
+  receive_packet_outcome(self)
+}
+
+///|
+/// Encode-side receive: `ReceivePacketOutcome` values, matching
+/// `receive_packet_outcome`.
+pub fn receive_packet(
+  ctx : CodecContext,
+) -> ReceivePacketOutcome raise @FfmpegRuntime.FFmpegError {
+  receive_packet_outcome(ctx)
+}
+
+///|
+/// Method alias for `receive_packet(self)`.
+pub fn CodecContext::receive_packet(
+  self : CodecContext,
+) -> ReceivePacketOutcome raise @FfmpegRuntime.FFmpegError {
+  receive_packet(self)
+}
+
+///|
+#borrow(ctx, frame)
+extern "C" fn mbt_avcodec_prepare_frame(
+  ctx : CodecContext,
+  frame : @AvUtil.Frame,
+  nb_samples : Int32,
+) -> Int32 = "mbt_avcodec_prepare_frame"
+
+///|
+/// Copy this context's video/audio parameters onto `frame` and
+/// allocate plane buffers (`av_frame_get_buffer`). For audio,
+/// `nb_samples` must be positive (or already set on the frame). AvUtil
+/// `Frame` has no channel-layout setter; this is the supported way to
+/// build encoder input frames.
+pub fn CodecContext::prepare_frame(
+  self : CodecContext,
+  frame : @AvUtil.Frame,
+  nb_samples : Int32,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(mbt_avcodec_prepare_frame(self, frame, nb_samples))
+}
+
+///|
+/// Allocate a fresh frame, copy this context's parameters onto it, and
+/// allocate buffers. `nb_samples` is required for audio (ignored for
+/// video when 0).
+pub fn CodecContext::new_frame(
+  self : CodecContext,
+  nb_samples : Int32,
+) -> @AvUtil.Frame raise @FfmpegRuntime.FFmpegError {
+  let frame = @AvUtil.Frame::new()
+  self.prepare_frame(frame, nb_samples)
+  frame
+}
+
+///|
+#borrow(frame)
+extern "C" fn mbt_avcodec_frame_set_pts(
+  frame : @AvUtil.Frame,
+  pts : Int64,
+) -> Int32 = "mbt_avcodec_frame_set_pts"
+
+///|
+#borrow(frame)
+extern "C" fn mbt_avcodec_frame_pts(frame : @AvUtil.Frame) -> Int64 = "mbt_avcodec_frame_pts"
+
+///|
+/// Set `AVFrame.pts` on an AvUtil frame (AvUtil has no pts accessor).
+pub fn set_frame_pts(
+  frame : @AvUtil.Frame,
+  pts : Int64,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(mbt_avcodec_frame_set_pts(frame, pts))
+}
+
+///|
+/// Read `AVFrame.pts` (`AV_NOPTS_VALUE` when unset/closed).
+pub fn frame_pts(frame : @AvUtil.Frame) -> Int64 {
+  mbt_avcodec_frame_pts(frame)
 }

@@ -7,15 +7,53 @@ import {
 }
 
 // Values
+pub const AVMEDIA_TYPE_AUDIO : Int32 = 1
+
+pub const AVMEDIA_TYPE_DATA : Int32 = 2
+
+pub const AVMEDIA_TYPE_SUBTITLE : Int32 = 3
+
+pub const AVMEDIA_TYPE_UNKNOWN : Int32 = -1
+
+pub const AVMEDIA_TYPE_VIDEO : Int32 = 0
+
 pub const AV_CODEC_ID_AAC : Int32 = 86018
+
+pub const AV_CODEC_ID_H264 : Int32 = 27
+
+pub const AV_CODEC_ID_MPEG4 : Int32 = 12
 
 pub const AV_CODEC_ID_NONE : Int32 = 0
 
 pub const AV_CODEC_ID_PCM_S16LE : Int32 = 65536
 
+pub const AV_CODEC_ID_RAWVIDEO : Int32 = 13
+
+pub const AV_NOPTS_VALUE : Int64 = -9223372036854775808
+
+pub const AV_PKT_FLAG_KEY : Int32 = 1
+
+pub const CHANNEL_LAYOUT_MONO : UInt64 = 4
+
+pub const CHANNEL_LAYOUT_STEREO : UInt64 = 3
+
+pub const SAMPLE_FMT_FLT : Int32 = 3
+
+pub const SAMPLE_FMT_FLTP : Int32 = 8
+
+pub const SAMPLE_FMT_NONE : Int32 = -1
+
+pub const SAMPLE_FMT_S16 : Int32 = 1
+
+pub const SAMPLE_FMT_S32 : Int32 = 2
+
+pub const SAMPLE_FMT_U8 : Int32 = 0
+
 pub fn codec_name(Int32) -> String
 
 pub fn decoder_exists(Bytes) -> Bool
+
+pub fn encoder_exists(Bytes) -> Bool
 
 pub fn error_message(Int32) -> String
 
@@ -23,15 +61,33 @@ pub fn find_decoder(Int32) -> Codec?
 
 pub fn find_decoder_by_name(Bytes) -> Codec?
 
+pub fn find_encoder(Int32) -> Codec?
+
+pub fn find_encoder_by_name(Bytes) -> Codec?
+
+pub fn frame_pts(@AvUtil.Frame) -> Int64
+
 pub fn new_packet() -> Packet raise @FfmpegRuntime.FFmpegError
 
 pub fn open_decoder(CodecContext, Codec) -> Unit raise @FfmpegRuntime.FFmpegError
+
+pub fn open_encoder(CodecContext, Codec) -> Unit raise @FfmpegRuntime.FFmpegError
+
+pub fn parameters_from_context(CodecContext) -> CodecParameters raise @FfmpegRuntime.FFmpegError
 
 pub fn receive_frame(CodecContext) -> @AvUtil.Frame? raise @FfmpegRuntime.FFmpegError
 
 pub fn receive_frame_outcome(CodecContext) -> ReceiveOutcome raise @FfmpegRuntime.FFmpegError
 
+pub fn receive_packet(CodecContext) -> ReceivePacketOutcome raise @FfmpegRuntime.FFmpegError
+
+pub fn receive_packet_outcome(CodecContext) -> ReceivePacketOutcome raise @FfmpegRuntime.FFmpegError
+
+pub fn send_frame(CodecContext, @AvUtil.Frame?) -> Unit raise @FfmpegRuntime.FFmpegError
+
 pub fn send_packet(CodecContext, Packet?) -> Unit raise @FfmpegRuntime.FFmpegError
+
+pub fn set_frame_pts(@AvUtil.Frame, Int64) -> Unit raise @FfmpegRuntime.FFmpegError
 
 pub fn version_major() -> UInt32
 
@@ -43,30 +99,93 @@ pub fn version_minor() -> UInt32
 
 // Types and methods
 pub type Codec
+pub fn Codec::codec_type(Self) -> Int32
+pub fn Codec::find_decoder(Int32) -> Self?
+pub fn Codec::find_decoder_by_name(Bytes) -> Self?
+pub fn Codec::find_encoder(Int32) -> Self?
+pub fn Codec::find_encoder_by_name(Bytes) -> Self?
 pub fn Codec::id(Self) -> Int32
 pub fn Codec::name(Self) -> String
 
 pub type CodecContext
+pub fn CodecContext::bit_rate(Self) -> Int64
+pub fn CodecContext::channel_layout(Self) -> UInt64
+pub fn CodecContext::channels(Self) -> Int32
 pub fn CodecContext::close(Self) -> Unit
 pub fn CodecContext::codec_id(Self) -> Int32
+pub fn CodecContext::codec_type(Self) -> Int32
+pub fn CodecContext::flush_buffers(Self) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn CodecContext::from_parameters(Self, CodecParameters) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn CodecContext::gop_size(Self) -> Int32
+pub fn CodecContext::height(Self) -> Int32
+pub fn CodecContext::is_closed(Self) -> Bool
 pub fn CodecContext::is_open(Self) -> Bool
+pub fn CodecContext::max_b_frames(Self) -> Int32
+pub fn CodecContext::nb_channels(Self) -> Int32
 pub fn CodecContext::new(Codec) -> Self raise @FfmpegRuntime.FFmpegError
+pub fn CodecContext::new_frame(Self, Int32) -> @AvUtil.Frame raise @FfmpegRuntime.FFmpegError
 pub fn CodecContext::open(Self, Codec) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn CodecContext::open_encoder(Self, Codec) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn CodecContext::open_with_options(Self, Codec, @AvUtil.Dictionary?) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn CodecContext::parameters_from_context(Self) -> CodecParameters raise @FfmpegRuntime.FFmpegError
+pub fn CodecContext::pix_fmt(Self) -> Int32
+pub fn CodecContext::prepare_frame(Self, @AvUtil.Frame, Int32) -> Unit raise @FfmpegRuntime.FFmpegError
 pub fn CodecContext::receive_frame(Self) -> @AvUtil.Frame? raise @FfmpegRuntime.FFmpegError
 pub fn CodecContext::receive_frame_outcome(Self) -> ReceiveOutcome raise @FfmpegRuntime.FFmpegError
+pub fn CodecContext::receive_packet(Self) -> ReceivePacketOutcome raise @FfmpegRuntime.FFmpegError
+pub fn CodecContext::receive_packet_outcome(Self) -> ReceivePacketOutcome raise @FfmpegRuntime.FFmpegError
+pub fn CodecContext::sample_fmt(Self) -> Int32
+pub fn CodecContext::sample_rate(Self) -> Int32
+pub fn CodecContext::send_frame(Self, @AvUtil.Frame?) -> Unit raise @FfmpegRuntime.FFmpegError
 pub fn CodecContext::send_packet(Self, Packet?) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn CodecContext::set_bit_rate(Self, Int64) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn CodecContext::set_channel_layout(Self, UInt64) -> Unit raise @FfmpegRuntime.FFmpegError
 pub fn CodecContext::set_channels(Self, Int32) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn CodecContext::set_gop_size(Self, Int32) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn CodecContext::set_height(Self, Int32) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn CodecContext::set_max_b_frames(Self, Int32) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn CodecContext::set_nb_channels(Self, Int32) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn CodecContext::set_pix_fmt(Self, Int32) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn CodecContext::set_sample_fmt(Self, Int32) -> Unit raise @FfmpegRuntime.FFmpegError
 pub fn CodecContext::set_sample_rate(Self, Int32) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn CodecContext::set_time_base(Self, @AvUtil.Rational) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn CodecContext::set_width(Self, Int32) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn CodecContext::time_base(Self) -> @AvUtil.Rational
+pub fn CodecContext::width(Self) -> Int32
+
+pub type CodecParameters
+pub fn CodecParameters::bit_rate(Self) -> Int64
+pub fn CodecParameters::channels(Self) -> Int32
+pub fn CodecParameters::close(Self) -> Unit
+pub fn CodecParameters::codec_id(Self) -> Int32
+pub fn CodecParameters::codec_type(Self) -> Int32
+pub fn CodecParameters::extradata(Self) -> Bytes
+pub fn CodecParameters::format(Self) -> Int32
+pub fn CodecParameters::height(Self) -> Int32
+pub fn CodecParameters::is_closed(Self) -> Bool
+pub fn CodecParameters::nb_channels(Self) -> Int32
+pub fn CodecParameters::new() -> Self raise @FfmpegRuntime.FFmpegError
+pub fn CodecParameters::sample_rate(Self) -> Int32
+pub fn CodecParameters::width(Self) -> Int32
 
 pub type Packet
 pub fn Packet::close(Self) -> Unit
 pub fn Packet::data(Self) -> Bytes
+pub fn Packet::data_bytes(Self) -> Bytes
 pub fn Packet::dts(Self) -> Int64
+pub fn Packet::duration(Self) -> Int64
 pub fn Packet::flags(Self) -> Int32
+pub fn Packet::from_bytes(Bytes) -> Self raise @FfmpegRuntime.FFmpegError
 pub fn Packet::is_closed(Self) -> Bool
 pub fn Packet::new() -> Self raise @FfmpegRuntime.FFmpegError
 pub fn Packet::pts(Self) -> Int64
+pub fn Packet::rescale_ts(Self, @AvUtil.Rational, @AvUtil.Rational) -> Unit raise @FfmpegRuntime.FFmpegError
 pub fn Packet::set_data(Self, Bytes) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn Packet::set_dts(Self, Int64) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn Packet::set_duration(Self, Int64) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn Packet::set_flags(Self, Int32) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn Packet::set_pts(Self, Int64) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn Packet::set_stream_index(Self, Int32) -> Unit raise @FfmpegRuntime.FFmpegError
 pub fn Packet::size(Self) -> Int32
 pub fn Packet::stream_index(Self) -> Int32
 pub fn Packet::unref(Self) -> Unit
@@ -74,6 +193,12 @@ pub fn Packet::with_data(Bytes) -> Self raise @FfmpegRuntime.FFmpegError
 
 pub(all) enum ReceiveOutcome {
   Frame(@AvUtil.Frame)
+  Eagain
+  Eof
+}
+
+pub(all) enum ReceivePacketOutcome {
+  Packet(Packet)
   Eagain
   Eof
 }
