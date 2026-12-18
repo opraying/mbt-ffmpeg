@@ -436,6 +436,24 @@ test "AvFormat (js): mock handle-table demux/mux dispatch, zero leaks" {
   assert_eq(out.stream_count(), 1)
   out.set_stream_time_base(idx, @AvUtil.Rational::new(1L, 44100L))
   out.set_stream_audio(idx, 44100, 1)
+  let vidx = out.add_stream(@AvCodec.AV_CODEC_ID_MPEG4)
+  out.set_stream_video(
+    vidx,
+    @AvCodec.AV_CODEC_ID_MPEG4,
+    160,
+    120,
+    @AvUtil.PIX_FMT_YUV420P,
+    1,
+    25,
+    bit_rate=400_000L,
+  )
+  assert_eq(out.stream_width(vidx), Some(160))
+  assert_eq(out.stream_height(vidx), Some(120))
+  out.set_stream_extradata(vidx, b"\x00\x00\x01\x20")
+  let par = @AvCodec.CodecParameters::new()
+  out.copy_codec_parameters(vidx, par)
+  out.set_stream_codec_parameters(vidx, par)
+  par.close()
   out.write_header()
   let pkt = @AvCodec.Packet::with_data(b"\x00\x00\x01\x00")
   pkt.set_stream_index(0)
@@ -446,5 +464,105 @@ test "AvFormat (js): mock handle-table demux/mux dispatch, zero leaks" {
   let blob = out.finalize()
   assert_eq(blob, b"RIFF")
   assert_eq(js_avformat_leak_count(), 0)
+  js_reset_ffmpeg_wasm()
+}
+
+///|
+test "AvFormat (js): set_stream_video reports NotInitialized without Wasm" {
+  js_reset_ffmpeg_wasm()
+  let err : @FfmpegRuntime.FFmpegError? = try {
+    let _ = @AvFormat.open_output_bytes("mp4")
+    None
+  } catch {
+    e => Some(e)
+  }
+  match err {
+    Some(e) => assert_eq(e.kind(), @FfmpegRuntime.NotInitialized)
+    None => abort("expected NotInitialized from open_output_bytes")
+  }
+}
+
+///|
+test "AvFormat (js): set_stream_video validation and mock bridge" {
+  js_reset_ffmpeg_wasm()
+  js_install_avformat_handle_mock()
+  let out = @AvFormat.open_output_bytes("mp4")
+  let idx = out.add_stream(@AvCodec.AV_CODEC_ID_MPEG4)
+  let err_w : @FfmpegRuntime.FFmpegError? = try {
+    out.set_stream_video(idx, @AvCodec.AV_CODEC_ID_MPEG4, 0, 120, 0, 1, 25)
+    None
+  } catch {
+    e => Some(e)
+  }
+  match err_w {
+    Some(@FfmpegRuntime.FFmpegError(code~, ..)) => assert_eq(code, -22)
+    None => abort("width <= 0 must raise EINVAL")
+  }
+  let err_h : @FfmpegRuntime.FFmpegError? = try {
+    out.set_stream_video(idx, @AvCodec.AV_CODEC_ID_MPEG4, 160, -1, 0, 1, 25)
+    None
+  } catch {
+    e => Some(e)
+  }
+  match err_h {
+    Some(@FfmpegRuntime.FFmpegError(code~, ..)) => assert_eq(code, -22)
+    None => abort("height <= 0 must raise EINVAL")
+  }
+  let err_tb : @FfmpegRuntime.FFmpegError? = try {
+    out.set_stream_video(idx, @AvCodec.AV_CODEC_ID_MPEG4, 160, 120, 0, 1, 0)
+    None
+  } catch {
+    e => Some(e)
+  }
+  match err_tb {
+    Some(@FfmpegRuntime.FFmpegError(code~, ..)) => assert_eq(code, -22)
+    None => abort("time_base_den <= 0 must raise EINVAL")
+  }
+  let err_idx : @FfmpegRuntime.FFmpegError? = try {
+    out.set_stream_video(9, @AvCodec.AV_CODEC_ID_MPEG4, 160, 120, 0, 1, 25)
+    None
+  } catch {
+    e => Some(e)
+  }
+  match err_idx {
+    Some(@FfmpegRuntime.FFmpegError(code~, ..)) => assert_eq(code, -22)
+    None => abort("bad stream index must raise EINVAL")
+  }
+  out.set_stream_video(
+    idx,
+    @AvCodec.AV_CODEC_ID_MPEG4,
+    320,
+    240,
+    @AvUtil.PIX_FMT_YUV420P,
+    1,
+    30,
+    bit_rate=250_000L,
+  )
+  assert_eq(out.stream_width(idx), Some(320))
+  assert_eq(out.stream_height(idx), Some(240))
+  match out.stream_time_base(idx) {
+    Some(tb) => {
+      assert_eq(tb.num, 1L)
+      assert_eq(tb.den, 30L)
+    }
+    None => abort("expected stored stream time base")
+  }
+  out.set_stream_extradata(idx, b"\x00\x00\x01\xB0")
+  let par = @AvCodec.CodecParameters::new()
+  out.copy_codec_parameters(idx, par)
+  out.set_stream_codec_parameters(idx, par)
+  par.close()
+  out.close()
+  let err_closed : @FfmpegRuntime.FFmpegError? = try {
+    out.set_stream_video(0, @AvCodec.AV_CODEC_ID_MPEG4, 160, 120, 0, 1, 25)
+    None
+  } catch {
+    e => Some(e)
+  }
+  match err_closed {
+    Some(@FfmpegRuntime.FFmpegError(code~, ..)) => assert_eq(code, -22)
+    None => abort("set_stream_video after close must raise")
+  }
+  assert_eq(out.stream_width(0), None)
   js_reset_ffmpeg_wasm()
 }

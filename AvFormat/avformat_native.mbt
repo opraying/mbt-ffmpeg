@@ -142,6 +142,20 @@ extern "C" fn mbt_avformat_stream_codec_id(
 
 ///|
 #borrow(ctx)
+extern "C" fn mbt_avformat_stream_width(
+  ctx : FormatContext,
+  index : Int32,
+) -> Int32 = "mbt_avformat_stream_width"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avformat_stream_height(
+  ctx : FormatContext,
+  index : Int32,
+) -> Int32 = "mbt_avformat_stream_height"
+
+///|
+#borrow(ctx)
 extern "C" fn mbt_avformat_stream_media_type(
   ctx : FormatContext,
   index : Int32,
@@ -327,6 +341,74 @@ extern "C" fn mbt_avformat_set_stream_audio(
   sample_rate : Int32,
   channels : Int32,
 ) -> Int32 = "mbt_avformat_set_stream_audio"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avformat_set_stream_video(
+  ctx : FormatOutputContext,
+  index : Int32,
+  codec_id : Int32,
+  width : Int32,
+  height : Int32,
+  pix_fmt : Int32,
+  time_base_num : Int32,
+  time_base_den : Int32,
+  bit_rate : Int64,
+) -> Int32 = "mbt_avformat_set_stream_video"
+
+///|
+#borrow(ctx, data)
+extern "C" fn mbt_avformat_set_stream_extradata(
+  ctx : FormatOutputContext,
+  index : Int32,
+  data : Bytes,
+) -> Int32 = "mbt_avformat_set_stream_extradata"
+
+///|
+#external
+priv type RawCodecParametersPtr
+
+///|
+#borrow(par)
+extern "C" fn mbt_avcodec_parameters_ptr(
+  par : @AvCodec.CodecParameters,
+) -> RawCodecParametersPtr = "mbt_avcodec_parameters_ptr"
+
+///|
+#borrow(ctx, raw)
+extern "C" fn mbt_avformat_copy_codec_parameters(
+  ctx : FormatOutputContext,
+  index : Int32,
+  raw : RawCodecParametersPtr,
+) -> Int32 = "mbt_avformat_copy_codec_parameters"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avformat_output_stream_width(
+  ctx : FormatOutputContext,
+  index : Int32,
+) -> Int32 = "mbt_avformat_output_stream_width"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avformat_output_stream_height(
+  ctx : FormatOutputContext,
+  index : Int32,
+) -> Int32 = "mbt_avformat_output_stream_height"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avformat_output_stream_time_base_num(
+  ctx : FormatOutputContext,
+  index : Int32,
+) -> Int64 = "mbt_avformat_output_stream_time_base_num"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avformat_output_stream_time_base_den(
+  ctx : FormatOutputContext,
+  index : Int32,
+) -> Int64 = "mbt_avformat_output_stream_time_base_den"
 
 ///|
 #borrow(ctx)
@@ -536,6 +618,44 @@ pub fn FormatContext::stream_codec_id(
       None
     } else {
       Some(id)
+    }
+  }
+}
+
+///|
+/// Coded width of stream `index` (`codecpar->width`), or `None` when
+/// out of range / unset.
+pub fn FormatContext::stream_width(
+  self : FormatContext,
+  index : Int32,
+) -> Int32? {
+  if index < 0 || index >= self.stream_count() {
+    None
+  } else {
+    let w = mbt_avformat_stream_width(self, index)
+    if w <= 0 {
+      None
+    } else {
+      Some(w)
+    }
+  }
+}
+
+///|
+/// Coded height of stream `index` (`codecpar->height`), or `None` when
+/// out of range / unset.
+pub fn FormatContext::stream_height(
+  self : FormatContext,
+  index : Int32,
+) -> Int32? {
+  if index < 0 || index >= self.stream_count() {
+    None
+  } else {
+    let h = mbt_avformat_stream_height(self, index)
+    if h <= 0 {
+      None
+    } else {
+      Some(h)
     }
   }
 }
@@ -819,6 +939,147 @@ pub fn FormatOutputContext::set_stream_audio(
   @FfmpegRuntime.check(
     mbt_avformat_set_stream_audio(self, index, sample_rate, channels),
   )
+}
+
+///|
+/// Set output stream `index` video codecpar (`codec_id`, coded
+/// width/height, pixel format) and stream time base. `bit_rate` of `0`
+/// leaves the field unset. Raises `FFmpegError(EINVAL)` when the
+/// context is closed, `index` is out of range, or dimensions / time
+/// base are not positive.
+pub fn FormatOutputContext::set_stream_video(
+  self : FormatOutputContext,
+  index : Int32,
+  codec_id : Int32,
+  width : Int32,
+  height : Int32,
+  pix_fmt : Int32,
+  time_base_num : Int32,
+  time_base_den : Int32,
+  bit_rate~ : Int64 = 0L,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(
+    mbt_avformat_set_stream_video(
+      self, index, codec_id, width, height, pix_fmt, time_base_num, time_base_den,
+      bit_rate,
+    ),
+  )
+}
+
+///|
+/// Replace stream `index` extradata (`codecpar->extradata`). Empty
+/// `data` clears extradata. Used for MPEG-4 VOL / H.264 SPS/PPS when
+/// muxing without copying a full `CodecParameters` blob.
+pub fn FormatOutputContext::set_stream_extradata(
+  self : FormatOutputContext,
+  index : Int32,
+  data : Bytes,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(mbt_avformat_set_stream_extradata(self, index, data))
+}
+
+///|
+/// Copy `@AvCodec.CodecParameters` onto output stream `index`
+/// (`avcodec_parameters_copy`), including extradata.
+pub fn FormatOutputContext::copy_codec_parameters(
+  self : FormatOutputContext,
+  index : Int32,
+  params : @AvCodec.CodecParameters,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(
+    mbt_avformat_copy_codec_parameters(
+      self,
+      index,
+      mbt_avcodec_parameters_ptr(params),
+    ),
+  )
+}
+
+///|
+/// Fill stream `index` from an opened `@AvCodec.CodecContext`
+/// (`avcodec_parameters_from_context` + stream time base). Typical
+/// encode-then-mux path: open the encoder, then copy.
+pub fn FormatOutputContext::copy_stream_parameters_from_context(
+  self : FormatOutputContext,
+  index : Int32,
+  codec_ctx : @AvCodec.CodecContext,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  let par = codec_ctx.parameters_from_context()
+  self.copy_codec_parameters(index, par)
+  self.set_stream_time_base(index, codec_ctx.time_base())
+  par.close()
+}
+
+///|
+/// Alias of `copy_codec_parameters`.
+pub fn FormatOutputContext::set_stream_codec_parameters(
+  self : FormatOutputContext,
+  index : Int32,
+  params : @AvCodec.CodecParameters,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  self.copy_codec_parameters(index, params)
+}
+
+///|
+/// Coded width of output stream `index`, or `None` when out of range /
+/// unset.
+pub fn FormatOutputContext::stream_width(
+  self : FormatOutputContext,
+  index : Int32,
+) -> Int32? {
+  if index < 0 || index >= self.stream_count() {
+    None
+  } else {
+    let w = mbt_avformat_output_stream_width(self, index)
+    if w <= 0 {
+      None
+    } else {
+      Some(w)
+    }
+  }
+}
+
+///|
+/// Coded height of output stream `index`, or `None` when out of range /
+/// unset.
+pub fn FormatOutputContext::stream_height(
+  self : FormatOutputContext,
+  index : Int32,
+) -> Int32? {
+  if index < 0 || index >= self.stream_count() {
+    None
+  } else {
+    let h = mbt_avformat_output_stream_height(self, index)
+    if h <= 0 {
+      None
+    } else {
+      Some(h)
+    }
+  }
+}
+
+///|
+/// Time base of output stream `index`, or `None` when out of range /
+/// the denominator is 0.
+pub fn FormatOutputContext::stream_time_base(
+  self : FormatOutputContext,
+  index : Int32,
+) -> @AvUtil.Rational? {
+  if index < 0 || index >= self.stream_count() {
+    None
+  } else {
+    let den = mbt_avformat_output_stream_time_base_den(self, index)
+    if den == 0L {
+      None
+    } else {
+      Some(
+        @AvUtil.Rational::new(
+          mbt_avformat_output_stream_time_base_num(self, index),
+          den,
+        ),
+      )
+    }
+  }
 }
 
 ///|

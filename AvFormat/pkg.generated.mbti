@@ -61,22 +61,32 @@ pub fn FormatContext::stream_codec_id(Self, Int32) -> Int32?
 pub fn FormatContext::stream_codec_name(Self, Int32) -> String?
 pub fn FormatContext::stream_count(Self) -> Int32
 pub fn FormatContext::stream_duration(Self, Int32) -> Int64?
+pub fn FormatContext::stream_height(Self, Int32) -> Int32?
 pub fn FormatContext::stream_media_type(Self, Int32) -> Int32?
 pub fn FormatContext::stream_metadata(Self, Int32) -> @AvUtil.Dictionary
 pub fn FormatContext::stream_metadata_get(Self, Int32, String) -> String?
 pub fn FormatContext::stream_nb_frames(Self, Int32) -> Int64?
 pub fn FormatContext::stream_time_base(Self, Int32) -> @AvUtil.Rational?
+pub fn FormatContext::stream_width(Self, Int32) -> Int32?
 
 pub type FormatOutputContext
 pub fn FormatOutputContext::add_stream(Self, Int32) -> Int32 raise @FfmpegRuntime.FFmpegError
 pub fn FormatOutputContext::close(Self) -> Unit
+pub fn FormatOutputContext::copy_codec_parameters(Self, Int32, @AvCodec.CodecParameters) -> Unit raise @FfmpegRuntime.FFmpegError
 pub fn FormatOutputContext::copy_parameters_from(Self, Int32, FormatContext, Int32) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn FormatOutputContext::copy_stream_parameters_from_context(Self, Int32, @AvCodec.CodecContext) -> Unit raise @FfmpegRuntime.FFmpegError
 pub fn FormatOutputContext::finalize(Self) -> Bytes raise @FfmpegRuntime.FFmpegError
 pub fn FormatOutputContext::format_name(Self) -> String?
 pub fn FormatOutputContext::interleaved_write_frame(Self, @AvCodec.Packet) -> Unit raise @FfmpegRuntime.FFmpegError
 pub fn FormatOutputContext::set_stream_audio(Self, Int32, Int32, Int32) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn FormatOutputContext::set_stream_codec_parameters(Self, Int32, @AvCodec.CodecParameters) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn FormatOutputContext::set_stream_extradata(Self, Int32, Bytes) -> Unit raise @FfmpegRuntime.FFmpegError
 pub fn FormatOutputContext::set_stream_time_base(Self, Int32, @AvUtil.Rational) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn FormatOutputContext::set_stream_video(Self, Int32, Int32, Int32, Int32, Int32, Int32, Int32, bit_rate? : Int64) -> Unit raise @FfmpegRuntime.FFmpegError
 pub fn FormatOutputContext::stream_count(Self) -> Int32
+pub fn FormatOutputContext::stream_height(Self, Int32) -> Int32?
+pub fn FormatOutputContext::stream_time_base(Self, Int32) -> @AvUtil.Rational?
+pub fn FormatOutputContext::stream_width(Self, Int32) -> Int32?
 pub fn FormatOutputContext::write_header(Self) -> Unit raise @FfmpegRuntime.FFmpegError
 pub fn FormatOutputContext::write_packet(Self, @AvCodec.Packet) -> Unit raise @FfmpegRuntime.FFmpegError
 pub fn FormatOutputContext::write_trailer(Self) -> Unit raise @FfmpegRuntime.FFmpegError
