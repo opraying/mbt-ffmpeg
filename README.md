@@ -2,8 +2,9 @@
 
 Cross-platform MoonBit bindings for [FFmpeg](https://ffmpeg.org)'s libav\* C
 libraries (`libavutil`, `libavcodec`, `libavformat`, `libavfilter`,
-`libswscale`, `libswresample`) — supporting **native** (macOS, iOS, Android,
-Linux) and **Web/Wasm** via the MoonBit `js` target (`supported_targets = "native+js"`).
+`libavdevice`, `libswscale`, `libswresample`) — supporting **native** (macOS,
+iOS, Android, Linux) and **Web/Wasm** via the MoonBit `js` target
+(`supported_targets = "native+js"`).
 
 - **Native (macOS / Linux host)**: zero-config `pkg-config` discovery via
   `scripts/prebuild.mbtx` (Homebrew `ffmpeg`, `libav*-dev`, or Nix).
@@ -54,17 +55,17 @@ On `--target js` without the Wasm bridge, C-backed steps raise
 | `opraying/ffmpeg/FfmpegRuntime` | shared runtime (`FFmpegError`, `ErrorKind`, C helpers, JS/Wasm bridge) | `native+js` | accepted |
 | `opraying/ffmpeg/AvUtil` | `libavutil` (`Frame` with safe `Bytes` planes, `Rational`, `Dictionary`, rescale) | `native+js` | accepted |
 | `opraying/ffmpeg/AvCodec` | `libavcodec` (`Codec`, `CodecContext`, `Packet`, `CodecParameters`, decode **and** encode) | `native+js` | accepted |
-| `opraying/ffmpeg/AvFormat` | `libavformat` (`FormatContext`, `open_input` / `open_input_bytes`, mux via `open_output_bytes`, `read_packet`) | `native+js` | accepted |
+| `opraying/ffmpeg/AvFormat` | `libavformat` (`FormatContext`, `open_input` / `open_input_bytes`, mux via `open_output_bytes` including **MP4 / Matroska (MKV)** with `set_stream_video` / `copy_codec_parameters`, `read_packet`) | `native+js` | accepted |
 | `opraying/ffmpeg/SwScale` | `libswscale` (`SwsContext`, whole-frame / slice / packed scaling and pixel conversion) | `native+js` | accepted |
 | `opraying/ffmpeg/SwResample` | `libswresample` (`Context`, `swr_alloc_set_opts2` convert/flush, 4.5+ / FFmpeg 6.1 on Ubuntu 24.04) | `native+js` | accepted |
 | `opraying/ffmpeg/AvFilter` | `libavfilter` (`FilterGraph`, `buffersrc`/`buffersink`, `video_pipeline` / `audio_pipeline`) | `native+js` | accepted |
-| `opraying/ffmpeg/AvDevice` | `libavdevice` (optional Phase 2) | `native+js` | not started |
+| `opraying/ffmpeg/AvDevice` | `libavdevice` (version/config/license, `register_all`, input/output audio/video format enumeration) | `native+js` | accepted |
 
 `accepted` means native **and** JS public signatures match, both
 `--deny-warn` checks are clean, and the package tests pass on each target.
 JS C-backed ops still raise `NotInitialized` until `wasm/bridge.mjs` is
-loaded. All six libav\* packages have live handle-table exports in
-`wasm/mbt_ffmpeg_wasm.c`.
+loaded. All seven libav\* packages plus `FfmpegRuntime` have live
+handle-table C-ABI exports in `wasm/mbt_ffmpeg_wasm.c`.
 
 ## Cross-platform build matrix
 
@@ -76,9 +77,9 @@ loaded. All six libav\* packages have live handle-table exports in
 | Web / Wasm (`--target js`) | Emscripten LGPL module + `wasm/bridge.mjs` | `moon check --deny-warn --target js` + `moon test --target js` |
 
 CI (`.github/workflows/ci.yml`) runs Ubuntu 24.04 **and** macOS: tree
-invariants, native + JS 0-warning check/test for all six libav\*
+invariants, native + JS 0-warning check/test for all seven libav\*
 packages, `examples/probe`, `examples/pipeline`, host `cc -Werror` of
-`wasm/mbt_ffmpeg_wasm.c` (including `libavfilter`), and
+`wasm/mbt_ffmpeg_wasm.c` (including `libavdevice` and `libavfilter`), and
 `node wasm/test-bridge.mjs`.
 
 ## Licensing

@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Coordinator close-out: all seven libav\* packages (`AvUtil`, `AvCodec`,
+  `AvFormat`, `SwScale`, `SwResample`, `AvFilter`, `AvDevice`) plus
+  `FfmpegRuntime` are **accepted** on `native+js`.
+- `AvDevice` Wasm C-ABI (`mbt_wasm_avdevice_*`) wired through
+  `wasm/mbt_ffmpeg_wasm.c`, `wasm/bridge.mjs`, and CI (`libavdevice-dev`).
+- `AvFormat` in-memory **MP4 / Matroska (MKV)** video mux via
+  `set_stream_video` / `copy_codec_parameters`.
+
 ## 0.1.0
 
 - Bootstrap `opraying/ffmpeg` (native-only): `FfmpegRuntime` (`FFmpegError`),

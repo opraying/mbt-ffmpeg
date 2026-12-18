@@ -1,7 +1,7 @@
 /**
  * Exact `globalThis.__mbt_ffmpeg_wasm` contract consumed by
  * FfmpegRuntime/runtime_js.mbt and the AvUtil / AvCodec / AvFormat /
- * SwScale / SwResample / AvFilter `*_js.mbt` backends.
+ * SwScale / SwResample / AvFilter / AvDevice `*_js.mbt` backends.
  *
  * MoonBit looks up these object methods (never the raw Wasm exports):
  *   ready, allocBytes, readBytes, free, errorMessage, call, callString
@@ -141,6 +141,15 @@ export interface MbtFfmpegWasmBridge {
     name: string,
     frame: Handle,
   ): AvError;
+
+  avdeviceVersion(): number;
+  avdeviceConfiguration(): string;
+  avdeviceLicense(): string;
+  avdeviceRegisterAll(): number;
+  avdeviceCount(kind: number): number;
+  avdeviceFlags(kind: number, index: number): number;
+  avdeviceName(kind: number, index: number): string;
+  avdeviceLongName(kind: number, index: number): string;
 }
 
 export const WASM_C_EXPORTS: readonly string[];

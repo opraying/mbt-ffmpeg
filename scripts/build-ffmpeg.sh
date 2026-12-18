@@ -102,7 +102,7 @@ COMMON_LGPL_FLAGS=(
   --disable-shared
   --enable-static
   --enable-pic
-  --disable-avdevice
+  --enable-avdevice
   --disable-postproc
   --enable-avutil
   --enable-avcodec
@@ -247,11 +247,12 @@ build_wasm() {
   emcc -O2 \
     -I"${OUT_PREFIX}/include" \
     "${REPO_ROOT}/wasm/mbt_ffmpeg_wasm.c" \
+    "${OUT_PREFIX}/lib/libavdevice.a" \
+    "${OUT_PREFIX}/lib/libavfilter.a" \
     "${OUT_PREFIX}/lib/libavformat.a" \
     "${OUT_PREFIX}/lib/libavcodec.a" \
     "${OUT_PREFIX}/lib/libswscale.a" \
     "${OUT_PREFIX}/lib/libswresample.a" \
-    "${OUT_PREFIX}/lib/libavfilter.a" \
     "${OUT_PREFIX}/lib/libavutil.a" \
     -sMODULARIZE=1 \
     -sEXPORT_ES6=1 \

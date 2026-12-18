@@ -11,12 +11,14 @@ import {
 // ffmpeg pre-build config script (moon.mod: "--moonbit-unstable-prebuild").
 //
 // Reads generated/<Pkg>/link.json for every libav* package:
-//   FfmpegRuntime, AvUtil, AvCodec, AvFormat, SwScale, SwResample, AvFilter.
-// AvFilter (`libavfilter`) is a first-class package: FFMPEG_TARGET /
-// FFMPEG_PREFIX cross-builds (macOS, iOS, Android, Linux, Wasm) emit a
-// `link_configs` entry for `opraying/ffmpeg/AvFilter` from
-// `generated/AvFilter/link.json`. If that file is missing, a builtin
-// fallback matching the committed JSON is used so AvFilter still links.
+//   FfmpegRuntime, AvUtil, AvCodec, AvFormat, SwScale, SwResample,
+//   AvFilter, AvDevice.
+// AvFilter (`libavfilter`) and AvDevice (`libavdevice`) are first-class
+// packages: FFMPEG_TARGET / FFMPEG_PREFIX cross-builds (macOS, iOS,
+// Android, Linux, Wasm) emit `link_configs` entries for
+// `opraying/ffmpeg/AvFilter` and `opraying/ffmpeg/AvDevice` from
+// `generated/<Pkg>/link.json`. If a file is missing, a builtin fallback
+// matching the committed JSON is used so the package still links.
 //
 // Supports:
 //   1. Non-native targets (js / wasm): emits empty native link_configs cleanly.
@@ -199,12 +201,42 @@ fn ensure_avfilter(docs : Array[LinkDoc]) -> Unit {
 }
 
 ///|
+/// Builtin `generated/AvDevice/link.json` so `FFMPEG_TARGET` cross-builds
+/// (macOS, iOS, Android, Linux, Wasm) still link `libavdevice` if the
+/// committed file is absent.
+fn avdevice_link_doc() -> LinkDoc {
+  {
+    pkg: "AvDevice",
+    pkg_config: ["libavdevice", "libavformat", "libavcodec", "libavutil"],
+    static_libs: ["avdevice", "avformat", "avcodec", "avutil"],
+    apple_frameworks: [
+      "AVFoundation", "CoreAudio", "CoreGraphics", "VideoToolbox",
+      "AudioToolbox", "CoreMedia", "CoreVideo", "Security", "Foundation",
+      "CoreFoundation",
+    ],
+    android_libs: ["z", "m"],
+  }
+}
+
+///|
+fn ensure_avdevice(docs : Array[LinkDoc]) -> Unit {
+  for d in docs {
+    if d.pkg == "AvDevice" {
+      return
+    }
+  }
+  log("generated/AvDevice/link.json missing; using builtin libavdevice spec")
+  docs.push(avdevice_link_doc())
+}
+
+///|
 async fn load_link_docs(root : String) -> Array[LinkDoc] {
   let docs : Array[LinkDoc] = []
   let gen = join_path(root, "generated")
   let entries = @fs.readdir(gen, include_hidden=true) catch {
     _ => {
       ensure_avfilter(docs)
+      ensure_avdevice(docs)
       return docs
     }
   }
@@ -234,6 +266,7 @@ async fn load_link_docs(root : String) -> Array[LinkDoc] {
     docs.push({ pkg, pkg_config: modules, static_libs, apple_frameworks, android_libs })
   }
   ensure_avfilter(docs)
+  ensure_avdevice(docs)
   docs
 }
 

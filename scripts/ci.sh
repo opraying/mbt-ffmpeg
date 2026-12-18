@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Full CI gate for mbt-ffmpeg (native + js). Run ONCE at the end of a change:
-# tree invariants + native check/test (all 6 libav* packages + FfmpegRuntime)
+# tree invariants + native check/test (all 7 libav* packages + FfmpegRuntime)
 # + probe + pipeline + js check/test + Wasm C-ABI compile + bridge drift.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -16,11 +16,12 @@ echo "ci: examples/pipeline"
 moon test --target native -p opraying/ffmpeg/examples/pipeline
 moon test --target js -p opraying/ffmpeg/examples/pipeline
 moon run examples/pipeline --target native
+moon run examples/pipeline --target js
 
 echo "ci: wasm C-ABI + bridge"
 mkdir -p scratchpad
 cc -Wall -Wextra -Werror -c wasm/mbt_ffmpeg_wasm.c \
-  $(pkg-config --cflags libavfilter libavformat libavcodec libavutil libswscale libswresample) \
+  $(pkg-config --cflags libavdevice libavfilter libavformat libavcodec libavutil libswscale libswresample) \
   -o scratchpad/mbt_ffmpeg_wasm.o
 node wasm/test-bridge.mjs
 

@@ -16,9 +16,11 @@ Cross-platform MoonBit bindings for FFmpeg's libav* C libraries
 | `opraying/ffmpeg/FfmpegRuntime` | shared runtime | `FFmpegError`, `ErrorKind`, `averror_eof/eagain/...`, `error_message`, `check`, `backend_name`, `is_wasm_ready` |
 | `opraying/ffmpeg/AvUtil` | `libavutil` | `Frame` (safe `has_plane`/`plane_bytes`/`copy_plane_from`), `Rational`, `Dictionary`, `rescale_q`, `AV_TIME_BASE` |
 | `opraying/ffmpeg/AvCodec` | `libavcodec` | `Codec`, `CodecContext`, `Packet`, `ReceiveOutcome`, `send_packet`, `receive_frame` |
-| `opraying/ffmpeg/AvFormat` | `libavformat` | `FormatContext`, `open_input`, `read_packet`, `find_best_stream`, `stream_*`, `duration`, `close` |
+| `opraying/ffmpeg/AvFormat` | `libavformat` | `FormatContext`, `open_input` / `open_output_bytes` (WAV, MPEG-TS, **MP4**, **MKV**), `set_stream_video`, `read_packet`, `find_best_stream`, `stream_*`, `duration`, `close` |
 | `opraying/ffmpeg/SwScale` | `libswscale` | `SwsContext`, `get_context`, `scale`, `AV_PIX_FMT_*`, `SWS_*` |
 | `opraying/ffmpeg/SwResample` | `libswresample` | `Context`, `Params`, `open`, `convert`, `flush`, `SAMPLE_FMT_*`, `CHANNEL_LAYOUT_*` |
+| `opraying/ffmpeg/AvFilter` | `libavfilter` | `FilterGraph`, `buffersrc`/`buffersink`, `video_pipeline` / `audio_pipeline` |
+| `opraying/ffmpeg/AvDevice` | `libavdevice` | `register_all`, `input_*_devices` / `output_*_devices`, `find_input_device` / `find_output_device` |
 
 ## Consumer Invariants & Pitfalls
 

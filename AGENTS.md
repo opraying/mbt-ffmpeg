@@ -7,7 +7,7 @@ Cross-platform MoonBit bindings for FFmpeg's libav* C libraries, module `oprayin
 | Path | Role |
 | --- | --- |
 | `FfmpegRuntime/` | Shared runtime (`native+js`): `FFmpegError`, `ErrorKind`, canonical `AVERROR_*`, native C helpers (`runtime.c`), and JS/Wasm bridge (`runtime_js.mbt`) |
-| `AvUtil/` `AvCodec/` `AvFormat/` `SwScale/` `SwResample/` | One `native+js` package per libav* library: shared `<pkg>.mbt` + `<pkg>_native.mbt` + `glue.c` + `<pkg>_js.mbt`; `AvFilter/` & `AvDevice/` follow in Phase 2 |
+| `AvUtil/` `AvCodec/` `AvFormat/` `SwScale/` `SwResample/` `AvFilter/` `AvDevice/` | One `native+js` package per libav* library: shared `<pkg>.mbt` + `<pkg>_native.mbt` + `glue.c` + `<pkg>_js.mbt` |
 | `wasm/` | Emscripten C-ABI bridge (`mbt_ffmpeg_wasm.c`) + ES module loader (`bridge.mjs`) for the `js` target |
 | `generated/<Pkg>/link.json` | Per-package `pkg_config`, `static_libs`, `apple_frameworks`, `android_libs` read by `scripts/prebuild.mbtx`; ships in the registry archive |
 | `examples/probe/` | ffprobe-style smoke executable (`native+js`) |

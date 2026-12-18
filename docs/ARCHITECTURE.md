@@ -235,13 +235,14 @@ graphs) whose MoonBit closures need the usual upcall discipline.
 | macOS native | Homebrew `ffmpeg` `.pc` | GitHub `macos-latest` CI |
 | `macos-arm64`, `ios-arm64`, `ios-sim-arm64` | `FFMPEG_TARGET` LGPL static + Apple frameworks | `scripts/build-ffmpeg.sh` |
 | `android-arm64`, `android-armv7`, `android-x86_64` | `FFMPEG_TARGET` LGPL static + `-lz -lm`, 16 KB ELF | `scripts/build-ffmpeg.sh` |
-| Web / Wasm | Emscripten LGPL + `wasm/mbt_ffmpeg_wasm.c` | `--target js`; live handle tables for AvUtil/AvCodec/AvFormat/SwScale/SwResample/AvFilter |
+| Web / Wasm | Emscripten LGPL + `wasm/mbt_ffmpeg_wasm.c` | `--target js`; live handle tables for AvUtil/AvCodec/AvFormat/SwScale/SwResample/AvFilter/AvDevice |
 
 CI (`.github/workflows/ci.yml`) on Ubuntu 24.04 and macOS runs
-`moon check --deny-warn` + `moon test` for **native and js** (all six
-libav\* packages), `examples/probe`, `examples/pipeline`, host
-`cc -Werror` of `wasm/mbt_ffmpeg_wasm.c`, `node wasm/test-bridge.mjs`,
-and `./scripts/check-tree.sh`.
+`moon check --deny-warn` + `moon test` for **native and js** (all seven
+libav\* packages + `FfmpegRuntime`), `examples/probe`, `examples/pipeline`,
+host `cc -Werror` of `wasm/mbt_ffmpeg_wasm.c` (with `libavdevice` +
+`libavfilter` cflags), `node wasm/test-bridge.mjs`, and
+`./scripts/check-tree.sh`.
 
 ## End-to-end pipeline example
 
@@ -250,11 +251,12 @@ cross-module acceptance program:
 
 1. **Video** — synthetic YUV420P `AvUtil.Frame` → `AvFilter`
    `FilterGraph::video_pipeline(..., "hflip")` → `SwScale` 80×60→160×120
-   → `AvCodec` MPEG-4 encode → `AvFormat.open_output_bytes("mpegts")` →
-   `open_input_bytes` → decode → width/height + mean-luma checks.
-   (`FormatOutputContext` has `set_stream_audio` but no video-parameter
-   setter; AVI/MP4/`m4v` `write_header` reject width=0, so MPEG-TS is
-   the muxer that round-trips MPEG-4 from codec_id + time_base alone.)
+   → `AvCodec` MPEG-4 encode → `AvFormat.open_output_bytes("mpegts")` +
+   `set_stream_video` → `open_input_bytes` → decode → width/height +
+   mean-luma checks. AvFormat also muxes **MP4** and **Matroska (MKV)**
+   in-memory (`open_output_bytes("mp4"|"matroska")` with
+   `set_stream_video` / `copy_codec_parameters` / `set_stream_extradata`);
+   those containers are covered by `AvFormat` package tests.
 2. **Audio** — synthetic PCM S16 44.1 kHz mono → `SwResample` 48 kHz
    stereo → `pcm_s16le` encode → WAV `open_output_bytes` / `set_stream_audio`
    → demux → decode → sample-count + energy checks.

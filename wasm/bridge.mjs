@@ -181,6 +181,14 @@ export const WASM_C_EXPORTS = Object.freeze([
   "mbt_wasm_avfilter_buffersink_sample_rate",
   "mbt_wasm_avfilter_buffersink_channels",
   "mbt_wasm_avfilter_prepare_audio_frame",
+  "mbt_wasm_avdevice_version",
+  "mbt_wasm_avdevice_configuration",
+  "mbt_wasm_avdevice_license",
+  "mbt_wasm_avdevice_register_all",
+  "mbt_wasm_avdevice_count",
+  "mbt_wasm_avdevice_flags",
+  "mbt_wasm_avdevice_name",
+  "mbt_wasm_avdevice_long_name",
   "mbt_wasm_handles_reset",
 ]);
 
@@ -216,6 +224,10 @@ const STRING_EXPORTS = new Set([
   "mbt_wasm_avfilter_configuration",
   "mbt_wasm_avfilter_license",
   "mbt_wasm_avfilter_graph_dump",
+  "mbt_wasm_avdevice_configuration",
+  "mbt_wasm_avdevice_license",
+  "mbt_wasm_avdevice_name",
+  "mbt_wasm_avdevice_long_name",
 ]);
 
 const utf8 = new TextEncoder();
@@ -557,6 +569,18 @@ export function createMbtFfmpegWasmBridge(wasmModule) {
           frame | 0,
         ),
       ),
+
+    avdeviceVersion: () => call("mbt_wasm_avdevice_version") >>> 0,
+    avdeviceConfiguration: () => callString("mbt_wasm_avdevice_configuration"),
+    avdeviceLicense: () => callString("mbt_wasm_avdevice_license"),
+    avdeviceRegisterAll: () => call("mbt_wasm_avdevice_register_all"),
+    avdeviceCount: (kind) => call("mbt_wasm_avdevice_count", kind | 0),
+    avdeviceFlags: (kind, index) =>
+      call("mbt_wasm_avdevice_flags", kind | 0, index | 0),
+    avdeviceName: (kind, index) =>
+      callString("mbt_wasm_avdevice_name", kind | 0, index | 0),
+    avdeviceLongName: (kind, index) =>
+      callString("mbt_wasm_avdevice_long_name", kind | 0, index | 0),
   };
 
   globalThis.__mbt_ffmpeg_wasm = bridge;

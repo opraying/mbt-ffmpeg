@@ -47,6 +47,7 @@ function listJsMbt() {
     "SwScale",
     "SwResample",
     "AvFilter",
+    "AvDevice",
   ];
   const files = [];
   for (const d of dirs) {
@@ -274,6 +275,53 @@ mockExports._mbt_wasm_avfilter_graph_dump = stub(
   "mbt_wasm_avfilter_graph_dump",
   () => writeCstr("mock-graph"),
 );
+const avdeviceCatalog = {
+  0: [{ name: "pulse", long_name: "Pulse audio input", flags: 1 }],
+  1: [{ name: "x11grab", long_name: "X11 screen capture", flags: 1 }],
+  2: [{ name: "pulse", long_name: "Pulse audio output", flags: 1 }],
+  3: [{ name: "xv", long_name: "XV (XVideo) output device", flags: 1 }],
+};
+mockExports._mbt_wasm_avdevice_version = stub(
+  "mbt_wasm_avdevice_version",
+  () => (60 << 16) | (3 << 8) | 100,
+);
+mockExports._mbt_wasm_avdevice_configuration = stub(
+  "mbt_wasm_avdevice_configuration",
+  () => writeCstr("mock-avdevice --enable-avdevice"),
+);
+mockExports._mbt_wasm_avdevice_license = stub(
+  "mbt_wasm_avdevice_license",
+  () => writeCstr("LGPL version 2.1 or later"),
+);
+mockExports._mbt_wasm_avdevice_register_all = stub(
+  "mbt_wasm_avdevice_register_all",
+  () => 0,
+);
+mockExports._mbt_wasm_avdevice_count = stub(
+  "mbt_wasm_avdevice_count",
+  (kind) => (avdeviceCatalog[kind | 0] || []).length,
+);
+mockExports._mbt_wasm_avdevice_flags = stub(
+  "mbt_wasm_avdevice_flags",
+  (kind, index) => {
+    const d = (avdeviceCatalog[kind | 0] || [])[index | 0];
+    return d ? d.flags : 0;
+  },
+);
+mockExports._mbt_wasm_avdevice_name = stub(
+  "mbt_wasm_avdevice_name",
+  (kind, index) => {
+    const d = (avdeviceCatalog[kind | 0] || [])[index | 0];
+    return writeCstr(d ? d.name : "");
+  },
+);
+mockExports._mbt_wasm_avdevice_long_name = stub(
+  "mbt_wasm_avdevice_long_name",
+  (kind, index) => {
+    const d = (avdeviceCatalog[kind | 0] || [])[index | 0];
+    return writeCstr(d ? d.long_name : "");
+  },
+);
 mockExports._mbt_wasm_open_input_bytes = stub(
   "mbt_wasm_open_input_bytes",
   (_p, len) => (len > 0 ? 7 : -22),
@@ -381,6 +429,25 @@ bridge.free(mp);
 ok(bridge.avfilterGraphNew() === 11, "avfilterGraphNew");
 ok(bridge.avfilterFindByName("scale") === 1, "avfilterFindByName scale");
 ok(bridge.avfilterVersion() === ((9 << 16) | (12 << 8) | 100), "avfilterVersion helper");
+ok(
+  bridge.call("mbt_wasm_avdevice_version") === ((60 << 16) | (3 << 8) | 100),
+  "avdevice_version",
+);
+ok(
+  bridge.callString("mbt_wasm_avdevice_configuration").includes("avdevice"),
+  "avdevice_configuration",
+);
+ok(bridge.call("mbt_wasm_avdevice_register_all") === 0, "avdevice_register_all");
+ok(bridge.call("mbt_wasm_avdevice_count", 0) === 1, "avdevice_count input audio");
+ok(bridge.callString("mbt_wasm_avdevice_name", 0, 0) === "pulse", "avdevice_name pulse");
+ok(
+  bridge.callString("mbt_wasm_avdevice_long_name", 3, 0).includes("XVideo"),
+  "avdevice_long_name xv",
+);
+ok(bridge.avdeviceVersion() === ((60 << 16) | (3 << 8) | 100), "avdeviceVersion helper");
+ok(bridge.avdeviceCount(1) === 1, "avdeviceCount input video");
+ok(bridge.avdeviceName(1, 0) === "x11grab", "avdeviceName x11grab");
+ok(bridge.avdeviceFlags(0, 0) === 1, "avdeviceFlags pulse");
 
 const hin = bridge.openInputBytes(new Uint8Array([0x52, 0x49, 0x46, 0x46]), "wav");
 ok(hin === 7, `openInputBytes handle ${hin}`);
