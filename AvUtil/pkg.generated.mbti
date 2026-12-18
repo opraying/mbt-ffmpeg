@@ -145,7 +145,7 @@ pub const AV_SAMPLE_FMT_U8 : Int32 = 0
 
 pub const AV_SAMPLE_FMT_U8P : Int32 = 5
 
-pub const AV_TIME_BASE : Int32 = 1000000
+pub const AV_TIME_BASE : Int32 = 1_000_000
 
 pub const AV_TIME_BASE_Q_DEN : Int64 = 1_000_000
 

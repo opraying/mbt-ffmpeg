@@ -3,7 +3,7 @@
 
 ///|
 /// `AV_TIME_BASE` (1_000_000 microseconds per second).
-pub const AV_TIME_BASE : Int32 = 1000000
+pub const AV_TIME_BASE : Int32 = 1_000_000
 
 ///|
 /// `AV_NUM_DATA_POINTERS` (8).

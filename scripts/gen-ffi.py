@@ -72,7 +72,7 @@ def render_constants_mbt(group: dict) -> str:
         doc = item.get("doc")
         if doc:
             lines.append(f"/// {doc}")
-        val_str = format_mbt_value(item["type"], item["value"])
+        val_str = item.get("literal") or format_mbt_value(item["type"], item["value"])
         lines.append(f"pub const {item['name']} : {item['type']} = {val_str}")
     lines.append("")
     return "\n".join(lines)

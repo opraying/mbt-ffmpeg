@@ -20,7 +20,8 @@
           "type": "Int32",
           "value": 1000000,
           "c_expr": "AV_TIME_BASE",
-          "doc": "`AV_TIME_BASE` (1_000_000 microseconds per second)."
+          "doc": "`AV_TIME_BASE` (1_000_000 microseconds per second).",
+          "literal": "1_000_000"
         },
         {
           "name": "AV_NUM_DATA_POINTERS",
