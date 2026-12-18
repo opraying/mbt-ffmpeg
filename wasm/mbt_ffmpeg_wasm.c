@@ -6,9 +6,18 @@
  *
  * Loaded at runtime by wasm/bridge.mjs, which registers globalThis.__mbt_ffmpeg_wasm
  * consumed by FfmpegRuntime/runtime_js.mbt and each package's *_js.mbt backend.
+ *
+ * Handles are integer table slots (never raw pointers in the JS ABI). Close is
+ * idempotent; mbt_wasm_handles_reset frees every live slot.
+ *
+ * Compatible with FFmpeg 6.1–9.1 headers. Pointer/string arguments from JS are
+ * offsets into Wasm linear memory (Emscripten); the same signatures compile
+ * with host `cc` against system libav*.
  */
 
+#include <errno.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -18,13 +27,376 @@
 #define EMSCRIPTEN_KEEPALIVE
 #endif
 
+/* FFmpeg headers emit deprecation notes that vary 6.1→9.1; keep -Werror clean. */
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+#endif
+
 #include <libavcodec/avcodec.h>
+#include <libavcodec/packet.h>
 #include <libavformat/avformat.h>
 #include <libavformat/avio.h>
 #include <libavutil/avutil.h>
+#include <libavutil/channel_layout.h>
+#include <libavutil/dict.h>
 #include <libavutil/error.h>
+#include <libavutil/frame.h>
+#include <libavutil/imgutils.h>
+#include <libavutil/mem.h>
+#include <libavutil/pixdesc.h>
+#include <libavutil/pixfmt.h>
+#include <libavutil/rational.h>
+#include <libavutil/samplefmt.h>
 #include <libswresample/swresample.h>
 #include <libswscale/swscale.h>
+
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
+
+#ifndef AVSEEK_SIZE
+#define AVSEEK_SIZE 0x10000
+#endif
+
+#define MBT_STR_CAP 1024
+#define MBT_HT_MAX 65536
+
+typedef enum {
+  MBT_KIND_NONE = 0,
+  MBT_KIND_FRAME,
+  MBT_KIND_PACKET,
+  MBT_KIND_CODEC,
+  MBT_KIND_FMT_IN,
+  MBT_KIND_FMT_OUT,
+  MBT_KIND_SWS,
+  MBT_KIND_SWR
+} mbt_kind;
+
+typedef struct {
+  uint8_t *data;
+  int64_t size;
+  int64_t pos;
+} mbt_mem_avio_t;
+
+typedef struct {
+  mbt_kind kind;
+  union {
+    AVFrame *frame;
+    AVPacket *pkt;
+    struct {
+      AVCodecContext *ctx;
+      const AVCodec *codec;
+      int opened;
+      int encoder;
+    } codec;
+    struct {
+      AVFormatContext *ctx;
+      AVIOContext *avio;
+      mbt_mem_avio_t *mem;
+    } fmt_in;
+    struct {
+      AVFormatContext *ctx;
+      int is_memory;
+      int header_written;
+      int trailer_written;
+    } fmt_out;
+    struct {
+      struct SwsContext *ctx;
+      int src_w;
+      int src_h;
+      int src_fmt;
+      int dst_w;
+      int dst_h;
+      int dst_fmt;
+      int flags;
+    } sws;
+    struct {
+      SwrContext *ctx;
+      uint64_t in_layout;
+      uint64_t out_layout;
+      int32_t in_fmt;
+      int32_t out_fmt;
+      int32_t in_rate;
+      int32_t out_rate;
+    } swr;
+  } u;
+} mbt_slot;
+
+static mbt_slot *g_slots = NULL;
+static int32_t g_cap = 0;
+static int32_t g_last_handle = 0;
+static int64_t g_last_i64 = 0;
+static char g_str[MBT_STR_CAP];
+static uint8_t *g_blob = NULL;
+static int32_t g_blob_len = 0;
+
+static int64_t mbt_join_i64(int32_t lo, int32_t hi) {
+  return (int64_t)((uint64_t)(uint32_t)lo | ((uint64_t)(uint32_t)hi << 32));
+}
+
+static void mbt_store_i64(int64_t v) { g_last_i64 = v; }
+
+static const char *mbt_store_str(const char *s) {
+  if (s == NULL) {
+    g_str[0] = '\0';
+    return g_str;
+  }
+  size_t n = strlen(s);
+  if (n >= MBT_STR_CAP) {
+    n = MBT_STR_CAP - 1;
+  }
+  memcpy(g_str, s, n);
+  g_str[n] = '\0';
+  return g_str;
+}
+
+static void mbt_blob_clear(void) {
+  av_free(g_blob);
+  g_blob = NULL;
+  g_blob_len = 0;
+}
+
+static void mbt_blob_take(uint8_t *p, int32_t n) {
+  mbt_blob_clear();
+  g_blob = p;
+  g_blob_len = n < 0 ? 0 : n;
+}
+
+static int mbt_copy_cstr(char *dst, size_t cap, const char *src, int32_t len) {
+  if (dst == NULL || cap == 0) {
+    return AVERROR(EINVAL);
+  }
+  if (src == NULL || len < 0 || (size_t)len >= cap) {
+    dst[0] = '\0';
+    return AVERROR(EINVAL);
+  }
+  if (len > 0) {
+    memcpy(dst, src, (size_t)len);
+  }
+  dst[len] = '\0';
+  return 0;
+}
+
+static int32_t mbt_ht_alloc(mbt_kind kind) {
+  int32_t i;
+  for (i = 1; i < g_cap; i++) {
+    if (g_slots[i].kind == MBT_KIND_NONE) {
+      memset(&g_slots[i], 0, sizeof(g_slots[i]));
+      g_slots[i].kind = kind;
+      return i;
+    }
+  }
+  {
+    int32_t old = g_cap;
+    int32_t ncap = old == 0 ? 32 : old * 2;
+    mbt_slot *nslots;
+    int32_t id;
+    if (ncap > MBT_HT_MAX) {
+      return 0;
+    }
+    nslots = (mbt_slot *)realloc(g_slots, (size_t)ncap * sizeof(mbt_slot));
+    if (nslots == NULL) {
+      return 0;
+    }
+    memset(nslots + old, 0, (size_t)(ncap - old) * sizeof(mbt_slot));
+    g_slots = nslots;
+    g_cap = ncap;
+    id = old == 0 ? 1 : old;
+    memset(&g_slots[id], 0, sizeof(g_slots[id]));
+    g_slots[id].kind = kind;
+    return id;
+  }
+}
+
+static mbt_slot *mbt_ht_get(int32_t id, mbt_kind kind) {
+  if (id <= 0 || id >= g_cap || g_slots == NULL) {
+    return NULL;
+  }
+  if (g_slots[id].kind != kind) {
+    return NULL;
+  }
+  return &g_slots[id];
+}
+
+static void mbt_free_mem_avio(AVIOContext *avio, mbt_mem_avio_t *mem) {
+  if (avio != NULL) {
+    /* avio_context_free already av_freep's the internal buffer. */
+    avio_context_free(&avio);
+  }
+  if (mem != NULL) {
+    av_free(mem->data);
+    av_free(mem);
+  }
+}
+
+static void mbt_fmt_in_close(mbt_slot *s) {
+  if (s->u.fmt_in.ctx != NULL) {
+    if (s->u.fmt_in.avio != NULL && s->u.fmt_in.ctx->pb == s->u.fmt_in.avio) {
+      s->u.fmt_in.ctx->pb = NULL;
+    }
+    avformat_close_input(&s->u.fmt_in.ctx);
+    s->u.fmt_in.ctx = NULL;
+  }
+  mbt_free_mem_avio(s->u.fmt_in.avio, s->u.fmt_in.mem);
+  s->u.fmt_in.avio = NULL;
+  s->u.fmt_in.mem = NULL;
+}
+
+static void mbt_fmt_out_close(mbt_slot *s, int write_trailer) {
+  AVFormatContext *ctx = s->u.fmt_out.ctx;
+  if (ctx == NULL) {
+    return;
+  }
+  if (write_trailer && s->u.fmt_out.header_written &&
+      !s->u.fmt_out.trailer_written) {
+    av_write_trailer(ctx);
+    s->u.fmt_out.trailer_written = 1;
+  }
+  if (s->u.fmt_out.is_memory) {
+    if (ctx->pb != NULL) {
+      uint8_t *buf = NULL;
+      avio_close_dyn_buf(ctx->pb, &buf);
+      ctx->pb = NULL;
+      av_free(buf);
+    }
+  } else if (ctx->pb != NULL && ctx->oformat != NULL &&
+             !(ctx->oformat->flags & AVFMT_NOFILE)) {
+    avio_closep(&ctx->pb);
+  }
+  avformat_free_context(ctx);
+  s->u.fmt_out.ctx = NULL;
+}
+
+static void mbt_slot_close(mbt_slot *s) {
+  if (s == NULL) {
+    return;
+  }
+  switch (s->kind) {
+  case MBT_KIND_FRAME:
+    if (s->u.frame != NULL) {
+      av_frame_free(&s->u.frame);
+    }
+    break;
+  case MBT_KIND_PACKET:
+    if (s->u.pkt != NULL) {
+      av_packet_free(&s->u.pkt);
+    }
+    break;
+  case MBT_KIND_CODEC:
+    if (s->u.codec.ctx != NULL) {
+      avcodec_free_context(&s->u.codec.ctx);
+    }
+    s->u.codec.codec = NULL;
+    s->u.codec.opened = 0;
+    break;
+  case MBT_KIND_FMT_IN:
+    mbt_fmt_in_close(s);
+    break;
+  case MBT_KIND_FMT_OUT:
+    mbt_fmt_out_close(s, 1);
+    break;
+  case MBT_KIND_SWS:
+    if (s->u.sws.ctx != NULL) {
+      sws_freeContext(s->u.sws.ctx);
+      s->u.sws.ctx = NULL;
+    }
+    break;
+  case MBT_KIND_SWR:
+    if (s->u.swr.ctx != NULL) {
+      swr_free(&s->u.swr.ctx);
+    }
+    break;
+  case MBT_KIND_NONE:
+  default:
+    break;
+  }
+  memset(s, 0, sizeof(*s));
+}
+
+static AVStream *mbt_stream(AVFormatContext *ctx, int32_t index) {
+  if (ctx == NULL || index < 0 || (unsigned)index >= ctx->nb_streams ||
+      ctx->streams[index] == NULL) {
+    return NULL;
+  }
+  return ctx->streams[index];
+}
+
+static int32_t mbt_frame_plane_size(const AVFrame *f, int32_t index) {
+  int h;
+  int ls;
+  const AVPixFmtDescriptor *desc;
+  if (f == NULL || index < 0 || index >= AV_NUM_DATA_POINTERS ||
+      f->data[index] == NULL) {
+    return 0;
+  }
+  ls = f->linesize[index];
+  if (ls <= 0) {
+    return 0;
+  }
+  if (f->nb_samples > 0) {
+    return ls;
+  }
+  if (f->height <= 0) {
+    return ls;
+  }
+  h = f->height;
+  desc = av_pix_fmt_desc_get((enum AVPixelFormat)f->format);
+  if (desc != NULL && index > 0) {
+    h = AV_CEIL_RSHIFT(f->height, desc->log2_chroma_h);
+  }
+  if (h <= 0) {
+    return 0;
+  }
+  return ls * h;
+}
+
+static int mbt_mem_read(void *opaque, uint8_t *buf, int buf_size) {
+  mbt_mem_avio_t *m = (mbt_mem_avio_t *)opaque;
+  int64_t rem;
+  int n;
+  if (m == NULL || buf == NULL || buf_size <= 0) {
+    return AVERROR(EINVAL);
+  }
+  rem = m->size - m->pos;
+  if (rem <= 0) {
+    return AVERROR_EOF;
+  }
+  n = buf_size < rem ? buf_size : (int)rem;
+  memcpy(buf, m->data + m->pos, (size_t)n);
+  m->pos += n;
+  return n;
+}
+
+static int64_t mbt_mem_seek(void *opaque, int64_t offset, int whence) {
+  mbt_mem_avio_t *m = (mbt_mem_avio_t *)opaque;
+  int64_t next;
+  if (m == NULL) {
+    return AVERROR(EINVAL);
+  }
+  if (whence == AVSEEK_SIZE) {
+    return m->size;
+  }
+  next = m->pos;
+  if (whence == SEEK_SET) {
+    next = offset;
+  } else if (whence == SEEK_CUR) {
+    next = m->pos + offset;
+  } else if (whence == SEEK_END) {
+    next = m->size + offset;
+  } else {
+    return AVERROR(EINVAL);
+  }
+  if (next < 0 || next > m->size) {
+    return AVERROR(EINVAL);
+  }
+  m->pos = next;
+  return m->pos;
+}
+
+/* ------------------------------------------------------------------ */
+/* Allocator / error / last-result                                     */
+/* ------------------------------------------------------------------ */
 
 EMSCRIPTEN_KEEPALIVE
 void *mbt_wasm_malloc(int32_t n) {
@@ -48,9 +420,45 @@ int32_t mbt_wasm_error_message(int32_t errnum, char *buf, int32_t cap) {
 }
 
 EMSCRIPTEN_KEEPALIVE
-uint32_t mbt_wasm_avutil_version(void) {
-  return avutil_version();
+const char *mbt_wasm_strerror(int32_t errnum) {
+  char tmp[MBT_STR_CAP];
+  tmp[0] = '\0';
+  av_strerror(errnum, tmp, sizeof(tmp));
+  return mbt_store_str(tmp);
 }
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_last_handle(void) { return g_last_handle; }
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_last_i64_lo(void) { return (int32_t)(uint32_t)g_last_i64; }
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_last_i64_hi(void) {
+  return (int32_t)(uint32_t)((uint64_t)g_last_i64 >> 32);
+}
+
+EMSCRIPTEN_KEEPALIVE
+void *mbt_wasm_last_blob_ptr(void) { return g_blob; }
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_last_blob_len(void) { return g_blob_len; }
+
+EMSCRIPTEN_KEEPALIVE
+void mbt_wasm_last_blob_free(void) { mbt_blob_clear(); }
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_error_eof(void) { return AVERROR_EOF; }
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_error_eagain(void) { return AVERROR(EAGAIN); }
+
+/* ------------------------------------------------------------------ */
+/* AvUtil                                                              */
+/* ------------------------------------------------------------------ */
+
+EMSCRIPTEN_KEEPALIVE
+uint32_t mbt_wasm_avutil_version(void) { return avutil_version(); }
 
 EMSCRIPTEN_KEEPALIVE
 const char *mbt_wasm_avutil_configuration(void) {
@@ -58,9 +466,428 @@ const char *mbt_wasm_avutil_configuration(void) {
 }
 
 EMSCRIPTEN_KEEPALIVE
-uint32_t mbt_wasm_avcodec_version(void) {
-  return avcodec_version();
+const char *mbt_wasm_avutil_license(void) { return avutil_license(); }
+
+EMSCRIPTEN_KEEPALIVE
+const char *mbt_wasm_pix_fmt_name(int32_t pix_fmt) {
+  return mbt_store_str(av_get_pix_fmt_name((enum AVPixelFormat)pix_fmt));
 }
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_pix_fmt_from_name(const char *name, int32_t len) {
+  char tmp[128];
+  if (mbt_copy_cstr(tmp, sizeof(tmp), name, len) < 0) {
+    return (int32_t)AV_PIX_FMT_NONE;
+  }
+  return (int32_t)av_get_pix_fmt(tmp);
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_pix_fmt_nb_planes(int32_t pix_fmt) {
+  return av_pix_fmt_count_planes((enum AVPixelFormat)pix_fmt);
+}
+
+EMSCRIPTEN_KEEPALIVE
+const char *mbt_wasm_sample_fmt_name(int32_t sample_fmt) {
+  return mbt_store_str(av_get_sample_fmt_name((enum AVSampleFormat)sample_fmt));
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_sample_fmt_from_name(const char *name, int32_t len) {
+  char tmp[64];
+  if (mbt_copy_cstr(tmp, sizeof(tmp), name, len) < 0) {
+    return (int32_t)AV_SAMPLE_FMT_NONE;
+  }
+  return (int32_t)av_get_sample_fmt(tmp);
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_bytes_per_sample(int32_t sample_fmt) {
+  return av_get_bytes_per_sample((enum AVSampleFormat)sample_fmt);
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_frame_new(void) {
+  int32_t id = mbt_ht_alloc(MBT_KIND_FRAME);
+  AVFrame *f;
+  if (id == 0) {
+    return AVERROR(ENOMEM);
+  }
+  f = av_frame_alloc();
+  if (f == NULL) {
+    mbt_slot_close(&g_slots[id]);
+    return AVERROR(ENOMEM);
+  }
+  g_slots[id].u.frame = f;
+  return id;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_frame_close(int32_t handle) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FRAME);
+  if (s == NULL) {
+    return 0;
+  }
+  mbt_slot_close(s);
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_frame_unref(int32_t handle) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FRAME);
+  if (s == NULL || s->u.frame == NULL) {
+    return AVERROR(EINVAL);
+  }
+  av_frame_unref(s->u.frame);
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_frame_get_buffer(int32_t handle, int32_t align) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FRAME);
+  if (s == NULL || s->u.frame == NULL) {
+    return AVERROR(EINVAL);
+  }
+  return av_frame_get_buffer(s->u.frame, align);
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_frame_make_writable(int32_t handle) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FRAME);
+  if (s == NULL || s->u.frame == NULL) {
+    return AVERROR(EINVAL);
+  }
+  return av_frame_make_writable(s->u.frame);
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_frame_is_writable(int32_t handle) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FRAME);
+  if (s == NULL || s->u.frame == NULL) {
+    return 0;
+  }
+  return av_frame_is_writable(s->u.frame);
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_frame_width(int32_t handle) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FRAME);
+  return (s == NULL || s->u.frame == NULL) ? 0 : s->u.frame->width;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_frame_height(int32_t handle) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FRAME);
+  return (s == NULL || s->u.frame == NULL) ? 0 : s->u.frame->height;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_frame_format(int32_t handle) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FRAME);
+  return (s == NULL || s->u.frame == NULL) ? (int32_t)AV_PIX_FMT_NONE
+                                           : s->u.frame->format;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_frame_nb_samples(int32_t handle) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FRAME);
+  return (s == NULL || s->u.frame == NULL) ? 0 : s->u.frame->nb_samples;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_frame_sample_rate(int32_t handle) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FRAME);
+  return (s == NULL || s->u.frame == NULL) ? 0 : s->u.frame->sample_rate;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_frame_set_width(int32_t handle, int32_t v) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FRAME);
+  if (s == NULL || s->u.frame == NULL) {
+    return AVERROR(EINVAL);
+  }
+  s->u.frame->width = v;
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_frame_set_height(int32_t handle, int32_t v) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FRAME);
+  if (s == NULL || s->u.frame == NULL) {
+    return AVERROR(EINVAL);
+  }
+  s->u.frame->height = v;
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_frame_set_format(int32_t handle, int32_t v) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FRAME);
+  if (s == NULL || s->u.frame == NULL) {
+    return AVERROR(EINVAL);
+  }
+  s->u.frame->format = v;
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_frame_set_nb_samples(int32_t handle, int32_t v) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FRAME);
+  if (s == NULL || s->u.frame == NULL) {
+    return AVERROR(EINVAL);
+  }
+  s->u.frame->nb_samples = v;
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_frame_set_sample_rate(int32_t handle, int32_t v) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FRAME);
+  if (s == NULL || s->u.frame == NULL) {
+    return AVERROR(EINVAL);
+  }
+  s->u.frame->sample_rate = v;
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_frame_has_plane(int32_t handle, int32_t index) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FRAME);
+  if (s == NULL || s->u.frame == NULL || index < 0 ||
+      index >= AV_NUM_DATA_POINTERS) {
+    return 0;
+  }
+  return s->u.frame->data[index] != NULL ? 1 : 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_frame_plane_linesize(int32_t handle, int32_t index) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FRAME);
+  if (s == NULL || s->u.frame == NULL || index < 0 ||
+      index >= AV_NUM_DATA_POINTERS) {
+    return 0;
+  }
+  return s->u.frame->linesize[index];
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_frame_plane_size(int32_t handle, int32_t index) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FRAME);
+  if (s == NULL) {
+    return 0;
+  }
+  return mbt_frame_plane_size(s->u.frame, index);
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_frame_copy_plane_from(int32_t handle, int32_t index,
+                                       const uint8_t *src, int32_t len) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FRAME);
+  int32_t cap;
+  int rc;
+  if (s == NULL || s->u.frame == NULL || src == NULL || len < 0) {
+    return AVERROR(EINVAL);
+  }
+  if (!av_frame_is_writable(s->u.frame)) {
+    rc = av_frame_make_writable(s->u.frame);
+    if (rc < 0) {
+      return rc;
+    }
+  }
+  cap = mbt_frame_plane_size(s->u.frame, index);
+  if (cap <= 0 || s->u.frame->data[index] == NULL || len > cap) {
+    return AVERROR(EINVAL);
+  }
+  if (len > 0) {
+    memcpy(s->u.frame->data[index], src, (size_t)len);
+  }
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_frame_copy_plane_to(int32_t handle, int32_t index, uint8_t *dst,
+                                     int32_t len) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FRAME);
+  int32_t cap;
+  int32_t n;
+  if (s == NULL || s->u.frame == NULL || dst == NULL || len < 0) {
+    return AVERROR(EINVAL);
+  }
+  cap = mbt_frame_plane_size(s->u.frame, index);
+  if (cap <= 0 || s->u.frame->data[index] == NULL) {
+    return AVERROR(EINVAL);
+  }
+  n = len < cap ? len : cap;
+  if (n > 0) {
+    memcpy(dst, s->u.frame->data[index], (size_t)n);
+  }
+  return n;
+}
+
+/* ------------------------------------------------------------------ */
+/* Packet                                                              */
+/* ------------------------------------------------------------------ */
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_packet_new(void) {
+  int32_t id = mbt_ht_alloc(MBT_KIND_PACKET);
+  AVPacket *pkt;
+  if (id == 0) {
+    return AVERROR(ENOMEM);
+  }
+  pkt = av_packet_alloc();
+  if (pkt == NULL) {
+    mbt_slot_close(&g_slots[id]);
+    return AVERROR(ENOMEM);
+  }
+  g_slots[id].u.pkt = pkt;
+  return id;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_packet_close(int32_t handle) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_PACKET);
+  if (s == NULL) {
+    return 0;
+  }
+  mbt_slot_close(s);
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_packet_unref(int32_t handle) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_PACKET);
+  if (s == NULL || s->u.pkt == NULL) {
+    return AVERROR(EINVAL);
+  }
+  av_packet_unref(s->u.pkt);
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_packet_size(int32_t handle) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_PACKET);
+  return (s == NULL || s->u.pkt == NULL) ? 0 : s->u.pkt->size;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_packet_stream_index(int32_t handle) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_PACKET);
+  return (s == NULL || s->u.pkt == NULL) ? 0 : s->u.pkt->stream_index;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_packet_flags(int32_t handle) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_PACKET);
+  return (s == NULL || s->u.pkt == NULL) ? 0 : s->u.pkt->flags;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_packet_pts(int32_t handle) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_PACKET);
+  mbt_store_i64((s == NULL || s->u.pkt == NULL) ? AV_NOPTS_VALUE
+                                                : s->u.pkt->pts);
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_packet_dts(int32_t handle) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_PACKET);
+  mbt_store_i64((s == NULL || s->u.pkt == NULL) ? AV_NOPTS_VALUE
+                                                : s->u.pkt->dts);
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_packet_set_stream_index(int32_t handle, int32_t v) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_PACKET);
+  if (s == NULL || s->u.pkt == NULL) {
+    return AVERROR(EINVAL);
+  }
+  s->u.pkt->stream_index = v;
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_packet_set_flags(int32_t handle, int32_t v) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_PACKET);
+  if (s == NULL || s->u.pkt == NULL) {
+    return AVERROR(EINVAL);
+  }
+  s->u.pkt->flags = v;
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_packet_set_pts(int32_t handle, int32_t lo, int32_t hi) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_PACKET);
+  if (s == NULL || s->u.pkt == NULL) {
+    return AVERROR(EINVAL);
+  }
+  s->u.pkt->pts = mbt_join_i64(lo, hi);
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_packet_set_dts(int32_t handle, int32_t lo, int32_t hi) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_PACKET);
+  if (s == NULL || s->u.pkt == NULL) {
+    return AVERROR(EINVAL);
+  }
+  s->u.pkt->dts = mbt_join_i64(lo, hi);
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_packet_set_data(int32_t handle, const uint8_t *data,
+                                 int32_t len) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_PACKET);
+  int rc;
+  if (s == NULL || s->u.pkt == NULL || len < 0) {
+    return AVERROR(EINVAL);
+  }
+  av_packet_unref(s->u.pkt);
+  rc = av_new_packet(s->u.pkt, len);
+  if (rc < 0) {
+    return rc;
+  }
+  if (len > 0 && data != NULL) {
+    memcpy(s->u.pkt->data, data, (size_t)len);
+  }
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_packet_copy_data(int32_t handle) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_PACKET);
+  uint8_t *buf;
+  int32_t n;
+  if (s == NULL || s->u.pkt == NULL) {
+    return AVERROR(EINVAL);
+  }
+  n = s->u.pkt->size;
+  if (n <= 0 || s->u.pkt->data == NULL) {
+    mbt_blob_clear();
+    return 0;
+  }
+  buf = (uint8_t *)av_malloc((size_t)n);
+  if (buf == NULL) {
+    return AVERROR(ENOMEM);
+  }
+  memcpy(buf, s->u.pkt->data, (size_t)n);
+  mbt_blob_take(buf, n);
+  return n;
+}
+
+/* ------------------------------------------------------------------ */
+/* AvCodec                                                             */
+/* ------------------------------------------------------------------ */
+
+EMSCRIPTEN_KEEPALIVE
+uint32_t mbt_wasm_avcodec_version(void) { return avcodec_version(); }
+
+EMSCRIPTEN_KEEPALIVE
+const char *mbt_wasm_avcodec_license(void) { return avcodec_license(); }
 
 EMSCRIPTEN_KEEPALIVE
 int32_t mbt_wasm_avcodec_find_decoder(int32_t codec_id) {
@@ -69,100 +896,1257 @@ int32_t mbt_wasm_avcodec_find_decoder(int32_t codec_id) {
 
 EMSCRIPTEN_KEEPALIVE
 int32_t mbt_wasm_avcodec_find_decoder_by_name(const char *name, int32_t len) {
+  char tmp[128];
+  const AVCodec *c;
   if (name == NULL || len <= 0 || len >= 128) {
     return 0;
   }
-  char tmp[128];
   memcpy(tmp, name, (size_t)len);
   tmp[len] = '\0';
-  const AVCodec *c = avcodec_find_decoder_by_name(tmp);
+  c = avcodec_find_decoder_by_name(tmp);
   return c != NULL ? (int32_t)c->id : 0;
 }
 
 EMSCRIPTEN_KEEPALIVE
-uint32_t mbt_wasm_avformat_version(void) {
-  return avformat_version();
+int32_t mbt_wasm_avcodec_find_encoder(int32_t codec_id) {
+  return avcodec_find_encoder((enum AVCodecID)codec_id) != NULL ? 1 : 0;
 }
 
 EMSCRIPTEN_KEEPALIVE
-uint32_t mbt_wasm_swscale_version(void) {
-  return swscale_version();
+int32_t mbt_wasm_avcodec_find_encoder_by_name(const char *name, int32_t len) {
+  char tmp[128];
+  const AVCodec *c;
+  if (name == NULL || len <= 0 || len >= 128) {
+    return 0;
+  }
+  memcpy(tmp, name, (size_t)len);
+  tmp[len] = '\0';
+  c = avcodec_find_encoder_by_name(tmp);
+  return c != NULL ? (int32_t)c->id : 0;
 }
 
 EMSCRIPTEN_KEEPALIVE
-uint32_t mbt_wasm_swresample_version(void) {
-  return swresample_version();
+const char *mbt_wasm_avcodec_name(int32_t codec_id) {
+  return mbt_store_str(avcodec_get_name((enum AVCodecID)codec_id));
 }
 
-/* Memory-backed AVIOContext probe helper for browser ArrayBuffer/Uint8Array input. */
-typedef struct {
-  const uint8_t *data;
-  int64_t size;
-  int64_t pos;
-} mbt_mem_avio_t;
-
-static int mbt_mem_read(void *opaque, uint8_t *buf, int buf_size) {
-  mbt_mem_avio_t *m = (mbt_mem_avio_t *)opaque;
-  int64_t rem = m->size - m->pos;
-  if (rem <= 0) {
-    return AVERROR_EOF;
+static int32_t mbt_codec_alloc(int32_t codec_id, int encoder) {
+  const AVCodec *codec =
+      encoder ? avcodec_find_encoder((enum AVCodecID)codec_id)
+              : avcodec_find_decoder((enum AVCodecID)codec_id);
+  AVCodecContext *ctx;
+  int32_t id;
+  if (codec == NULL) {
+    return AVERROR_DECODER_NOT_FOUND;
   }
-  int n = buf_size < rem ? buf_size : (int)rem;
-  memcpy(buf, m->data + m->pos, (size_t)n);
-  m->pos += n;
-  return n;
+  id = mbt_ht_alloc(MBT_KIND_CODEC);
+  if (id == 0) {
+    return AVERROR(ENOMEM);
+  }
+  ctx = avcodec_alloc_context3(codec);
+  if (ctx == NULL) {
+    mbt_slot_close(&g_slots[id]);
+    return AVERROR(ENOMEM);
+  }
+  g_slots[id].u.codec.ctx = ctx;
+  g_slots[id].u.codec.codec = codec;
+  g_slots[id].u.codec.opened = 0;
+  g_slots[id].u.codec.encoder = encoder;
+  return id;
 }
 
-static int64_t mbt_mem_seek(void *opaque, int64_t offset, int whence) {
-  mbt_mem_avio_t *m = (mbt_mem_avio_t *)opaque;
-  if (whence == AVSEEK_SIZE) {
-    return m->size;
-  }
-  int64_t next = m->pos;
-  if (whence == SEEK_SET) next = offset;
-  else if (whence == SEEK_CUR) next = m->pos + offset;
-  else if (whence == SEEK_END) next = m->size + offset;
-  else return AVERROR(EINVAL);
-  if (next < 0 || next > m->size) {
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avcodec_alloc_context(int32_t codec_id, int32_t encoder) {
+  return mbt_codec_alloc(codec_id, encoder != 0);
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avcodec_open(int32_t handle) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_CODEC);
+  int ret;
+  if (s == NULL || s->u.codec.ctx == NULL || s->u.codec.codec == NULL) {
     return AVERROR(EINVAL);
   }
-  m->pos = next;
-  return m->pos;
+  if (s->u.codec.opened) {
+    return AVERROR(EINVAL);
+  }
+  ret = avcodec_open2(s->u.codec.ctx, s->u.codec.codec, NULL);
+  if (ret >= 0) {
+    s->u.codec.opened = 1;
+  }
+  return ret;
 }
 
-/* Returns number of streams (>= 0) on success, or negative AVERROR on failure. */
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avcodec_close(int32_t handle) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_CODEC);
+  if (s == NULL) {
+    return 0;
+  }
+  mbt_slot_close(s);
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avcodec_is_open(int32_t handle) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_CODEC);
+  return (s != NULL && s->u.codec.opened && s->u.codec.ctx != NULL) ? 1 : 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avcodec_flush_buffers(int32_t handle) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_CODEC);
+  if (s == NULL || s->u.codec.ctx == NULL || !s->u.codec.opened) {
+    return AVERROR(EINVAL);
+  }
+  avcodec_flush_buffers(s->u.codec.ctx);
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avcodec_set_width(int32_t handle, int32_t v) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_CODEC);
+  if (s == NULL || s->u.codec.ctx == NULL || s->u.codec.opened || v <= 0) {
+    return AVERROR(EINVAL);
+  }
+  s->u.codec.ctx->width = v;
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avcodec_set_height(int32_t handle, int32_t v) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_CODEC);
+  if (s == NULL || s->u.codec.ctx == NULL || s->u.codec.opened || v <= 0) {
+    return AVERROR(EINVAL);
+  }
+  s->u.codec.ctx->height = v;
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avcodec_set_pix_fmt(int32_t handle, int32_t v) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_CODEC);
+  if (s == NULL || s->u.codec.ctx == NULL || s->u.codec.opened) {
+    return AVERROR(EINVAL);
+  }
+  s->u.codec.ctx->pix_fmt = (enum AVPixelFormat)v;
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avcodec_set_sample_fmt(int32_t handle, int32_t v) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_CODEC);
+  if (s == NULL || s->u.codec.ctx == NULL || s->u.codec.opened) {
+    return AVERROR(EINVAL);
+  }
+  s->u.codec.ctx->sample_fmt = (enum AVSampleFormat)v;
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avcodec_set_sample_rate(int32_t handle, int32_t v) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_CODEC);
+  if (s == NULL || s->u.codec.ctx == NULL || s->u.codec.opened || v <= 0) {
+    return AVERROR(EINVAL);
+  }
+  s->u.codec.ctx->sample_rate = v;
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avcodec_set_channels(int32_t handle, int32_t v) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_CODEC);
+  if (s == NULL || s->u.codec.ctx == NULL || s->u.codec.opened || v <= 0) {
+    return AVERROR(EINVAL);
+  }
+  av_channel_layout_default(&s->u.codec.ctx->ch_layout, v);
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avcodec_set_channel_layout(int32_t handle, int32_t lo,
+                                            int32_t hi) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_CODEC);
+  uint64_t mask;
+  int rc;
+  if (s == NULL || s->u.codec.ctx == NULL || s->u.codec.opened) {
+    return AVERROR(EINVAL);
+  }
+  mask = (uint64_t)mbt_join_i64(lo, hi);
+  av_channel_layout_uninit(&s->u.codec.ctx->ch_layout);
+  rc = av_channel_layout_from_mask(&s->u.codec.ctx->ch_layout, mask);
+  return rc;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avcodec_set_bit_rate(int32_t handle, int32_t lo, int32_t hi) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_CODEC);
+  if (s == NULL || s->u.codec.ctx == NULL || s->u.codec.opened) {
+    return AVERROR(EINVAL);
+  }
+  s->u.codec.ctx->bit_rate = mbt_join_i64(lo, hi);
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avcodec_set_gop_size(int32_t handle, int32_t v) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_CODEC);
+  if (s == NULL || s->u.codec.ctx == NULL || s->u.codec.opened) {
+    return AVERROR(EINVAL);
+  }
+  s->u.codec.ctx->gop_size = v;
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avcodec_set_max_b_frames(int32_t handle, int32_t v) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_CODEC);
+  if (s == NULL || s->u.codec.ctx == NULL || s->u.codec.opened) {
+    return AVERROR(EINVAL);
+  }
+  s->u.codec.ctx->max_b_frames = v;
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avcodec_set_time_base(int32_t handle, int32_t num,
+                                       int32_t den) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_CODEC);
+  if (s == NULL || s->u.codec.ctx == NULL || s->u.codec.opened || den == 0) {
+    return AVERROR(EINVAL);
+  }
+  s->u.codec.ctx->time_base.num = num;
+  s->u.codec.ctx->time_base.den = den;
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avcodec_send_packet(int32_t ctx_h, int32_t pkt_h) {
+  mbt_slot *cs = mbt_ht_get(ctx_h, MBT_KIND_CODEC);
+  mbt_slot *ps;
+  if (cs == NULL || cs->u.codec.ctx == NULL || !cs->u.codec.opened) {
+    return AVERROR(EINVAL);
+  }
+  if (pkt_h == 0) {
+    return avcodec_send_packet(cs->u.codec.ctx, NULL);
+  }
+  ps = mbt_ht_get(pkt_h, MBT_KIND_PACKET);
+  if (ps == NULL || ps->u.pkt == NULL) {
+    return AVERROR(EINVAL);
+  }
+  return avcodec_send_packet(cs->u.codec.ctx, ps->u.pkt);
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avcodec_receive_frame(int32_t ctx_h) {
+  mbt_slot *cs = mbt_ht_get(ctx_h, MBT_KIND_CODEC);
+  int32_t id;
+  int rc;
+  g_last_handle = 0;
+  if (cs == NULL || cs->u.codec.ctx == NULL || !cs->u.codec.opened) {
+    return AVERROR(EINVAL);
+  }
+  id = mbt_wasm_frame_new();
+  if (id < 0) {
+    return id;
+  }
+  rc = avcodec_receive_frame(cs->u.codec.ctx, g_slots[id].u.frame);
+  if (rc < 0) {
+    mbt_slot_close(&g_slots[id]);
+    return rc;
+  }
+  g_last_handle = id;
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avcodec_send_frame(int32_t ctx_h, int32_t frame_h) {
+  mbt_slot *cs = mbt_ht_get(ctx_h, MBT_KIND_CODEC);
+  mbt_slot *fs;
+  if (cs == NULL || cs->u.codec.ctx == NULL || !cs->u.codec.opened) {
+    return AVERROR(EINVAL);
+  }
+  if (frame_h == 0) {
+    return avcodec_send_frame(cs->u.codec.ctx, NULL);
+  }
+  fs = mbt_ht_get(frame_h, MBT_KIND_FRAME);
+  if (fs == NULL || fs->u.frame == NULL) {
+    return AVERROR(EINVAL);
+  }
+  if (cs->u.codec.ctx->codec_type == AVMEDIA_TYPE_AUDIO &&
+      fs->u.frame->ch_layout.nb_channels == 0 &&
+      cs->u.codec.ctx->ch_layout.nb_channels > 0) {
+    int ret =
+        av_channel_layout_copy(&fs->u.frame->ch_layout, &cs->u.codec.ctx->ch_layout);
+    if (ret < 0) {
+      return ret;
+    }
+  }
+  return avcodec_send_frame(cs->u.codec.ctx, fs->u.frame);
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avcodec_receive_packet(int32_t ctx_h) {
+  mbt_slot *cs = mbt_ht_get(ctx_h, MBT_KIND_CODEC);
+  int32_t id;
+  int rc;
+  g_last_handle = 0;
+  if (cs == NULL || cs->u.codec.ctx == NULL || !cs->u.codec.opened) {
+    return AVERROR(EINVAL);
+  }
+  id = mbt_wasm_packet_new();
+  if (id < 0) {
+    return id;
+  }
+  rc = avcodec_receive_packet(cs->u.codec.ctx, g_slots[id].u.pkt);
+  if (rc < 0) {
+    mbt_slot_close(&g_slots[id]);
+    return rc;
+  }
+  g_last_handle = id;
+  return 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* AvFormat                                                            */
+/* ------------------------------------------------------------------ */
+
+EMSCRIPTEN_KEEPALIVE
+uint32_t mbt_wasm_avformat_version(void) { return avformat_version(); }
+
+EMSCRIPTEN_KEEPALIVE
+const char *mbt_wasm_avformat_license(void) { return avformat_license(); }
+
 EMSCRIPTEN_KEEPALIVE
 int32_t mbt_wasm_probe_buffer(const uint8_t *data, int32_t len) {
+  mbt_mem_avio_t mem;
+  unsigned char *avio_buf;
+  AVIOContext *avio;
+  AVFormatContext *fmt;
+  int rc;
+  int32_t streams;
   if (data == NULL || len <= 0) {
     return AVERROR(EINVAL);
   }
-  mbt_mem_avio_t mem = { data, (int64_t)len, 0 };
-  unsigned char *avio_buf = (unsigned char *)av_malloc(4096);
+  mem.data = (uint8_t *)(uintptr_t)data;
+  mem.size = (int64_t)len;
+  mem.pos = 0;
+  avio_buf = (unsigned char *)av_malloc(4096);
   if (avio_buf == NULL) {
     return AVERROR(ENOMEM);
   }
-  AVIOContext *avio = avio_alloc_context(
-      avio_buf, 4096, 0, &mem, mbt_mem_read, NULL, mbt_mem_seek);
+  avio = avio_alloc_context(avio_buf, 4096, 0, &mem, mbt_mem_read, NULL,
+                            mbt_mem_seek);
   if (avio == NULL) {
     av_free(avio_buf);
     return AVERROR(ENOMEM);
   }
-  AVFormatContext *fmt = avformat_alloc_context();
+  fmt = avformat_alloc_context();
   if (fmt == NULL) {
     avio_context_free(&avio);
     return AVERROR(ENOMEM);
   }
   fmt->pb = avio;
   fmt->flags |= AVFMT_FLAG_CUSTOM_IO;
-  int rc = avformat_open_input(&fmt, NULL, NULL, NULL);
+  rc = avformat_open_input(&fmt, NULL, NULL, NULL);
   if (rc < 0) {
     avformat_free_context(fmt);
     avio_context_free(&avio);
     return rc;
   }
   rc = avformat_find_stream_info(fmt, NULL);
-  int32_t streams = rc < 0 ? rc : (int32_t)fmt->nb_streams;
+  streams = rc < 0 ? rc : (int32_t)fmt->nb_streams;
+  if (fmt->pb == avio) {
+    fmt->pb = NULL;
+  }
   avformat_close_input(&fmt);
   avio_context_free(&avio);
   return streams;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_open_input_bytes(const uint8_t *data, int32_t len,
+                                  const char *hint, int32_t hint_len) {
+  mbt_mem_avio_t *mem;
+  unsigned char *avio_buf;
+  AVIOContext *avio;
+  AVFormatContext *ctx;
+  const AVInputFormat *iformat = NULL;
+  int32_t id;
+  int rc;
+  if (data == NULL || len <= 0) {
+    return AVERROR(EINVAL);
+  }
+  mem = (mbt_mem_avio_t *)av_mallocz(sizeof(*mem));
+  if (mem == NULL) {
+    return AVERROR(ENOMEM);
+  }
+  mem->data = (uint8_t *)av_malloc((size_t)len);
+  if (mem->data == NULL) {
+    av_free(mem);
+    return AVERROR(ENOMEM);
+  }
+  memcpy(mem->data, data, (size_t)len);
+  mem->size = (int64_t)len;
+  mem->pos = 0;
+  avio_buf = (unsigned char *)av_malloc(4096);
+  if (avio_buf == NULL) {
+    av_free(mem->data);
+    av_free(mem);
+    return AVERROR(ENOMEM);
+  }
+  avio = avio_alloc_context(avio_buf, 4096, 0, mem, mbt_mem_read, NULL,
+                            mbt_mem_seek);
+  if (avio == NULL) {
+    av_free(avio_buf);
+    av_free(mem->data);
+    av_free(mem);
+    return AVERROR(ENOMEM);
+  }
+  if (hint != NULL && hint_len > 0) {
+    char hbuf[128];
+    if (mbt_copy_cstr(hbuf, sizeof(hbuf), hint, hint_len) >= 0) {
+      iformat = av_find_input_format(hbuf);
+      if (iformat == NULL) {
+        mbt_free_mem_avio(avio, mem);
+        return AVERROR_DEMUXER_NOT_FOUND;
+      }
+    }
+  }
+  ctx = avformat_alloc_context();
+  if (ctx == NULL) {
+    mbt_free_mem_avio(avio, mem);
+    return AVERROR(ENOMEM);
+  }
+  ctx->pb = avio;
+  ctx->flags |= AVFMT_FLAG_CUSTOM_IO;
+  rc = avformat_open_input(&ctx, NULL, iformat, NULL);
+  if (rc < 0) {
+    mbt_free_mem_avio(avio, mem);
+    return rc;
+  }
+  rc = avformat_find_stream_info(ctx, NULL);
+  if (rc < 0) {
+    if (ctx->pb == avio) {
+      ctx->pb = NULL;
+    }
+    avformat_close_input(&ctx);
+    mbt_free_mem_avio(avio, mem);
+    return rc;
+  }
+  id = mbt_ht_alloc(MBT_KIND_FMT_IN);
+  if (id == 0) {
+    if (ctx->pb == avio) {
+      ctx->pb = NULL;
+    }
+    avformat_close_input(&ctx);
+    mbt_free_mem_avio(avio, mem);
+    return AVERROR(ENOMEM);
+  }
+  g_slots[id].u.fmt_in.ctx = ctx;
+  g_slots[id].u.fmt_in.avio = avio;
+  g_slots[id].u.fmt_in.mem = mem;
+  return id;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_close_input(int32_t handle) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FMT_IN);
+  if (s == NULL) {
+    return 0;
+  }
+  mbt_slot_close(s);
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_fmt_stream_count(int32_t handle) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FMT_IN);
+  if (s == NULL || s->u.fmt_in.ctx == NULL) {
+    return 0;
+  }
+  return (int32_t)s->u.fmt_in.ctx->nb_streams;
+}
+
+EMSCRIPTEN_KEEPALIVE
+const char *mbt_wasm_fmt_format_name(int32_t handle) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FMT_IN);
+  if (s == NULL || s->u.fmt_in.ctx == NULL || s->u.fmt_in.ctx->iformat == NULL) {
+    return mbt_store_str("");
+  }
+  return mbt_store_str(s->u.fmt_in.ctx->iformat->name);
+}
+
+EMSCRIPTEN_KEEPALIVE
+const char *mbt_wasm_fmt_stream_codec_name(int32_t handle, int32_t index) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FMT_IN);
+  AVStream *st =
+      s == NULL ? NULL : mbt_stream(s->u.fmt_in.ctx, index);
+  if (st == NULL || st->codecpar == NULL) {
+    return mbt_store_str("");
+  }
+  return mbt_store_str(avcodec_get_name(st->codecpar->codec_id));
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_fmt_stream_codec_id(int32_t handle, int32_t index) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FMT_IN);
+  AVStream *st =
+      s == NULL ? NULL : mbt_stream(s->u.fmt_in.ctx, index);
+  if (st == NULL || st->codecpar == NULL) {
+    return -1;
+  }
+  return (int32_t)st->codecpar->codec_id;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_fmt_stream_media_type(int32_t handle, int32_t index) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FMT_IN);
+  AVStream *st =
+      s == NULL ? NULL : mbt_stream(s->u.fmt_in.ctx, index);
+  if (st == NULL || st->codecpar == NULL) {
+    return -1000;
+  }
+  return (int32_t)st->codecpar->codec_type;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_fmt_stream_duration(int32_t handle, int32_t index) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FMT_IN);
+  AVStream *st =
+      s == NULL ? NULL : mbt_stream(s->u.fmt_in.ctx, index);
+  if (st == NULL) {
+    mbt_store_i64(AV_NOPTS_VALUE);
+    return AVERROR(EINVAL);
+  }
+  mbt_store_i64(st->duration);
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_fmt_duration(int32_t handle) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FMT_IN);
+  if (s == NULL || s->u.fmt_in.ctx == NULL) {
+    mbt_store_i64(-1);
+    return AVERROR(EINVAL);
+  }
+  mbt_store_i64(s->u.fmt_in.ctx->duration);
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_fmt_stream_time_base_num(int32_t handle, int32_t index) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FMT_IN);
+  AVStream *st =
+      s == NULL ? NULL : mbt_stream(s->u.fmt_in.ctx, index);
+  return st == NULL ? 0 : st->time_base.num;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_fmt_stream_time_base_den(int32_t handle, int32_t index) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FMT_IN);
+  AVStream *st =
+      s == NULL ? NULL : mbt_stream(s->u.fmt_in.ctx, index);
+  return st == NULL ? 0 : st->time_base.den;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_fmt_stream_nb_frames(int32_t handle, int32_t index) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FMT_IN);
+  AVStream *st =
+      s == NULL ? NULL : mbt_stream(s->u.fmt_in.ctx, index);
+  if (st == NULL) {
+    mbt_store_i64(0);
+    return AVERROR(EINVAL);
+  }
+  mbt_store_i64(st->nb_frames);
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_fmt_stream_avg_frame_rate_num(int32_t handle, int32_t index) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FMT_IN);
+  AVStream *st =
+      s == NULL ? NULL : mbt_stream(s->u.fmt_in.ctx, index);
+  return st == NULL ? 0 : st->avg_frame_rate.num;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_fmt_stream_avg_frame_rate_den(int32_t handle, int32_t index) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FMT_IN);
+  AVStream *st =
+      s == NULL ? NULL : mbt_stream(s->u.fmt_in.ctx, index);
+  return st == NULL ? 0 : st->avg_frame_rate.den;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_fmt_stream_metadata_count(int32_t handle, int32_t index) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FMT_IN);
+  AVStream *st =
+      s == NULL ? NULL : mbt_stream(s->u.fmt_in.ctx, index);
+  if (st == NULL || st->metadata == NULL) {
+    return 0;
+  }
+  return av_dict_count(st->metadata);
+}
+
+static const AVDictionaryEntry *mbt_dict_nth(AVDictionary *dict, int32_t n) {
+  const AVDictionaryEntry *e = NULL;
+  int32_t i = 0;
+  while ((e = av_dict_iterate(dict, e)) != NULL) {
+    if (i == n) {
+      return e;
+    }
+    i++;
+  }
+  return NULL;
+}
+
+EMSCRIPTEN_KEEPALIVE
+const char *mbt_wasm_fmt_stream_metadata_key(int32_t handle, int32_t index,
+                                             int32_t n) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FMT_IN);
+  AVStream *st =
+      s == NULL ? NULL : mbt_stream(s->u.fmt_in.ctx, index);
+  const AVDictionaryEntry *e =
+      st == NULL ? NULL : mbt_dict_nth(st->metadata, n);
+  return mbt_store_str(e == NULL ? "" : e->key);
+}
+
+EMSCRIPTEN_KEEPALIVE
+const char *mbt_wasm_fmt_stream_metadata_value(int32_t handle, int32_t index,
+                                               int32_t n) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FMT_IN);
+  AVStream *st =
+      s == NULL ? NULL : mbt_stream(s->u.fmt_in.ctx, index);
+  const AVDictionaryEntry *e =
+      st == NULL ? NULL : mbt_dict_nth(st->metadata, n);
+  return mbt_store_str(e == NULL || e->value == NULL ? "" : e->value);
+}
+
+EMSCRIPTEN_KEEPALIVE
+const char *mbt_wasm_fmt_stream_metadata_get(int32_t handle, int32_t index,
+                                             const char *key, int32_t key_len) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FMT_IN);
+  AVStream *st =
+      s == NULL ? NULL : mbt_stream(s->u.fmt_in.ctx, index);
+  char kbuf[256];
+  const AVDictionaryEntry *e;
+  if (st == NULL || st->metadata == NULL ||
+      mbt_copy_cstr(kbuf, sizeof(kbuf), key, key_len) < 0) {
+    return mbt_store_str("");
+  }
+  e = av_dict_get(st->metadata, kbuf, NULL, 0);
+  return mbt_store_str(e == NULL || e->value == NULL ? "" : e->value);
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_fmt_find_best_stream(int32_t handle, int32_t media_type) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FMT_IN);
+  const AVCodec *decoder = NULL;
+  if (s == NULL || s->u.fmt_in.ctx == NULL) {
+    return AVERROR(EINVAL);
+  }
+  return av_find_best_stream(s->u.fmt_in.ctx, (enum AVMediaType)media_type, -1,
+                             -1, &decoder, 0);
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_seek_frame(int32_t handle, int32_t stream_index, int32_t ts_lo,
+                            int32_t ts_hi, int32_t flags) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FMT_IN);
+  if (s == NULL || s->u.fmt_in.ctx == NULL) {
+    return AVERROR(EINVAL);
+  }
+  return av_seek_frame(s->u.fmt_in.ctx, stream_index, mbt_join_i64(ts_lo, ts_hi),
+                       flags);
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_read_packet(int32_t handle) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FMT_IN);
+  int32_t id;
+  int rc;
+  g_last_handle = 0;
+  if (s == NULL || s->u.fmt_in.ctx == NULL) {
+    return AVERROR(EINVAL);
+  }
+  id = mbt_wasm_packet_new();
+  if (id < 0) {
+    return id;
+  }
+  rc = av_read_frame(s->u.fmt_in.ctx, g_slots[id].u.pkt);
+  if (rc < 0) {
+    mbt_slot_close(&g_slots[id]);
+    return rc;
+  }
+  g_last_handle = id;
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_open_output_bytes(const char *format_name, int32_t len) {
+  char fname[128];
+  AVFormatContext *ctx = NULL;
+  int rc;
+  int32_t id;
+  if (mbt_copy_cstr(fname, sizeof(fname), format_name, len) < 0) {
+    return AVERROR(EINVAL);
+  }
+  rc = avformat_alloc_output_context2(&ctx, NULL, fname, NULL);
+  if (rc < 0 || ctx == NULL) {
+    return rc < 0 ? rc : AVERROR(ENOMEM);
+  }
+  rc = avio_open_dyn_buf(&ctx->pb);
+  if (rc < 0) {
+    avformat_free_context(ctx);
+    return rc;
+  }
+  id = mbt_ht_alloc(MBT_KIND_FMT_OUT);
+  if (id == 0) {
+    uint8_t *buf = NULL;
+    avio_close_dyn_buf(ctx->pb, &buf);
+    ctx->pb = NULL;
+    av_free(buf);
+    avformat_free_context(ctx);
+    return AVERROR(ENOMEM);
+  }
+  g_slots[id].u.fmt_out.ctx = ctx;
+  g_slots[id].u.fmt_out.is_memory = 1;
+  g_slots[id].u.fmt_out.header_written = 0;
+  g_slots[id].u.fmt_out.trailer_written = 0;
+  return id;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_close_output(int32_t handle) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FMT_OUT);
+  if (s == NULL) {
+    return 0;
+  }
+  mbt_slot_close(s);
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_fmt_output_stream_count(int32_t handle) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FMT_OUT);
+  if (s == NULL || s->u.fmt_out.ctx == NULL) {
+    return 0;
+  }
+  return (int32_t)s->u.fmt_out.ctx->nb_streams;
+}
+
+EMSCRIPTEN_KEEPALIVE
+const char *mbt_wasm_fmt_output_format_name(int32_t handle) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FMT_OUT);
+  if (s == NULL || s->u.fmt_out.ctx == NULL ||
+      s->u.fmt_out.ctx->oformat == NULL) {
+    return mbt_store_str("");
+  }
+  return mbt_store_str(s->u.fmt_out.ctx->oformat->name);
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_add_stream(int32_t handle, int32_t codec_id) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FMT_OUT);
+  AVStream *st;
+  if (s == NULL || s->u.fmt_out.ctx == NULL) {
+    return AVERROR(EINVAL);
+  }
+  st = avformat_new_stream(s->u.fmt_out.ctx, NULL);
+  if (st == NULL || st->codecpar == NULL) {
+    return AVERROR(ENOMEM);
+  }
+  st->id = (int)(s->u.fmt_out.ctx->nb_streams - 1);
+  st->codecpar->codec_id = (enum AVCodecID)codec_id;
+  st->codecpar->codec_type = avcodec_get_type((enum AVCodecID)codec_id);
+  return st->index;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_copy_parameters(int32_t dst_h, int32_t dst_index, int32_t src_h,
+                                 int32_t src_index) {
+  mbt_slot *ds = mbt_ht_get(dst_h, MBT_KIND_FMT_OUT);
+  mbt_slot *ss = mbt_ht_get(src_h, MBT_KIND_FMT_IN);
+  AVStream *dst_st;
+  AVStream *src_st;
+  int ret;
+  if (ds == NULL || ss == NULL) {
+    return AVERROR(EINVAL);
+  }
+  dst_st = mbt_stream(ds->u.fmt_out.ctx, dst_index);
+  src_st = mbt_stream(ss->u.fmt_in.ctx, src_index);
+  if (dst_st == NULL || src_st == NULL || dst_st->codecpar == NULL ||
+      src_st->codecpar == NULL) {
+    return AVERROR(EINVAL);
+  }
+  ret = avcodec_parameters_copy(dst_st->codecpar, src_st->codecpar);
+  if (ret < 0) {
+    return ret;
+  }
+  dst_st->time_base = src_st->time_base;
+  dst_st->avg_frame_rate = src_st->avg_frame_rate;
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_set_stream_time_base(int32_t handle, int32_t index, int32_t num,
+                                      int32_t den) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FMT_OUT);
+  AVStream *st = s == NULL ? NULL : mbt_stream(s->u.fmt_out.ctx, index);
+  if (st == NULL || den == 0) {
+    return AVERROR(EINVAL);
+  }
+  st->time_base.num = num;
+  st->time_base.den = den;
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_set_stream_audio(int32_t handle, int32_t index,
+                                  int32_t sample_rate, int32_t channels) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FMT_OUT);
+  AVStream *st = s == NULL ? NULL : mbt_stream(s->u.fmt_out.ctx, index);
+  if (st == NULL || st->codecpar == NULL || sample_rate <= 0 || channels <= 0) {
+    return AVERROR(EINVAL);
+  }
+  st->codecpar->sample_rate = sample_rate;
+  av_channel_layout_default(&st->codecpar->ch_layout, channels);
+  st->time_base.num = 1;
+  st->time_base.den = sample_rate;
+  if (st->codecpar->codec_id == AV_CODEC_ID_PCM_S16LE) {
+    st->codecpar->format = AV_SAMPLE_FMT_S16;
+    st->codecpar->bits_per_coded_sample = 16;
+    st->codecpar->block_align = channels * 2;
+  }
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_write_header(int32_t handle) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FMT_OUT);
+  int ret;
+  if (s == NULL || s->u.fmt_out.ctx == NULL) {
+    return AVERROR(EINVAL);
+  }
+  if (s->u.fmt_out.header_written) {
+    return 0;
+  }
+  ret = avformat_write_header(s->u.fmt_out.ctx, NULL);
+  if (ret >= 0) {
+    s->u.fmt_out.header_written = 1;
+  }
+  return ret;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_write_packet(int32_t handle, int32_t pkt_h) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FMT_OUT);
+  mbt_slot *ps = mbt_ht_get(pkt_h, MBT_KIND_PACKET);
+  if (s == NULL || s->u.fmt_out.ctx == NULL || ps == NULL || ps->u.pkt == NULL ||
+      !s->u.fmt_out.header_written || s->u.fmt_out.trailer_written) {
+    return AVERROR(EINVAL);
+  }
+  return av_write_frame(s->u.fmt_out.ctx, ps->u.pkt);
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_interleaved_write_frame(int32_t handle, int32_t pkt_h) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FMT_OUT);
+  mbt_slot *ps = mbt_ht_get(pkt_h, MBT_KIND_PACKET);
+  AVPacket *dup;
+  int ret;
+  if (s == NULL || s->u.fmt_out.ctx == NULL || ps == NULL || ps->u.pkt == NULL ||
+      !s->u.fmt_out.header_written || s->u.fmt_out.trailer_written) {
+    return AVERROR(EINVAL);
+  }
+  dup = av_packet_clone(ps->u.pkt);
+  if (dup == NULL) {
+    return AVERROR(ENOMEM);
+  }
+  ret = av_interleaved_write_frame(s->u.fmt_out.ctx, dup);
+  av_packet_free(&dup);
+  return ret;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_write_trailer(int32_t handle) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FMT_OUT);
+  int ret;
+  if (s == NULL || s->u.fmt_out.ctx == NULL) {
+    return AVERROR(EINVAL);
+  }
+  if (!s->u.fmt_out.header_written) {
+    return AVERROR(EINVAL);
+  }
+  if (s->u.fmt_out.trailer_written) {
+    return 0;
+  }
+  ret = av_write_trailer(s->u.fmt_out.ctx);
+  if (ret >= 0) {
+    s->u.fmt_out.trailer_written = 1;
+  }
+  return ret;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_finalize_output(int32_t handle) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FMT_OUT);
+  AVFormatContext *ctx;
+  int ret;
+  if (s == NULL || s->u.fmt_out.ctx == NULL) {
+    return AVERROR(EINVAL);
+  }
+  ctx = s->u.fmt_out.ctx;
+  if (s->u.fmt_out.header_written && !s->u.fmt_out.trailer_written) {
+    ret = av_write_trailer(ctx);
+    if (ret < 0) {
+      mbt_fmt_out_close(s, 0);
+      mbt_slot_close(s);
+      return ret;
+    }
+    s->u.fmt_out.trailer_written = 1;
+  }
+  if (s->u.fmt_out.is_memory && ctx->pb != NULL) {
+    uint8_t *buf = NULL;
+    int size = avio_close_dyn_buf(ctx->pb, &buf);
+    ctx->pb = NULL;
+    if (size < 0) {
+      av_free(buf);
+      avformat_free_context(ctx);
+      s->u.fmt_out.ctx = NULL;
+      mbt_slot_close(s);
+      return size;
+    }
+    mbt_blob_take(buf, size);
+    avformat_free_context(ctx);
+    s->u.fmt_out.ctx = NULL;
+    mbt_slot_close(s);
+    return size;
+  }
+  mbt_blob_clear();
+  mbt_fmt_out_close(s, 0);
+  mbt_slot_close(s);
+  return 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* SwScale                                                             */
+/* ------------------------------------------------------------------ */
+
+EMSCRIPTEN_KEEPALIVE
+uint32_t mbt_wasm_swscale_version(void) { return swscale_version(); }
+
+EMSCRIPTEN_KEEPALIVE
+const char *mbt_wasm_swscale_license(void) { return swscale_license(); }
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_sws_is_supported_input(int32_t pix_fmt) {
+  return sws_isSupportedInput((enum AVPixelFormat)pix_fmt);
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_sws_is_supported_output(int32_t pix_fmt) {
+  return sws_isSupportedOutput((enum AVPixelFormat)pix_fmt);
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_sws_is_supported_endianness_conversion(int32_t pix_fmt) {
+  return sws_isSupportedEndiannessConversion((enum AVPixelFormat)pix_fmt);
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_sws_get_context(int32_t src_w, int32_t src_h, int32_t src_fmt,
+                                 int32_t dst_w, int32_t dst_h, int32_t dst_fmt,
+                                 int32_t flags) {
+  struct SwsContext *ctx;
+  int32_t id;
+  if (src_w <= 0 || src_h <= 0 || dst_w <= 0 || dst_h <= 0 ||
+      src_fmt == (int32_t)AV_PIX_FMT_NONE ||
+      dst_fmt == (int32_t)AV_PIX_FMT_NONE) {
+    return AVERROR(EINVAL);
+  }
+  ctx = sws_getContext(src_w, src_h, (enum AVPixelFormat)src_fmt, dst_w, dst_h,
+                       (enum AVPixelFormat)dst_fmt, flags, NULL, NULL, NULL);
+  if (ctx == NULL) {
+    return AVERROR(EINVAL);
+  }
+  id = mbt_ht_alloc(MBT_KIND_SWS);
+  if (id == 0) {
+    sws_freeContext(ctx);
+    return AVERROR(ENOMEM);
+  }
+  g_slots[id].u.sws.ctx = ctx;
+  g_slots[id].u.sws.src_w = src_w;
+  g_slots[id].u.sws.src_h = src_h;
+  g_slots[id].u.sws.src_fmt = src_fmt;
+  g_slots[id].u.sws.dst_w = dst_w;
+  g_slots[id].u.sws.dst_h = dst_h;
+  g_slots[id].u.sws.dst_fmt = dst_fmt;
+  g_slots[id].u.sws.flags = flags;
+  return id;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_sws_scale(int32_t ctx_h, int32_t src_h, int32_t dst_h) {
+  mbt_slot *cs = mbt_ht_get(ctx_h, MBT_KIND_SWS);
+  mbt_slot *ss = mbt_ht_get(src_h, MBT_KIND_FRAME);
+  mbt_slot *ds = mbt_ht_get(dst_h, MBT_KIND_FRAME);
+  AVFrame *src;
+  AVFrame *dst;
+  const uint8_t *src_slice[4];
+  uint8_t *dst_plane[4];
+  int src_stride[4];
+  int dst_stride[4];
+  int i;
+  if (cs == NULL || cs->u.sws.ctx == NULL || ss == NULL || ds == NULL ||
+      ss->u.frame == NULL || ds->u.frame == NULL) {
+    return AVERROR(EINVAL);
+  }
+  src = ss->u.frame;
+  dst = ds->u.frame;
+  if (src->height <= 0 || src->width != cs->u.sws.src_w ||
+      src->height != cs->u.sws.src_h || src->format != cs->u.sws.src_fmt ||
+      dst->width != cs->u.sws.dst_w || dst->height != cs->u.sws.dst_h ||
+      dst->format != cs->u.sws.dst_fmt) {
+    return AVERROR(EINVAL);
+  }
+  for (i = 0; i < 4; i++) {
+    src_slice[i] = src->data[i];
+    src_stride[i] = src->linesize[i];
+    dst_plane[i] = dst->data[i];
+    dst_stride[i] = dst->linesize[i];
+  }
+  if (src_slice[0] == NULL || dst_plane[0] == NULL) {
+    return AVERROR(EINVAL);
+  }
+  return sws_scale(cs->u.sws.ctx, src_slice, src_stride, 0, src->height,
+                   dst_plane, dst_stride);
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_sws_free(int32_t handle) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_SWS);
+  if (s == NULL) {
+    return 0;
+  }
+  mbt_slot_close(s);
+  return 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* SwResample                                                          */
+/* ------------------------------------------------------------------ */
+
+EMSCRIPTEN_KEEPALIVE
+uint32_t mbt_wasm_swresample_version(void) { return swresample_version(); }
+
+EMSCRIPTEN_KEEPALIVE
+const char *mbt_wasm_swresample_configuration(void) {
+  return swresample_configuration();
+}
+
+EMSCRIPTEN_KEEPALIVE
+const char *mbt_wasm_swresample_license(void) { return swresample_license(); }
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_swresample_open(int32_t in_layout_lo, int32_t in_layout_hi,
+                                 int32_t in_fmt, int32_t in_rate,
+                                 int32_t out_layout_lo, int32_t out_layout_hi,
+                                 int32_t out_fmt, int32_t out_rate) {
+  uint64_t in_layout = (uint64_t)mbt_join_i64(in_layout_lo, in_layout_hi);
+  uint64_t out_layout = (uint64_t)mbt_join_i64(out_layout_lo, out_layout_hi);
+  AVChannelLayout in_ch;
+  AVChannelLayout out_ch;
+  SwrContext *swr = NULL;
+  int ret;
+  int32_t id;
+  if (in_layout == 0 || out_layout == 0 || in_fmt < 0 || out_fmt < 0 ||
+      in_rate <= 0 || out_rate <= 0) {
+    return AVERROR(EINVAL);
+  }
+  ret = av_channel_layout_from_mask(&in_ch, in_layout);
+  if (ret < 0) {
+    return ret;
+  }
+  ret = av_channel_layout_from_mask(&out_ch, out_layout);
+  if (ret < 0) {
+    av_channel_layout_uninit(&in_ch);
+    return ret;
+  }
+  ret = swr_alloc_set_opts2(&swr, &out_ch, (enum AVSampleFormat)out_fmt,
+                            out_rate, &in_ch, (enum AVSampleFormat)in_fmt,
+                            in_rate, 0, NULL);
+  av_channel_layout_uninit(&in_ch);
+  av_channel_layout_uninit(&out_ch);
+  if (ret < 0) {
+    return ret;
+  }
+  ret = swr_init(swr);
+  if (ret < 0) {
+    swr_free(&swr);
+    return ret;
+  }
+  id = mbt_ht_alloc(MBT_KIND_SWR);
+  if (id == 0) {
+    swr_free(&swr);
+    return AVERROR(ENOMEM);
+  }
+  g_slots[id].u.swr.ctx = swr;
+  g_slots[id].u.swr.in_layout = in_layout;
+  g_slots[id].u.swr.out_layout = out_layout;
+  g_slots[id].u.swr.in_fmt = in_fmt;
+  g_slots[id].u.swr.out_fmt = out_fmt;
+  g_slots[id].u.swr.in_rate = in_rate;
+  g_slots[id].u.swr.out_rate = out_rate;
+  return id;
+}
+
+static int32_t mbt_swr_convert_impl(mbt_slot *hs, AVFrame *in) {
+  int32_t in_samples = in != NULL ? in->nb_samples : 0;
+  int est;
+  int32_t id;
+  AVFrame *out;
+  int ret;
+  g_last_handle = 0;
+  est = swr_get_out_samples(hs->u.swr.ctx, in_samples);
+  if (est < 0) {
+    return est;
+  }
+  if (est == 0) {
+    return 0;
+  }
+  id = mbt_wasm_frame_new();
+  if (id < 0) {
+    return id;
+  }
+  out = g_slots[id].u.frame;
+  ret = av_channel_layout_from_mask(&out->ch_layout, hs->u.swr.out_layout);
+  if (ret < 0) {
+    mbt_slot_close(&g_slots[id]);
+    return ret;
+  }
+  out->format = hs->u.swr.out_fmt;
+  out->sample_rate = hs->u.swr.out_rate;
+  out->nb_samples = est;
+  ret = av_frame_get_buffer(out, 0);
+  if (ret < 0) {
+    mbt_slot_close(&g_slots[id]);
+    return ret;
+  }
+  ret = swr_convert_frame(hs->u.swr.ctx, out, in);
+  if (ret < 0) {
+    mbt_slot_close(&g_slots[id]);
+    return ret;
+  }
+  if (out->nb_samples <= 0) {
+    mbt_slot_close(&g_slots[id]);
+    return 0;
+  }
+  g_last_handle = id;
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_swresample_convert(int32_t ctx_h, int32_t src_h) {
+  mbt_slot *hs = mbt_ht_get(ctx_h, MBT_KIND_SWR);
+  mbt_slot *fs = mbt_ht_get(src_h, MBT_KIND_FRAME);
+  if (hs == NULL || hs->u.swr.ctx == NULL || fs == NULL ||
+      fs->u.frame == NULL) {
+    return AVERROR(EINVAL);
+  }
+  return mbt_swr_convert_impl(hs, fs->u.frame);
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_swresample_flush(int32_t ctx_h) {
+  mbt_slot *hs = mbt_ht_get(ctx_h, MBT_KIND_SWR);
+  if (hs == NULL || hs->u.swr.ctx == NULL) {
+    return AVERROR(EINVAL);
+  }
+  return mbt_swr_convert_impl(hs, NULL);
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_swresample_get_delay(int32_t ctx_h, int32_t base_lo,
+                                      int32_t base_hi) {
+  mbt_slot *hs = mbt_ht_get(ctx_h, MBT_KIND_SWR);
+  int64_t base = mbt_join_i64(base_lo, base_hi);
+  if (hs == NULL || hs->u.swr.ctx == NULL) {
+    mbt_store_i64(0);
+    return AVERROR(EINVAL);
+  }
+  if (base == 0) {
+    base = 1;
+  }
+  mbt_store_i64(swr_get_delay(hs->u.swr.ctx, base));
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_swresample_get_out_samples(int32_t ctx_h, int32_t in_samples) {
+  mbt_slot *hs = mbt_ht_get(ctx_h, MBT_KIND_SWR);
+  if (hs == NULL || hs->u.swr.ctx == NULL) {
+    return AVERROR(EINVAL);
+  }
+  return swr_get_out_samples(hs->u.swr.ctx, in_samples);
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_swresample_prepare_audio_frame(int32_t frame_h,
+                                                int32_t layout_lo,
+                                                int32_t layout_hi) {
+  mbt_slot *fs = mbt_ht_get(frame_h, MBT_KIND_FRAME);
+  uint64_t mask;
+  int ret;
+  if (fs == NULL || fs->u.frame == NULL) {
+    return AVERROR(EINVAL);
+  }
+  if (fs->u.frame->buf[0] != NULL) {
+    av_frame_unref(fs->u.frame);
+  }
+  av_channel_layout_uninit(&fs->u.frame->ch_layout);
+  mask = (uint64_t)mbt_join_i64(layout_lo, layout_hi);
+  ret = av_channel_layout_from_mask(&fs->u.frame->ch_layout, mask);
+  if (ret < 0) {
+    return ret;
+  }
+  ret = av_frame_get_buffer(fs->u.frame, 0);
+  if (ret < 0) {
+    return ret;
+  }
+  if (fs->u.frame->nb_samples > 0) {
+    av_samples_set_silence(fs->u.frame->data, 0, fs->u.frame->nb_samples,
+                           fs->u.frame->ch_layout.nb_channels,
+                           (enum AVSampleFormat)fs->u.frame->format);
+  }
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_swresample_free(int32_t handle) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_SWR);
+  if (s == NULL) {
+    return 0;
+  }
+  mbt_slot_close(s);
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+void mbt_wasm_handles_reset(void) {
+  int32_t i;
+  for (i = 1; i < g_cap; i++) {
+    if (g_slots[i].kind != MBT_KIND_NONE) {
+      mbt_slot_close(&g_slots[i]);
+    }
+  }
+  free(g_slots);
+  g_slots = NULL;
+  g_cap = 0;
+  g_last_handle = 0;
+  g_last_i64 = 0;
+  g_str[0] = '\0';
+  mbt_blob_clear();
 }

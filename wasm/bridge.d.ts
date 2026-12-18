@@ -1,0 +1,130 @@
+/**
+ * Exact `globalThis.__mbt_ffmpeg_wasm` contract consumed by
+ * FfmpegRuntime/runtime_js.mbt and the AvUtil / AvCodec / AvFormat /
+ * SwScale / SwResample `*_js.mbt` backends.
+ *
+ * MoonBit looks up these object methods (never the raw Wasm exports):
+ *   ready, allocBytes, readBytes, free, errorMessage, call, callString
+ *
+ * `call` / `callString` dispatch to C-ABI names listed in WASM_C_EXPORTS
+ * (`mbt_wasm_*` in wasm/mbt_ffmpeg_wasm.c). Handles are positive int32
+ * table slots; 0 is "no handle"; negative values are AVERROR codes.
+ */
+
+export type WasmPtr = number;
+export type Handle = number;
+export type AvError = number;
+
+export interface MbtFfmpegWasmModule {
+  HEAPU8?: Uint8Array;
+  HEAP8?: Int8Array;
+  memory?: { buffer: ArrayBuffer };
+  exports?: Record<string, unknown>;
+  UTF8ToString?: (ptr: number) => string;
+  _malloc?: (n: number) => number;
+  _free?: (ptr: number) => void;
+  [name: `_${string}`]: ((...args: number[]) => number) | unknown;
+}
+
+export interface MbtFfmpegWasmBridge {
+  /** True once the Wasm module is loaded and the bridge is installed. */
+  ready: boolean;
+  module: MbtFfmpegWasmModule;
+
+  /** Copy `bytes` into Wasm linear memory. Returns 0 on empty/OOM. */
+  allocBytes(bytes: Uint8Array | ArrayLike<number>): WasmPtr;
+  /** Copy `len` bytes out of Wasm linear memory. */
+  readBytes(ptr: WasmPtr, len: number): Uint8Array;
+  /** Free a pointer from allocBytes / _malloc. No-op for 0. */
+  free(ptr: WasmPtr): void;
+  /** av_strerror(code) as a JS string. */
+  errorMessage(code: number): string;
+
+  /**
+   * Invoke C export `_name` with i32 arguments.
+   * Returns the i32 result (`| 0`). Throws if the export is missing.
+   */
+  call(name: string, ...args: number[]): number;
+  /**
+   * Invoke a `const char *` C export and UTF-8-decode the pointer.
+   * Returns "" if missing or NULL.
+   */
+  callString(name: string, ...args: number[]): string;
+
+  exports: readonly string[];
+  stringExports: ReadonlySet<string>;
+
+  lastHandle(): Handle;
+  lastI64(): bigint;
+  takeBlob(): Uint8Array;
+  handlesReset(): number;
+
+  openInputBytes(bytes: Uint8Array | ArrayLike<number>, formatHint?: string): Handle | AvError;
+  closeInput(handle: Handle): number;
+  readPacket(handle: Handle): AvError;
+  seekFrame(handle: Handle, streamIndex: number, timestamp: bigint | number, flags: number): AvError;
+  openOutputBytes(formatName: string): Handle | AvError;
+  addStream(handle: Handle, codecId: number): number;
+  writeHeader(handle: Handle): AvError;
+  writePacket(handle: Handle, packet: Handle): AvError;
+  interleavedWriteFrame(handle: Handle, packet: Handle): AvError;
+  writeTrailer(handle: Handle): AvError;
+  finalizeOutput(handle: Handle): Uint8Array | AvError;
+  closeOutput(handle: Handle): number;
+
+  findDecoder(codecId: number): number;
+  findEncoder(codecId: number): number;
+  allocCodecContext(codecId: number, encoder: boolean): Handle | AvError;
+  openCodec(handle: Handle): AvError;
+  closeCodec(handle: Handle): number;
+  flushBuffers(handle: Handle): AvError;
+  sendPacket(ctx: Handle, packet: Handle): AvError;
+  receiveFrame(ctx: Handle): AvError;
+  sendFrame(ctx: Handle, frame: Handle): AvError;
+  receivePacket(ctx: Handle): AvError;
+
+  swsIsSupportedInput(pixFmt: number): number;
+  swsIsSupportedOutput(pixFmt: number): number;
+  swsIsSupportedEndiannessConversion(pixFmt: number): number;
+  swsGetContext(
+    srcW: number,
+    srcH: number,
+    srcFmt: number,
+    dstW: number,
+    dstH: number,
+    dstFmt: number,
+    flags: number,
+  ): Handle | AvError;
+  swsScale(ctx: Handle, src: Handle, dst: Handle): number;
+  swsFree(handle: Handle): number;
+
+  swrOpen(
+    inLayout: bigint | number,
+    inFmt: number,
+    inRate: number,
+    outLayout: bigint | number,
+    outFmt: number,
+    outRate: number,
+  ): Handle | AvError;
+  swrConvert(ctx: Handle, src: Handle): AvError;
+  swrFlush(ctx: Handle): AvError;
+  swrGetDelay(ctx: Handle, base: bigint | number): bigint;
+  swrGetOutSamples(ctx: Handle, inSamples: number): number;
+  swrFree(handle: Handle): number;
+}
+
+export const WASM_C_EXPORTS: readonly string[];
+export const BRIDGE_RUNTIME_KEYS: readonly string[];
+
+export function createMbtFfmpegWasmBridge(
+  wasmModule: MbtFfmpegWasmModule,
+): MbtFfmpegWasmBridge;
+
+export function initFfmpegWasm(
+  moduleFactory: (opts?: object) => Promise<MbtFfmpegWasmModule> | MbtFfmpegWasmModule,
+  moduleOptions?: object,
+): Promise<MbtFfmpegWasmBridge>;
+
+export function resetFfmpegWasm(): void;
+
+export {};
