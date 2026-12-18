@@ -7,7 +7,7 @@ FFmpeg development libraries discoverable by `pkg-config`:
 | Host | Install | `.pc` location |
 | --- | --- | --- |
 | macOS (Homebrew) | `brew install ffmpeg` | `$(brew --prefix ffmpeg)/lib/pkgconfig` (auto-discovered) |
-| Linux (Debian/Ubuntu) | `apt install libavcodec-dev libavformat-dev libavutil-dev libavfilter-dev libswscale-dev libswresample-dev` | `/usr/lib/x86_64-linux-gnu/pkgconfig` etc. |
+| Linux (Debian/Ubuntu) | `apt install libavcodec-dev libavformat-dev libavutil-dev libavfilter-dev libavdevice-dev libswscale-dev libswresample-dev` | `/usr/lib/x86_64-linux-gnu/pkgconfig` etc. |
 | Nix | dev shell with `ffmpeg.dev` / `pkg-config` | via `$PKG_CONFIG_PATH` |
 
 Discovery order (in `scripts/prebuild.mbtx`): `$FFMPEG_PKG_CONFIG_PATH`,

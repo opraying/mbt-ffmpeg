@@ -53,6 +53,21 @@
 #include <libavutil/samplefmt.h>
 #include <libswresample/swresample.h>
 #include <libswscale/swscale.h>
+/*
+ * libavdevice is first-class (AvDevice) but some LGPL slices historically
+ * passed `--disable-avdevice`. Guard the include so host `cc -Werror` and
+ * Emscripten both stay clean when the header is absent; exports still
+ * exist as no-op stubs in that case.
+ */
+#if defined(__has_include)
+#if __has_include(<libavdevice/avdevice.h>)
+#include <libavdevice/avdevice.h>
+#define MBT_HAVE_AVDEVICE 1
+#endif
+#endif
+#ifndef MBT_HAVE_AVDEVICE
+#define MBT_HAVE_AVDEVICE 0
+#endif
 
 #if defined(__GNUC__)
 #pragma GCC diagnostic pop
@@ -2654,6 +2669,198 @@ int32_t mbt_wasm_avfilter_prepare_audio_frame(int32_t frame_h,
                            (enum AVSampleFormat)fs->u.frame->format);
   }
   return 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* libavdevice (AvDevice) — version / register / format enumeration   */
+/* ------------------------------------------------------------------ */
+
+enum {
+  MBT_WASM_AVDEVICE_IN_AUDIO = 0,
+  MBT_WASM_AVDEVICE_IN_VIDEO = 1,
+  MBT_WASM_AVDEVICE_OUT_AUDIO = 2,
+  MBT_WASM_AVDEVICE_OUT_VIDEO = 3
+};
+
+#if MBT_HAVE_AVDEVICE
+static const AVInputFormat *mbt_wasm_avdevice_input_nth(int32_t kind,
+                                                        int32_t index) {
+  const AVInputFormat *(*nextfn)(const AVInputFormat *);
+  const AVInputFormat *fmt;
+  int32_t i;
+  if (index < 0 || (kind != MBT_WASM_AVDEVICE_IN_AUDIO &&
+                    kind != MBT_WASM_AVDEVICE_IN_VIDEO)) {
+    return NULL;
+  }
+  nextfn = kind == MBT_WASM_AVDEVICE_IN_AUDIO ? av_input_audio_device_next
+                                              : av_input_video_device_next;
+  fmt = NULL;
+  i = 0;
+  while ((fmt = nextfn(fmt)) != NULL) {
+    if (i == index) {
+      return fmt;
+    }
+    i++;
+  }
+  return NULL;
+}
+
+static const AVOutputFormat *mbt_wasm_avdevice_output_nth(int32_t kind,
+                                                          int32_t index) {
+  const AVOutputFormat *(*nextfn)(const AVOutputFormat *);
+  const AVOutputFormat *fmt;
+  int32_t i;
+  if (index < 0 || (kind != MBT_WASM_AVDEVICE_OUT_AUDIO &&
+                    kind != MBT_WASM_AVDEVICE_OUT_VIDEO)) {
+    return NULL;
+  }
+  nextfn = kind == MBT_WASM_AVDEVICE_OUT_AUDIO ? av_output_audio_device_next
+                                               : av_output_video_device_next;
+  fmt = NULL;
+  i = 0;
+  while ((fmt = nextfn(fmt)) != NULL) {
+    if (i == index) {
+      return fmt;
+    }
+    i++;
+  }
+  return NULL;
+}
+
+static int32_t mbt_wasm_avdevice_walk_count(int32_t kind) {
+  int32_t n = 0;
+  if (kind == MBT_WASM_AVDEVICE_IN_AUDIO || kind == MBT_WASM_AVDEVICE_IN_VIDEO) {
+    const AVInputFormat *(*nextfn)(const AVInputFormat *) =
+        kind == MBT_WASM_AVDEVICE_IN_AUDIO ? av_input_audio_device_next
+                                           : av_input_video_device_next;
+    const AVInputFormat *fmt = NULL;
+    while ((fmt = nextfn(fmt)) != NULL) {
+      n++;
+    }
+    return n;
+  }
+  if (kind == MBT_WASM_AVDEVICE_OUT_AUDIO ||
+      kind == MBT_WASM_AVDEVICE_OUT_VIDEO) {
+    const AVOutputFormat *(*nextfn)(const AVOutputFormat *) =
+        kind == MBT_WASM_AVDEVICE_OUT_AUDIO ? av_output_audio_device_next
+                                            : av_output_video_device_next;
+    const AVOutputFormat *fmt = NULL;
+    while ((fmt = nextfn(fmt)) != NULL) {
+      n++;
+    }
+    return n;
+  }
+  return 0;
+}
+#endif
+
+EMSCRIPTEN_KEEPALIVE
+uint32_t mbt_wasm_avdevice_version(void) {
+#if MBT_HAVE_AVDEVICE
+  return avdevice_version();
+#else
+  return 0;
+#endif
+}
+
+EMSCRIPTEN_KEEPALIVE
+const char *mbt_wasm_avdevice_configuration(void) {
+#if MBT_HAVE_AVDEVICE
+  return avdevice_configuration();
+#else
+  return mbt_store_str("");
+#endif
+}
+
+EMSCRIPTEN_KEEPALIVE
+const char *mbt_wasm_avdevice_license(void) {
+#if MBT_HAVE_AVDEVICE
+  return avdevice_license();
+#else
+  return mbt_store_str("");
+#endif
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avdevice_register_all(void) {
+#if MBT_HAVE_AVDEVICE
+  avdevice_register_all();
+#endif
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avdevice_count(int32_t kind) {
+#if MBT_HAVE_AVDEVICE
+  avdevice_register_all();
+  return mbt_wasm_avdevice_walk_count(kind);
+#else
+  (void)kind;
+  return 0;
+#endif
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avdevice_flags(int32_t kind, int32_t index) {
+#if MBT_HAVE_AVDEVICE
+  avdevice_register_all();
+  if (kind == MBT_WASM_AVDEVICE_IN_AUDIO || kind == MBT_WASM_AVDEVICE_IN_VIDEO) {
+    const AVInputFormat *fmt = mbt_wasm_avdevice_input_nth(kind, index);
+    return fmt == NULL ? 0 : (int32_t)fmt->flags;
+  }
+  if (kind == MBT_WASM_AVDEVICE_OUT_AUDIO ||
+      kind == MBT_WASM_AVDEVICE_OUT_VIDEO) {
+    const AVOutputFormat *fmt = mbt_wasm_avdevice_output_nth(kind, index);
+    return fmt == NULL ? 0 : (int32_t)fmt->flags;
+  }
+  return 0;
+#else
+  (void)kind;
+  (void)index;
+  return 0;
+#endif
+}
+
+EMSCRIPTEN_KEEPALIVE
+const char *mbt_wasm_avdevice_name(int32_t kind, int32_t index) {
+#if MBT_HAVE_AVDEVICE
+  avdevice_register_all();
+  if (kind == MBT_WASM_AVDEVICE_IN_AUDIO || kind == MBT_WASM_AVDEVICE_IN_VIDEO) {
+    const AVInputFormat *fmt = mbt_wasm_avdevice_input_nth(kind, index);
+    return mbt_store_str(fmt == NULL ? NULL : fmt->name);
+  }
+  if (kind == MBT_WASM_AVDEVICE_OUT_AUDIO ||
+      kind == MBT_WASM_AVDEVICE_OUT_VIDEO) {
+    const AVOutputFormat *fmt = mbt_wasm_avdevice_output_nth(kind, index);
+    return mbt_store_str(fmt == NULL ? NULL : fmt->name);
+  }
+  return mbt_store_str("");
+#else
+  (void)kind;
+  (void)index;
+  return mbt_store_str("");
+#endif
+}
+
+EMSCRIPTEN_KEEPALIVE
+const char *mbt_wasm_avdevice_long_name(int32_t kind, int32_t index) {
+#if MBT_HAVE_AVDEVICE
+  avdevice_register_all();
+  if (kind == MBT_WASM_AVDEVICE_IN_AUDIO || kind == MBT_WASM_AVDEVICE_IN_VIDEO) {
+    const AVInputFormat *fmt = mbt_wasm_avdevice_input_nth(kind, index);
+    return mbt_store_str(fmt == NULL ? NULL : fmt->long_name);
+  }
+  if (kind == MBT_WASM_AVDEVICE_OUT_AUDIO ||
+      kind == MBT_WASM_AVDEVICE_OUT_VIDEO) {
+    const AVOutputFormat *fmt = mbt_wasm_avdevice_output_nth(kind, index);
+    return mbt_store_str(fmt == NULL ? NULL : fmt->long_name);
+  }
+  return mbt_store_str("");
+#else
+  (void)kind;
+  (void)index;
+  return mbt_store_str("");
+#endif
 }
 
 EMSCRIPTEN_KEEPALIVE

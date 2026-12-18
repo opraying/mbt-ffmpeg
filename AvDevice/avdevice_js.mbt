@@ -2,13 +2,11 @@
 // JS/Wasm backend for opraying/ffmpeg/AvDevice.
 //
 // C-backed operations go through `globalThis.__mbt_ffmpeg_wasm` (see
-// FfmpegRuntime/runtime_js.mbt). When the bridge is not loaded:
+// FfmpegRuntime/runtime_js.mbt) and the `mbt_wasm_avdevice_*` C-ABI in
+// `wasm/mbt_ffmpeg_wasm.c`. When the bridge is not loaded:
 //   - version/configuration/license use pure-JS fallbacks
 //   - `register_all()` is a no-op (idempotent / safe)
 //   - device listing returns empty arrays (`find_*` → `None`)
-// Missing Wasm exports (coordinator has not yet wired libavdevice into
-// `wasm/mbt_ffmpeg_wasm.c`) are treated the same as an uninitialized
-// bridge: empty lists and version 0 / config fallback.
 
 ///|
 fn avdevice_call0(name : String) -> Int32 {

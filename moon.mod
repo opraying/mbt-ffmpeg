@@ -1,5 +1,6 @@
 // MoonBit bindings for FFmpeg's libav* C libraries (`opraying/ffmpeg`):
-// libavutil, libavcodec, libavformat, libavfilter, libswscale, libswresample.
+// libavutil, libavcodec, libavformat, libavfilter, libavdevice,
+// libswscale, libswresample.
 // Cross-platform (`native+js`):
 //   - native: macOS, iOS, Android, Linux via host pkg-config or FFMPEG_TARGET
 //     precompiled LGPL slices (see scripts/prebuild.mbtx and scripts/build-ffmpeg.sh).
@@ -25,6 +26,7 @@ keywords = [
   "avformat",
   "avutil",
   "avfilter",
+  "avdevice",
   "swscale",
   "swresample",
   "multimedia",

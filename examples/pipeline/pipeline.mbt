@@ -163,12 +163,20 @@ fn drain_encode(
 
 ///|
 fn open_mpeg4_mux() -> @AvFormat.FormatOutputContext raise @FfmpegRuntime.FFmpegError {
-  // AvFormat exposes `set_stream_audio` but no video-parameter setter, so
-  // AVI/MP4/m4v `write_header` rejects width=0. MPEG-TS is the in-tree
-  // muxer that accepts MPEG-4 with only codec_id + time_base filled.
+  // Pipeline smoke uses MPEG-TS. MP4 / Matroska (MKV) video muxing is
+  // covered by AvFormat tests (`set_stream_video` + `copy_codec_parameters`).
   let mux = @AvFormat.open_output_bytes("mpegts")
   let idx = mux.add_stream(@AvCodec.AV_CODEC_ID_MPEG4)
-  mux.set_stream_time_base(idx, @AvUtil.Rational::new(1L, 25L))
+  mux.set_stream_video(
+    idx,
+    @AvCodec.AV_CODEC_ID_MPEG4,
+    160,
+    120,
+    @AvUtil.PIX_FMT_YUV420P,
+    1,
+    25,
+    bit_rate=400_000L,
+  )
   mux.write_header()
   mux
 }

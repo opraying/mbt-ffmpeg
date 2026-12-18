@@ -27,7 +27,8 @@ jobs:
             libavformat-dev \
             libswscale-dev \
             libswresample-dev \
-            libavfilter-dev
+            libavfilter-dev \
+            libavdevice-dev
 
       - name: Install FFmpeg (macOS)
         if: runner.os == 'macOS'
@@ -52,7 +53,8 @@ jobs:
             -p opraying/ffmpeg/AvFormat \
             -p opraying/ffmpeg/SwScale \
             -p opraying/ffmpeg/SwResample \
-            -p opraying/ffmpeg/AvFilter
+            -p opraying/ffmpeg/AvFilter \
+            -p opraying/ffmpeg/AvDevice
 
       - name: JS target check & test (0 warnings)
         run: |
@@ -64,7 +66,8 @@ jobs:
             -p opraying/ffmpeg/AvFormat \
             -p opraying/ffmpeg/SwScale \
             -p opraying/ffmpeg/SwResample \
-            -p opraying/ffmpeg/AvFilter
+            -p opraying/ffmpeg/AvFilter \
+            -p opraying/ffmpeg/AvDevice
 
       - name: examples/probe
         run: moon run examples/probe --target native -- AvFormat/testdata/tone.wav
@@ -74,12 +77,13 @@ jobs:
           moon test --target native -p opraying/ffmpeg/examples/pipeline
           moon test --target js -p opraying/ffmpeg/examples/pipeline
           moon run examples/pipeline --target native
+          moon run examples/pipeline --target js
 
       - name: Wasm C-ABI compile (-Werror) + JS bridge drift
         run: |
           mkdir -p scratchpad
           cc -Wall -Wextra -Werror -c wasm/mbt_ffmpeg_wasm.c \
-            $(pkg-config --cflags libavfilter libavformat libavcodec libavutil libswscale libswresample) \
+            $(pkg-config --cflags libavdevice libavfilter libavformat libavcodec libavutil libswscale libswresample) \
             -o scratchpad/mbt_ffmpeg_wasm.o
           node wasm/test-bridge.mjs
 
