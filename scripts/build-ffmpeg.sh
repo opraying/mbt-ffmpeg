@@ -8,6 +8,17 @@
 # Usage:
 #   ./scripts/build-ffmpeg.sh <target> [--ffmpeg-src <dir>] [--version <ver>]
 #
+# Wasm size profiles (target wasm only; default "full" keeps existing builds unchanged):
+#   FFMPEG_PROFILE=full        -O2, existing full component set
+#   FFMPEG_PROFILE=full-small  -Oz, --enable-small (all components, smaller code)
+#   FFMPEG_PROFILE=web-core    -Oz, --enable-small --disable-everything + common web
+#                              video/audio codecs, containers, parsers, bsfs, filters
+#   FFMPEG_PROFILE=audio-only  -Oz, --enable-small --disable-everything + audio only
+#   FFMPEG_PROFILE=minimal     -Oz, --enable-small --disable-everything + mpeg4/pcm_s16le
+#   FFMPEG_CONFIGURE_EXTRA     extra configure flags appended for any target
+#   Trimmed profiles keep --disable-devices + --enable-avdevice so libavdevice and
+#   all Wasm C-ABI exports stay intact.
+#
 # Supported targets:
 #   macos-arm64
 #   ios-arm64
@@ -26,6 +37,7 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 FFMPEG_VERSION="${FFMPEG_VERSION:-7.1.1}"
 FFMPEG_SRC=""
 TARGET=""
+FFMPEG_PROFILE="${FFMPEG_PROFILE:-full}"
 
 usage() {
   cat <<'EOF'
@@ -223,10 +235,66 @@ build_android() {
   write_manifest "${extra[*]}"
 }
 
+wasm_profile_flags() {
+  case "${FFMPEG_PROFILE}" in
+    full) ;;
+    full-small)
+      printf '%s\n' --enable-small
+      ;;
+    web-core)
+      printf '%s\n' --enable-small --disable-everything --disable-devices \
+        --enable-decoder=h264,hevc,vp8,vp9,mpeg4,mjpeg,png,aac,mp3,opus,vorbis,flac,pcm_s16le,pcm_f32le,pcm_s16be,pcm_u8 \
+        --enable-encoder=mpeg4,mjpeg,png,aac,opus,flac,pcm_s16le,pcm_f32le \
+        --enable-demuxer=mov,matroska,mpegts,mp3,ogg,wav,flac,image2,rawvideo \
+        --enable-muxer=mp4,matroska,webm,mpegts,ogg,wav,flac,rawvideo \
+        --enable-parser=h264,hevc,vp8,vp9,aac,mpegaudio,opus,mpeg4video \
+        --enable-bsf=h264_mp4toannexb,hevc_mp4toannexb,aac_adtstoasc,null \
+        --enable-filter=buffer,buffersink,abuffer,abuffersink,scale,crop,hflip,vflip,transpose,format,aformat,aresample,volume,fps,null,anull,asetnsamples \
+        --enable-protocol=file,pipe
+      ;;
+    audio-only)
+      printf '%s\n' --enable-small --disable-everything --disable-devices \
+        --enable-decoder=aac,mp3,opus,vorbis,flac,pcm_s16le,pcm_f32le \
+        --enable-encoder=aac,opus,flac,pcm_s16le,pcm_f32le \
+        --enable-demuxer=wav,ogg,flac,mp3,matroska,mov \
+        --enable-muxer=wav,ogg,flac,mp3,matroska,mp4 \
+        --enable-parser=aac,mpegaudio,opus,vorbis,flac \
+        --enable-filter=abuffer,abuffersink,aformat,aresample,volume,anull,asetnsamples \
+        --enable-protocol=file,pipe
+      ;;
+    minimal)
+      printf '%s\n' --enable-small --disable-everything --disable-devices \
+        --enable-decoder=mpeg4,pcm_s16le \
+        --enable-encoder=mpeg4,pcm_s16le \
+        --enable-demuxer=mpegts,wav \
+        --enable-muxer=mpegts,wav \
+        --enable-parser=mpeg4video \
+        --enable-filter=buffer,buffersink,abuffer,abuffersink,hflip,format,aformat,aresample \
+        --enable-protocol=file,pipe
+      ;;
+    *)
+      echo "error: unknown FFMPEG_PROFILE '${FFMPEG_PROFILE}' (expected full|full-small|web-core|audio-only|minimal)" >&2
+      exit 1
+      ;;
+  esac
+}
+
 build_wasm() {
   if ! command -v emcc >/dev/null 2>&1; then
     echo "error: emcc not found on PATH; install Emscripten SDK (emsdk) first" >&2
     exit 1
+  fi
+  local wasm_opt="-O2"
+  if [[ "${FFMPEG_PROFILE}" != "full" ]]; then
+    wasm_opt="-Oz"
+  fi
+  local profile=()
+  local flag
+  while IFS= read -r flag; do
+    [[ -n "${flag}" ]] && profile+=("${flag}")
+  done < <(wasm_profile_flags)
+  if [[ "${FFMPEG_PROFILE}" != "full" ]]; then
+    echo "Wasm FFmpeg profile: ${FFMPEG_PROFILE} (${wasm_opt})"
   fi
   local extra=(
     --prefix="${OUT_PREFIX}"
@@ -245,8 +313,15 @@ build_wasm() {
     --disable-network
     --disable-sdl2
     --disable-stripping
-    --extra-cflags="-O2 -sUSE_ZLIB=1"
+    --extra-cflags="${wasm_opt} -sUSE_ZLIB=1"
   )
+  if [[ ${#profile[@]} -gt 0 ]]; then
+    extra+=("${profile[@]}")
+  fi
+  if [[ -n "${FFMPEG_CONFIGURE_EXTRA:-}" ]]; then
+    # shellcheck disable=SC2206
+    extra+=(${FFMPEG_CONFIGURE_EXTRA})
+  fi
   (cd "${WORK_DIR}" && emconfigure "${FFMPEG_SRC}/configure" "${COMMON_LGPL_FLAGS[@]}" "${extra[@]}" && emmake make -j"${JOBS}" && emmake make install)
 
   local exported_functions
@@ -261,7 +336,7 @@ print(json.dumps(names))
 PY
 )"
   echo "Linking wasm/mbt_ffmpeg_wasm.c -> ${OUT_PREFIX}/mbt_ffmpeg.mjs + mbt_ffmpeg.wasm..."
-  emcc -O2 \
+  emcc "${wasm_opt}" \
     -I"${OUT_PREFIX}/include" \
     "${REPO_ROOT}/wasm/mbt_ffmpeg_wasm.c" \
     "${OUT_PREFIX}/lib/libavdevice.a" \

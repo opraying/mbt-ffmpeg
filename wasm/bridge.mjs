@@ -222,6 +222,7 @@ export const WASM_C_EXPORTS = Object.freeze([
   "mbt_wasm_hwdevice_create",
   "mbt_wasm_hwdevice_close",
   "mbt_wasm_handles_reset",
+  "mbt_wasm_handles_live",
 ]);
 
 /** Keys FfmpegRuntime/runtime_js.mbt reads on globalThis.__mbt_ffmpeg_wasm. */
@@ -330,6 +331,12 @@ export function createMbtFfmpegWasmBridge(wasmModule) {
     throw new Error("createMbtFfmpegWasmBridge: wasmModule is required");
   }
   const mod = wasmModule;
+  const nextGeneration = () => {
+    const seq = ((globalThis.__mbt_gen_seq | 0) + 1) | 0;
+    globalThis.__mbt_gen_seq = seq === 0 ? 1 : seq;
+    return globalThis.__mbt_gen_seq;
+  };
+  let generation = nextGeneration();
   const exportCache = Object.create(null);
   const errCache = Object.create(null);
 
@@ -521,6 +528,9 @@ export function createMbtFfmpegWasmBridge(wasmModule) {
 
   const bridge = {
     ready: true,
+    get generation() {
+      return generation;
+    },
     module: mod,
     allocBytes,
     readBytes,
@@ -546,8 +556,10 @@ export function createMbtFfmpegWasmBridge(wasmModule) {
     takeBlob,
     handlesReset: () => {
       resetScratch();
+      generation = nextGeneration();
       return call0("mbt_wasm_handles_reset");
     },
+    handlesLive: () => call0("mbt_wasm_handles_live"),
 
     openInputBytes: (bytes, formatHint = "") =>
       withBytes(bytes, (ptr, len) =>

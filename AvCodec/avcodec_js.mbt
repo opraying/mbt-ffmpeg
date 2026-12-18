@@ -101,18 +101,6 @@ fn wasm_close_slot(c_name : String, handle : Int32) -> Unit {
 }
 
 ///|
-fn wasm_take_blob(n : Int32) -> Bytes {
-  if n <= 0 {
-    return Bytes::make(0, b'\x00')
-  }
-  let ptr = @FfmpegRuntime.wasm_call0("mbt_wasm_last_blob_ptr")
-  let len = @FfmpegRuntime.wasm_call0("mbt_wasm_last_blob_len")
-  let out = @FfmpegRuntime.wasm_read_bytes(ptr, len)
-  ignore(@FfmpegRuntime.wasm_call0("mbt_wasm_last_blob_free"))
-  out
-}
-
-///|
 fn avcodec_version() -> UInt32 {
   if wasm_ready() {
     @FfmpegRuntime.wasm_call0("mbt_wasm_avcodec_version").reinterpret_as_uint()
@@ -789,6 +777,22 @@ pub fn CodecContext::flush_buffers(
 
 ///|
 /// Owning packet buffer on JS (supports full in-memory data round-trips).
+extern "js" fn js_packet_bytes_clone(b : Bytes) -> Bytes =
+  #| (b) => b.slice()
+
+///|
+extern "js" fn js_pkt_call1_opt(name : String, a0 : Int32) -> Int32 =
+  #| (name, a0) => {
+  #|   const b = globalThis.__mbt_ffmpeg_wasm;
+  #|   if (!b || !b.ready) return -1;
+  #|   try {
+  #|     if (typeof b.call1 === "function") return b.call1(name, a0 | 0) | 0;
+  #|     if (typeof b.call === "function") return b.call(name, a0 | 0) | 0;
+  #|   } catch (_) {}
+  #|   return -1;
+  #| }
+
+///|
 pub struct Packet {
   priv mut closed : Bool
   priv mut buf : Bytes
@@ -797,6 +801,12 @@ pub struct Packet {
   priv mut duration : Int64
   priv mut stream_index : Int32
   priv mut flags : Int32
+  priv mut wasm_handle : Int32
+  priv mut wasm_gen : Int
+  priv mut wasm_dirty : Bool
+  priv mut wasm_size : Int32
+  priv mut js_data_dirty : Bool
+  priv mut js_meta_dirty : Bool
 }
 
 ///|
@@ -810,7 +820,63 @@ pub fn Packet::new() -> Packet raise @FfmpegRuntime.FFmpegError {
     duration: 0L,
     stream_index: 0,
     flags: 0,
+    wasm_handle: 0,
+    wasm_gen: 0,
+    wasm_dirty: false,
+    wasm_size: 0,
+    js_data_dirty: false,
+    js_meta_dirty: false,
   }
+}
+
+///|
+fn Packet::has_live_wasm(self : Packet) -> Bool {
+  if self.wasm_handle <= 0 {
+    return false
+  }
+  let gen = @FfmpegRuntime.wasm_generation()
+  if gen == 0 || gen != self.wasm_gen {
+    self.wasm_handle = 0
+    self.wasm_gen = 0
+    self.wasm_dirty = false
+    self.wasm_size = 0
+    self.js_data_dirty = false
+    self.js_meta_dirty = false
+    return false
+  }
+  true
+}
+
+///|
+fn Packet::release_wasm(self : Packet) -> Unit {
+  if self.has_live_wasm() {
+    wasm_close_slot("mbt_wasm_packet_close", self.wasm_handle)
+  }
+  self.wasm_handle = 0
+  self.wasm_gen = 0
+  self.wasm_dirty = false
+  self.wasm_size = 0
+  self.js_data_dirty = false
+  self.js_meta_dirty = false
+}
+
+///|
+fn Packet::wasm_materialize(self : Packet) -> Unit {
+  if !self.wasm_dirty || !self.has_live_wasm() {
+    return
+  }
+  let h = self.wasm_handle
+  let n = @FfmpegRuntime.wasm_call1("mbt_wasm_packet_copy_data", h)
+  if n > 0 {
+    let ptr = @FfmpegRuntime.wasm_call0("mbt_wasm_last_blob_ptr")
+    let len = @FfmpegRuntime.wasm_call0("mbt_wasm_last_blob_len")
+    self.buf = @FfmpegRuntime.wasm_read_bytes(ptr, len)
+    ignore(@FfmpegRuntime.wasm_call0("mbt_wasm_last_blob_free"))
+  } else {
+    self.buf = Bytes::make(0, b'\x00')
+  }
+  self.wasm_size = self.buf.length()
+  self.wasm_dirty = false
 }
 
 ///|
@@ -832,6 +898,7 @@ pub fn Packet::is_closed(self : Packet) -> Bool {
 ///|
 pub fn Packet::unref(self : Packet) -> Unit {
   if !self.closed {
+    self.release_wasm()
     self.buf = Bytes::make(0, b'\x00')
     self.pts = AV_NOPTS_VALUE
     self.dts = AV_NOPTS_VALUE
@@ -846,6 +913,9 @@ pub fn Packet::data(self : Packet) -> Bytes {
   if self.closed {
     Bytes::make(0, b'\x00')
   } else {
+    if self.wasm_dirty {
+      self.wasm_materialize()
+    }
     self.buf
   }
 }
@@ -854,6 +924,13 @@ pub fn Packet::data(self : Packet) -> Bytes {
 pub fn Packet::size(self : Packet) -> Int32 {
   if self.closed {
     0
+  } else if self.wasm_dirty && self.has_live_wasm() {
+    if self.wasm_size >= 0 {
+      self.wasm_size
+    } else {
+      self.wasm_materialize()
+      self.buf.length()
+    }
   } else {
     self.buf.length()
   }
@@ -920,6 +997,9 @@ pub fn Packet::set_pts(
 ) -> Unit raise @FfmpegRuntime.FFmpegError {
   require_packet_open(self)
   self.pts = v
+  if self.has_live_wasm() {
+    self.js_meta_dirty = true
+  }
 }
 
 ///|
@@ -929,6 +1009,9 @@ pub fn Packet::set_dts(
 ) -> Unit raise @FfmpegRuntime.FFmpegError {
   require_packet_open(self)
   self.dts = v
+  if self.has_live_wasm() {
+    self.js_meta_dirty = true
+  }
 }
 
 ///|
@@ -938,6 +1021,9 @@ pub fn Packet::set_duration(
 ) -> Unit raise @FfmpegRuntime.FFmpegError {
   require_packet_open(self)
   self.duration = v
+  if self.has_live_wasm() {
+    self.js_meta_dirty = true
+  }
 }
 
 ///|
@@ -947,6 +1033,9 @@ pub fn Packet::set_stream_index(
 ) -> Unit raise @FfmpegRuntime.FFmpegError {
   require_packet_open(self)
   self.stream_index = v
+  if self.has_live_wasm() {
+    self.js_meta_dirty = true
+  }
 }
 
 ///|
@@ -956,6 +1045,9 @@ pub fn Packet::set_flags(
 ) -> Unit raise @FfmpegRuntime.FFmpegError {
   require_packet_open(self)
   self.flags = v
+  if self.has_live_wasm() {
+    self.js_meta_dirty = true
+  }
 }
 
 ///|
@@ -975,6 +1067,9 @@ pub fn Packet::rescale_ts(
     self.dts = src_tb.rescale(self.dts, dst_tb)
   }
   self.duration = src_tb.rescale(self.duration, dst_tb)
+  if self.has_live_wasm() {
+    self.js_meta_dirty = true
+  }
 }
 
 ///|
@@ -983,7 +1078,112 @@ pub fn Packet::set_data(
   data : Bytes,
 ) -> Unit raise @FfmpegRuntime.FFmpegError {
   require_packet_open(self)
-  self.buf = Bytes::from_iter(data.iter())
+  self.buf = js_packet_bytes_clone(data)
+  self.wasm_dirty = false
+  self.wasm_size = self.buf.length()
+  if self.has_live_wasm() {
+    self.js_data_dirty = true
+  }
+}
+
+///|
+fn wasm_sync_packet_meta(h : Int32, pkt : Packet) -> Unit {
+  ignore(
+    @FfmpegRuntime.wasm_call2(
+      "mbt_wasm_packet_set_stream_index",
+      h,
+      pkt.stream_index,
+    ),
+  )
+  ignore(@FfmpegRuntime.wasm_call2("mbt_wasm_packet_set_flags", h, pkt.flags))
+  ignore(
+    @FfmpegRuntime.wasm_call3(
+      "mbt_wasm_packet_set_pts",
+      h,
+      js_i64_lo(pkt.pts),
+      js_i64_hi(pkt.pts),
+    ),
+  )
+  ignore(
+    @FfmpegRuntime.wasm_call3(
+      "mbt_wasm_packet_set_dts",
+      h,
+      js_i64_lo(pkt.dts),
+      js_i64_hi(pkt.dts),
+    ),
+  )
+}
+
+///|
+/// Adopt a Wasm AVPacket handle into a fresh JS Packet with metadata synced
+/// and payload kept lazily in Wasm (zero payload download until data() is called).
+pub fn Packet::wasm_adopt(
+  handle : Int32,
+) -> Packet raise @FfmpegRuntime.FFmpegError {
+  let pkt = Packet::new()
+  let sz = js_pkt_call1_opt("mbt_wasm_packet_size", handle)
+  pkt.stream_index = @FfmpegRuntime.wasm_call1(
+    "mbt_wasm_packet_stream_index",
+    handle,
+  )
+  pkt.flags = @FfmpegRuntime.wasm_call1("mbt_wasm_packet_flags", handle)
+  ignore(@FfmpegRuntime.wasm_call1("mbt_wasm_packet_pts", handle))
+  pkt.pts = wasm_last_i64()
+  ignore(@FfmpegRuntime.wasm_call1("mbt_wasm_packet_dts", handle))
+  pkt.dts = wasm_last_i64()
+  pkt.wasm_handle = handle
+  pkt.wasm_gen = @FfmpegRuntime.wasm_generation()
+  pkt.wasm_dirty = true
+  pkt.wasm_size = if sz >= 0 { sz } else { -1 }
+  pkt.js_data_dirty = false
+  pkt.js_meta_dirty = false
+  pkt
+}
+
+///|
+/// Borrow a live Wasm AVPacket handle for self without closing it on return.
+/// If self already has a resident handle, syncs only dirty metadata/data (zero
+/// payload upload when untouched or only metadata changed). Otherwise uploads
+/// once and attaches the handle to self (released on close()/unref()).
+pub fn Packet::wasm_borrow_handle(
+  self : Packet,
+) -> (Int32, Bool) raise @FfmpegRuntime.FFmpegError {
+  require_packet_open(self)
+  if self.has_live_wasm() {
+    let h = self.wasm_handle
+    if self.js_data_dirty {
+      let data = self.buf
+      let ptr = if data.length() == 0 {
+        0
+      } else {
+        @FfmpegRuntime.wasm_scratch_write(data)
+      }
+      if data.length() > 0 && ptr == 0 {
+        @FfmpegRuntime.check(@FfmpegRuntime.averror_enomem())
+      }
+      let rc = @FfmpegRuntime.wasm_call3(
+        "mbt_wasm_packet_set_data",
+        h,
+        ptr,
+        data.length(),
+      )
+      @FfmpegRuntime.wasm_scratch_release(ptr)
+      if rc < 0 {
+        @FfmpegRuntime.check(rc)
+      }
+      self.js_data_dirty = false
+      self.js_meta_dirty = true
+    }
+    if self.js_meta_dirty {
+      wasm_sync_packet_meta(h, self)
+      self.js_meta_dirty = false
+    }
+    return (h, false)
+  }
+  let h = wasm_check_handle(@FfmpegRuntime.wasm_call0("mbt_wasm_packet_new"))
+  errdefer wasm_close_slot("mbt_wasm_packet_close", h)
+  wasm_fill_packet(h, self)
+  (h, true)
 }
 
 ///|
@@ -1049,51 +1249,6 @@ fn wasm_fill_packet(h : Int32, pkt : Packet) -> Unit raise @FfmpegRuntime.FFmpeg
 }
 
 ///|
-fn wasm_upload_packet(pkt : Packet) -> Int32 raise @FfmpegRuntime.FFmpegError {
-  let h = wasm_check_handle(@FfmpegRuntime.wasm_call0("mbt_wasm_packet_new"))
-  errdefer wasm_close_slot("mbt_wasm_packet_close", h)
-  wasm_fill_packet(h, pkt)
-  h
-}
-
-///|
-fn wasm_download_packet(h : Int32) -> Packet raise @FfmpegRuntime.FFmpegError {
-  let pkt = Packet::new()
-  let n = @FfmpegRuntime.wasm_call1("mbt_wasm_packet_copy_data", h)
-  if n < 0 {
-    wasm_close_slot("mbt_wasm_packet_close", h)
-    @FfmpegRuntime.check(n)
-  }
-  if n > 0 {
-    pkt.set_data(wasm_take_blob(n))
-  }
-  pkt.set_stream_index(
-    @FfmpegRuntime.wasm_call1("mbt_wasm_packet_stream_index", h),
-  )
-  pkt.set_flags(@FfmpegRuntime.wasm_call1("mbt_wasm_packet_flags", h))
-  ignore(@FfmpegRuntime.wasm_call1("mbt_wasm_packet_pts", h))
-  pkt.set_pts(wasm_last_i64())
-  ignore(@FfmpegRuntime.wasm_call1("mbt_wasm_packet_dts", h))
-  pkt.set_dts(wasm_last_i64())
-  wasm_close_slot("mbt_wasm_packet_close", h)
-  pkt
-}
-
-///|
-fn wasm_upload_frame(
-  frame : @AvUtil.Frame,
-) -> Int32 raise @FfmpegRuntime.FFmpegError {
-  @AvUtil.wasm_upload_frame(frame)
-}
-
-///|
-fn wasm_download_frame(
-  h : Int32,
-) -> @AvUtil.Frame raise @FfmpegRuntime.FFmpegError {
-  @AvUtil.wasm_download_frame(h)
-}
-
-///|
 fn wasm_map_receive(rc : Int32) -> Int32 raise @FfmpegRuntime.FFmpegError {
   if rc >= 0 {
     1
@@ -1132,20 +1287,15 @@ pub fn CodecContext::send_packet(
           ),
         )
       Some(p) => {
-        if p.is_closed() {
-          @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
-        }
-        if !wasm_live_handle(self.scratch_pkt) {
-          self.scratch_pkt = wasm_check_handle(
-            @FfmpegRuntime.wasm_call0("mbt_wasm_packet_new"),
-          )
-        }
-        wasm_fill_packet(self.scratch_pkt, p)
+        let (ph, ph_temp) = p.wasm_borrow_handle()
         let rc = @FfmpegRuntime.wasm_call2(
           "mbt_wasm_avcodec_send_packet",
           self.handle,
-          self.scratch_pkt,
+          ph,
         )
+        if ph_temp {
+          wasm_close_slot("mbt_wasm_packet_close", ph)
+        }
         @FfmpegRuntime.check(rc)
       }
     }
@@ -1196,7 +1346,7 @@ pub fn CodecContext::receive_frame_outcome(
     match wasm_map_receive(rc) {
       1 => {
         let fh = @FfmpegRuntime.wasm_call0("mbt_wasm_last_handle")
-        ReceiveOutcome::Frame(wasm_download_frame(fh))
+        ReceiveOutcome::Frame(@AvUtil.wasm_adopt_frame(fh))
       }
       -1 => ReceiveOutcome::Eof
       _ => ReceiveOutcome::Eagain
@@ -1271,16 +1421,15 @@ pub fn CodecContext::send_frame(
           ),
         )
       Some(f) => {
-        if f.is_closed() {
-          @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
-        }
-        let fh = wasm_upload_frame(f)
+        let (fh, fh_temp) = @AvUtil.wasm_borrow_frame(f)
         let rc = @FfmpegRuntime.wasm_call2(
           "mbt_wasm_avcodec_send_frame",
           self.handle,
           fh,
         )
-        wasm_close_slot("mbt_wasm_frame_close", fh)
+        if fh_temp {
+          wasm_close_slot("mbt_wasm_frame_close", fh)
+        }
         @FfmpegRuntime.check(rc)
       }
     }
@@ -1330,7 +1479,7 @@ pub fn CodecContext::receive_packet_outcome(
     match wasm_map_receive(rc) {
       1 => {
         let ph = @FfmpegRuntime.wasm_call0("mbt_wasm_last_handle")
-        ReceivePacketOutcome::Packet(wasm_download_packet(ph))
+        ReceivePacketOutcome::Packet(Packet::wasm_adopt(ph))
       }
       -1 => ReceivePacketOutcome::Eof
       _ => ReceivePacketOutcome::Eagain
@@ -1710,13 +1859,15 @@ pub fn BitstreamFilter::send_packet(
   if !wasm_live_handle(self.handle) {
     @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
   }
-  let ph = wasm_upload_packet(pkt)
+  let (ph, ph_temp) = pkt.wasm_borrow_handle()
   let rc = @FfmpegRuntime.wasm_call2(
     "mbt_wasm_bsf_send_packet",
     self.handle,
     ph,
   )
-  wasm_close_slot("mbt_wasm_packet_close", ph)
+  if ph_temp {
+    wasm_close_slot("mbt_wasm_packet_close", ph)
+  }
   @FfmpegRuntime.check(rc)
 }
 
@@ -1740,7 +1891,7 @@ pub fn BitstreamFilter::receive_packet(
   }
   @FfmpegRuntime.check(rc)
   let ph = @FfmpegRuntime.wasm_call0("mbt_wasm_last_handle")
-  ReceivePacketOutcome::Packet(wasm_download_packet(ph))
+  ReceivePacketOutcome::Packet(Packet::wasm_adopt(ph))
 }
 
 ///|

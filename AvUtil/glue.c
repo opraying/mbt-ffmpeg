@@ -38,6 +38,7 @@
 #include <libavutil/dict.h>
 #include <libavutil/error.h>
 #include <libavutil/frame.h>
+#include <libavutil/pixdesc.h>
 #include <libavutil/hwcontext.h>
 #include <libavutil/log.h>
 #include <libavutil/pixfmt.h>
@@ -393,6 +394,58 @@ moonbit_bytes_t mbt_avutil_frame_plane_bytes(moonbit_value_t obj, int32_t index,
 int32_t mbt_avutil_frame_last_plane_ok(moonbit_value_t obj) {
   mbt_avutil_frame_t *h = (mbt_avutil_frame_t *)obj;
   return h != NULL ? h->last_plane_ok : 0;
+}
+
+static int32_t mbt_avutil_compute_plane_size(const AVFrame *frame,
+                                             int32_t index) {
+  if (frame == NULL || index < 0 || index >= AV_NUM_DATA_POINTERS ||
+      frame->data[index] == NULL) {
+    return AVERROR(EINVAL);
+  }
+  int ls = frame->linesize[index];
+  if (ls <= 0) {
+    return AVERROR(EINVAL);
+  }
+  int32_t n;
+  if (frame->nb_samples > 0 || frame->height <= 0) {
+    n = (int32_t)ls;
+  } else {
+    int h = frame->height;
+    const AVPixFmtDescriptor *desc =
+        av_pix_fmt_desc_get((enum AVPixelFormat)frame->format);
+    if (desc != NULL && index > 0) {
+      h = AV_CEIL_RSHIFT(frame->height, desc->log2_chroma_h);
+    }
+    if (h <= 0) {
+      return AVERROR(EINVAL);
+    }
+    n = (int32_t)(ls * h);
+  }
+  if (frame->buf[index] != NULL && (size_t)n > (size_t)frame->buf[index]->size) {
+    n = (int32_t)frame->buf[index]->size;
+  }
+  return n;
+}
+
+int32_t mbt_avutil_frame_plane_size(moonbit_value_t obj, int32_t index) {
+  AVFrame *frame = mbt_avutil_unwrap_frame(obj);
+  return mbt_avutil_compute_plane_size(frame, index);
+}
+
+int32_t mbt_avutil_frame_read_plane_into(moonbit_value_t obj, int32_t index,
+                                         uint8_t *dst, int32_t dst_len) {
+  AVFrame *frame = mbt_avutil_unwrap_frame(obj);
+  int32_t n = mbt_avutil_compute_plane_size(frame, index);
+  if (n < 0) {
+    return n;
+  }
+  if (dst == NULL || dst_len < n) {
+    return AVERROR(EINVAL);
+  }
+  if (n > 0) {
+    memcpy(dst, frame->data[index], (size_t)n);
+  }
+  return n;
 }
 
 int32_t mbt_avutil_frame_copy_plane_from(moonbit_value_t obj, int32_t index,

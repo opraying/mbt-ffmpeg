@@ -118,6 +118,19 @@ fn ensure_dst_buffer(
 }
 
 ///|
+fn ensure_dst_meta(target : SwsContext, dst : @AvUtil.Frame) -> Unit {
+  if dst.width() != target.dst_w {
+    dst.set_width(target.dst_w)
+  }
+  if dst.height() != target.dst_h {
+    dst.set_height(target.dst_h)
+  }
+  if dst.format() != target.dst_format {
+    dst.set_format(target.dst_format)
+  }
+}
+
+///|
 fn scale_via_wasm(
   target : SwsContext,
   src : @AvUtil.Frame,
@@ -126,25 +139,30 @@ fn scale_via_wasm(
   if !src.has_plane(0) {
     @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
   }
-  ensure_dst_buffer(target, dst)
-  let src_h = @AvUtil.wasm_upload_frame(src)
-  errdefer @AvUtil.wasm_frame_close(src_h)
-  let dst_h = @AvUtil.wasm_prepare_frame_shell(dst)
-  errdefer @AvUtil.wasm_frame_close(dst_h)
+  ensure_dst_meta(target, dst)
+  let (src_h, src_temp) = @AvUtil.wasm_borrow_frame(src)
+  errdefer {
+    if src_temp {
+      @AvUtil.wasm_frame_close(src_h)
+    }
+  }
+  let (dst_h, dst_fresh) = @AvUtil.wasm_acquire_dst_frame(dst)
   let rc = @FfmpegRuntime.wasm_call3(
     "mbt_wasm_sws_scale",
     target.handle,
     src_h,
     dst_h,
   )
-  if rc >= 0 {
-    @AvUtil.wasm_download_frame_planes_into(dst_h, dst)
+  if src_temp {
+    @AvUtil.wasm_frame_close(src_h)
   }
-  @AvUtil.wasm_frame_close(src_h)
-  @AvUtil.wasm_frame_close(dst_h)
   if rc < 0 {
+    if dst_fresh {
+      @AvUtil.wasm_frame_close(dst_h)
+    }
     @FfmpegRuntime.check(rc)
   }
+  @AvUtil.wasm_mark_dst_written(dst, dst_h)
 }
 
 ///|
@@ -162,11 +180,16 @@ fn scale_slice_via_wasm(
   if !src.has_plane(0) {
     @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
   }
-  ensure_dst_buffer(target, dst)
-  let src_h = @AvUtil.wasm_upload_frame(src)
-  errdefer @AvUtil.wasm_frame_close(src_h)
-  let dst_h = @AvUtil.wasm_upload_frame(dst)
-  errdefer @AvUtil.wasm_frame_close(dst_h)
+  if !dst.has_plane(0) {
+    ensure_dst_buffer(target, dst)
+  }
+  let (src_h, src_temp) = @AvUtil.wasm_borrow_frame(src)
+  errdefer {
+    if src_temp {
+      @AvUtil.wasm_frame_close(src_h)
+    }
+  }
+  let (dst_h, dst_temp) = @AvUtil.wasm_borrow_frame(dst)
   let rc = @FfmpegRuntime.wasm_call5(
     "mbt_wasm_sws_scale_slice",
     target.handle,
@@ -175,14 +198,16 @@ fn scale_slice_via_wasm(
     src_slice_h,
     dst_h,
   )
-  if rc >= 0 {
-    @AvUtil.wasm_download_frame_planes_into(dst_h, dst)
+  if src_temp {
+    @AvUtil.wasm_frame_close(src_h)
   }
-  @AvUtil.wasm_frame_close(src_h)
-  @AvUtil.wasm_frame_close(dst_h)
   if rc < 0 {
+    if dst_temp {
+      @AvUtil.wasm_frame_close(dst_h)
+    }
     @FfmpegRuntime.check(rc)
   }
+  @AvUtil.wasm_mark_dst_written(dst, dst_h)
 }
 
 ///|

@@ -451,3 +451,115 @@ test "AvUtil: AudioFifo write/peek/read/drain/reset/realloc" {
   fifo.close()
   fifo.close()
 }
+
+
+///|
+test "AvUtil: Frame plane_size and read_plane_into multi-plane YUV420P reuse" {
+  let f1 = @AvUtil.Frame::new()
+  f1.set_width(8)
+  f1.set_height(4)
+  f1.set_format(@AvUtil.PIX_FMT_YUV420P)
+  f1.get_buffer(0)
+
+  let y_size = f1.plane_size(0)
+  let u_size = f1.plane_size(1)
+  let v_size = f1.plane_size(2)
+  assert_eq(y_size, f1.plane_linesize(0) * 4)
+  assert_eq(u_size, f1.plane_linesize(1) * 2)
+  assert_eq(v_size, f1.plane_linesize(2) * 2)
+  assert_true(y_size >= 32)
+  assert_true(u_size >= 8)
+  assert_true(v_size >= 8)
+
+  f1.copy_plane_from(0, Bytes::make(y_size, b'\x5A'))
+  f1.copy_plane_from(1, Bytes::make(u_size, b'\x80'))
+  f1.copy_plane_from(2, Bytes::make(v_size, b'\xC3'))
+
+  // Reuse a single caller-owned FixedArray[Byte] across all 3 planes and a second frame.
+  let buf : FixedArray[Byte] = FixedArray::make(y_size, b'\x00')
+  let n0 = f1.read_plane_into(0, buf)
+  assert_eq(n0, y_size)
+  assert_eq(buf[0], b'\x5A')
+  assert_eq(buf[y_size - 1], b'\x5A')
+
+  let n1 = f1.read_plane_into(1, buf)
+  assert_eq(n1, u_size)
+  assert_eq(buf[0], b'\x80')
+  assert_eq(buf[u_size - 1], b'\x80')
+
+  let n2 = f1.read_plane_into(2, buf)
+  assert_eq(n2, v_size)
+  assert_eq(buf[0], b'\xC3')
+  assert_eq(buf[v_size - 1], b'\xC3')
+
+  // Second frame reusing the exact same buffer.
+  let f2 = @AvUtil.Frame::new()
+  f2.set_width(8)
+  f2.set_height(4)
+  f2.set_format(@AvUtil.PIX_FMT_YUV420P)
+  f2.get_buffer(0)
+  f2.copy_plane_from(0, Bytes::make(y_size, b'\x22'))
+  assert_eq(f2.read_plane_into(0, buf), y_size)
+  assert_eq(buf[0], b'\x22')
+  assert_eq(buf[y_size - 1], b'\x22')
+
+  // Bounds / invalid-plane / closed-frame error checks.
+  let too_small : FixedArray[Byte] = FixedArray::make(y_size - 1, b'\x00')
+  let err_small : @FfmpegRuntime.FFmpegError? = try {
+    let _ = f1.read_plane_into(0, too_small)
+    None
+  } catch {
+    e => Some(e)
+  }
+  match err_small {
+    Some(e) => assert_eq(e.kind(), @FfmpegRuntime.InvalidArg)
+    None => abort("undersized dst must raise InvalidArg")
+  }
+
+  let err_plane3 : @FfmpegRuntime.FFmpegError? = try {
+    let _ = f1.plane_size(3)
+    None
+  } catch {
+    e => Some(e)
+  }
+  match err_plane3 {
+    Some(e) => assert_eq(e.kind(), @FfmpegRuntime.InvalidArg)
+    None => abort("unallocated plane 3 must raise InvalidArg")
+  }
+
+  let err_oob : @FfmpegRuntime.FFmpegError? = try {
+    let _ = f1.plane_size(-1)
+    None
+  } catch {
+    e => Some(e)
+  }
+  match err_oob {
+    Some(e) => assert_eq(e.kind(), @FfmpegRuntime.InvalidArg)
+    None => abort("plane -1 must raise InvalidArg")
+  }
+
+  f1.close()
+  f2.close()
+
+  let err_closed_sz : @FfmpegRuntime.FFmpegError? = try {
+    let _ = f1.plane_size(0)
+    None
+  } catch {
+    e => Some(e)
+  }
+  match err_closed_sz {
+    Some(e) => assert_eq(e.kind(), @FfmpegRuntime.InvalidArg)
+    None => abort("plane_size on closed frame must raise InvalidArg")
+  }
+
+  let err_closed_rd : @FfmpegRuntime.FFmpegError? = try {
+    let _ = f1.read_plane_into(0, buf)
+    None
+  } catch {
+    e => Some(e)
+  }
+  match err_closed_rd {
+    Some(e) => assert_eq(e.kind(), @FfmpegRuntime.InvalidArg)
+    None => abort("read_plane_into on closed frame must raise InvalidArg")
+  }
+}

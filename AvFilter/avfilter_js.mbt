@@ -602,18 +602,10 @@ pub fn FilterGraph::nb_filters(self : FilterGraph) -> Int32 {
 }
 
 ///|
-fn upload_frame(
-  frame : @AvUtil.Frame,
-) -> Int32 raise @FfmpegRuntime.FFmpegError {
-  @AvUtil.wasm_upload_frame(frame)
-}
-
-///|
-fn download_into(
-  handle : Int32,
-  dst : @AvUtil.Frame,
-) -> Unit raise @FfmpegRuntime.FFmpegError {
-  @AvUtil.wasm_download_frame_into(handle, dst)
+fn borrow_frame_or_code(frame : @AvUtil.Frame) -> (Int32, Bool) {
+  @AvUtil.wasm_borrow_frame(frame) catch {
+    e => (e.code(), false)
+  }
 }
 
 ///|
@@ -663,7 +655,7 @@ fn filter_buffersrc_add_frame(
   if !@FfmpegRuntime.is_wasm_ready() || graph.handle <= 0 {
     return @FfmpegRuntime.AVERROR_NOT_INITIALIZED
   }
-  let fh = upload_frame_or_code(frame)
+  let (fh, fh_temp) = borrow_frame_or_code(frame)
   if fh <= 0 {
     return fh
   }
@@ -672,29 +664,27 @@ fn filter_buffersrc_add_frame(
   } else {
     @FfmpegRuntime.wasm_scratch_write(name)
   }
-  let rc = if name.length() > 0 && ptr == 0 {
-    @FfmpegRuntime.averror_enomem()
-  } else {
-    let r = @FfmpegRuntime.wasm_call5(
-      "mbt_wasm_avfilter_buffersrc_add_frame",
-      graph.handle,
-      ptr,
-      name.length(),
-      fh,
-      flags,
-    )
-    @FfmpegRuntime.wasm_scratch_release(ptr)
-    r
+  if name.length() > 0 && ptr == 0 {
+    if fh_temp {
+      close_frame_slot(fh)
+    }
+    return @FfmpegRuntime.averror_enomem()
   }
-  close_frame_slot(fh)
+  // AV_BUFFERSRC_FLAG_KEEP_REF (8) keeps resident handles intact for caller reuse.
+  let call_flags = if fh_temp { flags } else { flags | 8 }
+  let rc = @FfmpegRuntime.wasm_call5(
+    "mbt_wasm_avfilter_buffersrc_add_frame",
+    graph.handle,
+    ptr,
+    name.length(),
+    fh,
+    call_flags,
+  )
+  @FfmpegRuntime.wasm_scratch_release(ptr)
+  if fh_temp {
+    close_frame_slot(fh)
+  }
   rc
-}
-
-///|
-fn upload_frame_or_code(frame : @AvUtil.Frame) -> Int32 {
-  upload_frame(frame) catch {
-    e => e.code()
-  }
 }
 
 ///|
@@ -745,12 +735,10 @@ fn filter_buffersink_get_frame(
     r
   }
   if rc >= 0 {
-    download_into(fh, frame) catch {
-      e => {
-        close_frame_slot(fh)
-        return e.code()
-      }
+    @AvUtil.wasm_adopt_frame_into(fh, frame) catch {
+      e => return e.code()
     }
+    return rc
   }
   close_frame_slot(fh)
   rc
@@ -906,10 +894,9 @@ pub fn prepare_audio_frame(
     js_u64_lo(layout_mask),
     js_u64_hi(layout_mask),
   )
-  errdefer close_frame_slot(id)
-  if rc >= 0 {
-    download_into(id, frame)
+  if rc < 0 {
+    close_frame_slot(id)
+    @FfmpegRuntime.check(rc)
   }
-  close_frame_slot(id)
-  @FfmpegRuntime.check(rc)
+  @AvUtil.wasm_adopt_frame_into(id, frame)
 }

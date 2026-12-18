@@ -256,6 +256,10 @@ pub struct Frame {
   priv mut colorspace : Int32
   priv mut channels : Int32
   priv mut ch_layout_mask : UInt64
+  priv mut wasm_handle : Int32
+  priv mut wasm_gen : Int
+  priv mut wasm_dirty : Bool
+  priv mut js_dirty : Bool
 }
 
 ///|
@@ -301,7 +305,38 @@ pub fn Frame::new() -> Frame raise @FfmpegRuntime.FFmpegError {
     colorspace: 2,
     channels: 0,
     ch_layout_mask: 0UL,
+    wasm_handle: 0,
+    wasm_gen: 0,
+    wasm_dirty: false,
+    js_dirty: false,
   }
+}
+
+///|
+fn Frame::has_live_wasm(self : Frame) -> Bool {
+  if self.wasm_handle <= 0 {
+    return false
+  }
+  let gen = @FfmpegRuntime.wasm_generation()
+  if gen == 0 || gen != self.wasm_gen {
+    self.wasm_handle = 0
+    self.wasm_gen = 0
+    self.wasm_dirty = false
+    self.js_dirty = false
+    return false
+  }
+  true
+}
+
+///|
+fn Frame::release_wasm(self : Frame) -> Unit {
+  if self.has_live_wasm() {
+    wasm_frame_close(self.wasm_handle)
+  }
+  self.wasm_handle = 0
+  self.wasm_gen = 0
+  self.wasm_dirty = false
+  self.js_dirty = false
 }
 
 ///|
@@ -322,6 +357,7 @@ pub fn Frame::unref(self : Frame) -> Unit {
   if self.closed {
     return
   }
+  self.release_wasm()
   self.width = 0
   self.height = 0
   self.format = PIX_FMT_NONE
@@ -345,9 +381,8 @@ pub fn Frame::unref(self : Frame) -> Unit {
 }
 
 ///|
-pub fn Frame::get_buffer(
+fn Frame::alloc_js_planes(
   self : Frame,
-  _align : Int32,
 ) -> Unit raise @FfmpegRuntime.FFmpegError {
   if self.closed {
     @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
@@ -425,6 +460,45 @@ pub fn Frame::get_buffer(
 }
 
 ///|
+pub fn Frame::get_buffer(
+  self : Frame,
+  _align : Int32,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  if self.closed {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  self.release_wasm()
+  self.alloc_js_planes()
+}
+
+///|
+fn Frame::wasm_materialize(
+  self : Frame,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  if !self.wasm_dirty || !self.has_live_wasm() {
+    return
+  }
+  let h = self.wasm_handle
+  if (self.width > 0 && self.height > 0 && self.format != PIX_FMT_NONE) ||
+    self.nb_samples > 0 {
+    self.alloc_js_planes()
+  }
+  wasm_download_frame_planes_raw(h, self)
+  for i in 0..<8 {
+    match self.planes[i] {
+      Some(_) => {
+        let ls = js_wasm_call2_opt("mbt_wasm_frame_plane_linesize", h, i)
+        if ls > 0 {
+          self.linesizes[i] = ls
+        }
+      }
+      None => ()
+    }
+  }
+  self.wasm_dirty = false
+}
+
+///|
 pub fn Frame::ref_from(
   self : Frame,
   src : Frame,
@@ -432,6 +506,10 @@ pub fn Frame::ref_from(
   if self.closed || src.closed {
     @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
   }
+  if src.wasm_dirty {
+    src.wasm_materialize()
+  }
+  self.release_wasm()
   self.width = src.width
   self.height = src.height
   self.format = src.format
@@ -470,6 +548,12 @@ pub fn Frame::make_writable(
 ) -> Unit raise @FfmpegRuntime.FFmpegError {
   if self.closed {
     @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  if self.wasm_dirty {
+    self.wasm_materialize()
+  }
+  if self.has_live_wasm() {
+    self.js_dirty = true
   }
   if !self.writable {
     let next : Array[Bytes?] = Array::make(8, None)
@@ -533,6 +617,9 @@ pub fn Frame::sample_rate(self : Frame) -> Int32 {
 pub fn Frame::set_width(self : Frame, v : Int32) -> Unit {
   if !self.closed {
     self.width = v
+    if self.has_live_wasm() {
+      self.js_dirty = true
+    }
   }
 }
 
@@ -540,6 +627,9 @@ pub fn Frame::set_width(self : Frame, v : Int32) -> Unit {
 pub fn Frame::set_height(self : Frame, v : Int32) -> Unit {
   if !self.closed {
     self.height = v
+    if self.has_live_wasm() {
+      self.js_dirty = true
+    }
   }
 }
 
@@ -547,6 +637,9 @@ pub fn Frame::set_height(self : Frame, v : Int32) -> Unit {
 pub fn Frame::set_format(self : Frame, v : Int32) -> Unit {
   if !self.closed {
     self.format = v
+    if self.has_live_wasm() {
+      self.js_dirty = true
+    }
   }
 }
 
@@ -554,6 +647,9 @@ pub fn Frame::set_format(self : Frame, v : Int32) -> Unit {
 pub fn Frame::set_nb_samples(self : Frame, v : Int32) -> Unit {
   if !self.closed {
     self.nb_samples = v
+    if self.has_live_wasm() {
+      self.js_dirty = true
+    }
   }
 }
 
@@ -561,6 +657,9 @@ pub fn Frame::set_nb_samples(self : Frame, v : Int32) -> Unit {
 pub fn Frame::set_sample_rate(self : Frame, v : Int32) -> Unit {
   if !self.closed {
     self.sample_rate = v
+    if self.has_live_wasm() {
+      self.js_dirty = true
+    }
   }
 }
 
@@ -568,6 +667,19 @@ pub fn Frame::set_sample_rate(self : Frame, v : Int32) -> Unit {
 pub fn Frame::has_plane(self : Frame, index : Int32) -> Bool {
   if self.closed || index < 0 || index >= AV_NUM_DATA_POINTERS {
     return false
+  }
+  if self.wasm_dirty && self.has_live_wasm() {
+    let v = js_wasm_call2_opt_def(
+      "mbt_wasm_frame_has_plane",
+      self.wasm_handle,
+      index,
+      -1,
+    )
+    if v >= 0 {
+      return v != 0
+    }
+    return js_wasm_call2_opt("mbt_wasm_frame_plane_size", self.wasm_handle, index) >
+      0
   }
   self.planes[index.to_int()] is Some(_)
 }
@@ -580,6 +692,11 @@ pub fn Frame::plane_bytes(
 ) -> Bytes? {
   if self.closed || index < 0 || index >= AV_NUM_DATA_POINTERS || length < 0 {
     return None
+  }
+  if self.wasm_dirty && self.has_live_wasm() {
+    self.wasm_materialize() catch {
+      _ => return None
+    }
   }
   match self.planes[index.to_int()] {
     Some(buf) => {
@@ -603,6 +720,9 @@ pub fn Frame::copy_plane_from(
   if self.closed || index < 0 || index >= AV_NUM_DATA_POINTERS {
     @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
   }
+  if self.wasm_dirty && self.has_live_wasm() {
+    self.wasm_materialize()
+  }
   match self.planes[index.to_int()] {
     Some(buf) => {
       if src.length() > buf.length() {
@@ -623,7 +743,109 @@ pub fn Frame::plane_linesize(self : Frame, index : Int32) -> Int32 {
   if self.closed || index < 0 || index >= AV_NUM_DATA_POINTERS {
     return 0
   }
+  if self.wasm_dirty && self.has_live_wasm() {
+    let ls = js_wasm_call2_opt(
+      "mbt_wasm_frame_plane_linesize",
+      self.wasm_handle,
+      index,
+    )
+    if ls != 0 {
+      return ls
+    }
+    self.wasm_materialize() catch {
+      _ => return 0
+    }
+  }
   self.linesizes[index.to_int()]
+}
+
+///|
+/// Return the exact byte length of plane without allocating a Bytes.
+/// Raises FFmpegError(InvalidArg) if the frame is closed, plane is out of
+/// range, or the plane has no allocated data buffer.
+pub fn Frame::plane_size(
+  self : Frame,
+  plane : Int,
+) -> Int raise @FfmpegRuntime.FFmpegError {
+  if self.closed || plane < 0 || plane >= AV_NUM_DATA_POINTERS {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  if self.wasm_dirty && self.has_live_wasm() {
+    let n = @FfmpegRuntime.wasm_call2(
+      "mbt_wasm_frame_plane_size",
+      self.wasm_handle,
+      plane,
+    )
+    if n <= 0 {
+      @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+    }
+    return n
+  }
+  match self.planes[plane] {
+    Some(buf) => buf.length()
+    None => {
+      @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+      0
+    }
+  }
+}
+
+///|
+/// Copy plane bytes directly into caller-provided dst with bounds checking,
+/// returning the number of bytes written (zero heap allocation).
+/// When the frame is Wasm-resident, reads straight from Wasm linear memory
+/// without materializing JS plane buffers.
+pub fn Frame::read_plane_into(
+  self : Frame,
+  plane : Int,
+  dst : FixedArray[Byte],
+) -> Int raise @FfmpegRuntime.FFmpegError {
+  if self.closed || plane < 0 || plane >= AV_NUM_DATA_POINTERS {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  if self.wasm_dirty && self.has_live_wasm() {
+    let n = @FfmpegRuntime.wasm_call2(
+      "mbt_wasm_frame_plane_size",
+      self.wasm_handle,
+      plane,
+    )
+    if n <= 0 || dst.length() < n {
+      @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+    }
+    let ptr = @FfmpegRuntime.wasm_scratch_alloc(n)
+    if ptr == 0 {
+      @FfmpegRuntime.check(@FfmpegRuntime.averror_enomem())
+    }
+    let copied = @FfmpegRuntime.wasm_call4(
+      "mbt_wasm_frame_copy_plane_to",
+      self.wasm_handle,
+      plane,
+      ptr,
+      n,
+    )
+    if copied < 0 {
+      @FfmpegRuntime.wasm_scratch_release(ptr)
+      @FfmpegRuntime.check(copied)
+    }
+    let take = if copied > 0 { copied } else { n }
+    @FfmpegRuntime.wasm_read_bytes_into_fixed(ptr, take, dst)
+    @FfmpegRuntime.wasm_scratch_release(ptr)
+    return take
+  }
+  match self.planes[plane] {
+    None => {
+      @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+      0
+    }
+    Some(buf) => {
+      let n = buf.length()
+      if dst.length() < n {
+        @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+      }
+      js_bytes_copy_into_fixed(dst, buf)
+      n
+    }
+  }
 }
 
 ///|
@@ -873,6 +1095,9 @@ pub fn Frame::set_channels(self : Frame, v : Int32) -> Unit {
   if !self.closed {
     self.channels = v
     self.ch_layout_mask = ChannelLayout::default_for(v).to_mask()
+    if self.has_live_wasm() {
+      self.js_dirty = true
+    }
   }
 }
 
@@ -902,6 +1127,9 @@ pub fn Frame::clone(self : Frame) -> Frame raise @FfmpegRuntime.FFmpegError {
   if self.closed {
     @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
   }
+  if self.wasm_dirty {
+    self.wasm_materialize()
+  }
   {
     closed: false,
     width: self.width,
@@ -924,6 +1152,10 @@ pub fn Frame::clone(self : Frame) -> Frame raise @FfmpegRuntime.FFmpegError {
     colorspace: self.colorspace,
     channels: self.channels,
     ch_layout_mask: self.ch_layout_mask,
+    wasm_handle: 0,
+    wasm_gen: 0,
+    wasm_dirty: false,
+    js_dirty: false,
   }
 }
 
@@ -1301,6 +1533,13 @@ extern "js" fn js_bytes_copy_into(dst : Bytes, src : Bytes) -> Unit =
   #| (dst, src) => { dst.set(src, 0); }
 
 ///|
+extern "js" fn js_bytes_copy_into_fixed(
+  dst : FixedArray[Byte],
+  src : Bytes,
+) -> Unit =
+  #| (dst, src) => { dst.set(src, 0); }
+
+///|
 extern "js" fn js_bytes_concat(a : Bytes, b : Bytes) -> Bytes =
   #| (a, b) => {
   #|   const out = new Uint8Array(a.length + b.length);
@@ -1331,6 +1570,23 @@ extern "js" fn js_wasm_call2_opt(name : String, a0 : Int32, a1 : Int32) -> Int32
   #|     if (typeof b.call === "function") return b.call(name, a0 | 0, a1 | 0) | 0;
   #|   } catch (_) {}
   #|   return 0;
+  #| }
+
+///|
+extern "js" fn js_wasm_call2_opt_def(
+  name : String,
+  a0 : Int32,
+  a1 : Int32,
+  def : Int32,
+) -> Int32 =
+  #| (name, a0, a1, def) => {
+  #|   const b = globalThis.__mbt_ffmpeg_wasm;
+  #|   if (!b || !b.ready) return def | 0;
+  #|   try {
+  #|     if (typeof b.call2 === "function") return b.call2(name, a0 | 0, a1 | 0) | 0;
+  #|     if (typeof b.call === "function") return b.call(name, a0 | 0, a1 | 0) | 0;
+  #|   } catch (_) {}
+  #|   return def | 0;
   #| }
 
 ///|
@@ -1439,16 +1695,10 @@ pub fn wasm_upload_frame(
 }
 
 ///|
-/// Download only plane payloads from a Wasm AVFrame slot into an already-buffered
-/// JS Frame using the bridge's reusable scratch buffer (zero JS allocs per plane).
-pub fn wasm_download_frame_planes_into(
+fn wasm_download_frame_planes_raw(
   handle : Int32,
   dst : Frame,
 ) -> Unit raise @FfmpegRuntime.FFmpegError {
-  if dst.closed {
-    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
-  }
-  dst.make_writable()
   for i in 0..<8 {
     match dst.planes[i] {
       None => ()
@@ -1515,6 +1765,20 @@ pub fn wasm_download_frame_into(
 }
 
 ///|
+/// Download only plane payloads from a Wasm AVFrame slot into an already-buffered
+/// JS Frame using the bridge's reusable scratch buffer (zero JS allocs per plane).
+pub fn wasm_download_frame_planes_into(
+  handle : Int32,
+  dst : Frame,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  if dst.closed {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  dst.make_writable()
+  wasm_download_frame_planes_raw(handle, dst)
+}
+
+///|
 /// Download a Wasm AVFrame slot into a fresh JS Frame and close the slot.
 pub fn wasm_download_frame(
   handle : Int32,
@@ -1523,5 +1787,116 @@ pub fn wasm_download_frame(
   errdefer wasm_frame_close(handle)
   wasm_download_frame_into(handle, frame)
   wasm_frame_close(handle)
+  frame
+}
+
+///|
+/// Borrow a live Wasm AVFrame handle for frame without closing it on return.
+/// If frame already has a clean resident Wasm handle, returns it immediately
+/// with zero copies and zero slot allocations. Otherwise uploads frame once
+/// and attaches the handle to frame (released on frame.close()/unref()).
+pub fn wasm_borrow_frame(
+  frame : Frame,
+) -> (Int32, Bool) raise @FfmpegRuntime.FFmpegError {
+  if frame.closed {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  if frame.has_live_wasm() {
+    if !frame.js_dirty {
+      return (frame.wasm_handle, false)
+    }
+    if frame.wasm_dirty {
+      frame.wasm_materialize()
+    }
+    frame.release_wasm()
+    let h = wasm_upload_frame(frame)
+    frame.wasm_handle = h
+    frame.wasm_gen = @FfmpegRuntime.wasm_generation()
+    frame.wasm_dirty = false
+    frame.js_dirty = false
+    return (h, false)
+  }
+  (wasm_upload_frame(frame), true)
+}
+
+///|
+/// Acquire a Wasm AVFrame handle suitable as a destination frame (e.g. SwScale
+/// dst). Reuses dst resident handle if clean; otherwise allocates a shell
+/// (returned with fresh = true). Pair with wasm_mark_dst_written on success
+/// or wasm_frame_close on failure when fresh is true.
+pub fn wasm_acquire_dst_frame(
+  dst : Frame,
+) -> (Int32, Bool) raise @FfmpegRuntime.FFmpegError {
+  if dst.closed {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  if dst.has_live_wasm() && !dst.js_dirty {
+    return (dst.wasm_handle, false)
+  }
+  let h = wasm_prepare_frame_shell(dst)
+  (h, true)
+}
+
+///|
+/// Mark dst as owning handle after a Wasm stage wrote into handle.
+/// Marks planes as wasm_dirty so downstream Wasm stages consume handle
+/// directly with zero plane downloads.
+pub fn wasm_mark_dst_written(dst : Frame, handle : Int32) -> Unit {
+  if dst.wasm_handle != handle {
+    dst.release_wasm()
+  }
+  dst.wasm_handle = handle
+  dst.wasm_gen = @FfmpegRuntime.wasm_generation()
+  dst.wasm_dirty = true
+  dst.js_dirty = false
+  dst.planes = empty_planes()
+  dst.linesizes = empty_linesizes()
+}
+
+///|
+/// Attach an existing Wasm AVFrame slot to dst with metadata synced and
+/// planes kept lazily in Wasm (wasm_dirty = true, zero plane byte downloads).
+pub fn wasm_adopt_frame_into(
+  handle : Int32,
+  dst : Frame,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  if dst.closed {
+    wasm_frame_close(handle)
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  let w = js_wasm_call1_opt("mbt_wasm_frame_width", handle)
+  let ht = js_wasm_call1_opt("mbt_wasm_frame_height", handle)
+  let fmt = @FfmpegRuntime.wasm_call1("mbt_wasm_frame_format", handle)
+  let ns = @FfmpegRuntime.wasm_call1("mbt_wasm_frame_nb_samples", handle)
+  let sr = @FfmpegRuntime.wasm_call1("mbt_wasm_frame_sample_rate", handle)
+  let ch = js_wasm_call1_opt("mbt_wasm_frame_channels", handle)
+  if dst.wasm_handle != handle {
+    dst.release_wasm()
+  }
+  dst.width = w
+  dst.height = ht
+  dst.format = fmt
+  dst.nb_samples = ns
+  dst.sample_rate = sr
+  if ch > 0 {
+    dst.channels = ch
+  }
+  dst.wasm_handle = handle
+  dst.wasm_gen = @FfmpegRuntime.wasm_generation()
+  dst.wasm_dirty = true
+  dst.js_dirty = false
+  dst.planes = empty_planes()
+  dst.linesizes = empty_linesizes()
+}
+
+///|
+/// Wrap a Wasm AVFrame slot in a fresh JS Frame without downloading plane bytes.
+/// The handle stays resident until frame.close() / frame.unref().
+pub fn wasm_adopt_frame(
+  handle : Int32,
+) -> Frame raise @FfmpegRuntime.FFmpegError {
+  let frame = Frame::new()
+  errdefer wasm_frame_close(handle)
+  wasm_adopt_frame_into(handle, frame)
   frame
 }

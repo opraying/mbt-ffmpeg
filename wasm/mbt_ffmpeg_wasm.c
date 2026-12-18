@@ -3452,3 +3452,15 @@ void mbt_wasm_handles_reset(void) {
   g_str[0] = '\0';
   mbt_blob_clear();
 }
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_handles_live(void) {
+  int32_t i;
+  int32_t count = 0;
+  for (i = 1; i < g_cap; i++) {
+    if (g_slots[i].kind != MBT_KIND_NONE) {
+      count++;
+    }
+  }
+  return count;
+}

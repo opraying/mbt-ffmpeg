@@ -292,3 +292,126 @@ test "AvUtil (js): HwDeviceContext mock iterate and name round-trip" {
   let leaks = js_finish_avutil_mock()
   assert_eq(leaks, 0)
 }
+
+
+///|
+extern "js" fn js_install_resident_frame_mock() -> Int32 =
+  #| () => {
+  #|   const mem = new Uint8Array(65536);
+  #|   let bump = 64;
+  #|   const slots = new Map();
+  #|   let nextH = 1;
+  #|   let copyToCalls = 0;
+  #|   let copyFromCalls = 0;
+  #|   const alloc = (n) => { const p = bump; bump += (n | 0) + 16; return p; };
+  #|   const plane0 = new Uint8Array(16).fill(0x77);
+  #|   const plane1 = new Uint8Array(4).fill(0x33);
+  #|   const plane2 = new Uint8Array(4).fill(0x99);
+  #|   const id = nextH++;
+  #|   slots.set(id, { w: 4, h: 4, fmt: 0, planes: [plane0, plane1, plane2], linesizes: [4, 2, 2] });
+  #|   const call = (name, ...a) => {
+  #|     switch (name) {
+  #|       case "mbt_wasm_frame_close": slots.delete(a[0] | 0); return 0;
+  #|       case "mbt_wasm_frame_width": return (slots.get(a[0] | 0) || { w: 0 }).w;
+  #|       case "mbt_wasm_frame_height": return (slots.get(a[0] | 0) || { h: 0 }).h;
+  #|       case "mbt_wasm_frame_format": return (slots.get(a[0] | 0) || { fmt: -1 }).fmt;
+  #|       case "mbt_wasm_frame_nb_samples": return 0;
+  #|       case "mbt_wasm_frame_sample_rate": return 0;
+  #|       case "mbt_wasm_frame_channels": return 0;
+  #|       case "mbt_wasm_frame_has_plane": {
+  #|         const f = slots.get(a[0] | 0); return f && f.planes[a[1] | 0] ? 1 : 0;
+  #|       }
+  #|       case "mbt_wasm_frame_plane_linesize": {
+  #|         const f = slots.get(a[0] | 0); return f ? (f.linesizes[a[1] | 0] || 0) : 0;
+  #|       }
+  #|       case "mbt_wasm_frame_plane_size": {
+  #|         const f = slots.get(a[0] | 0); return f && f.planes[a[1] | 0] ? f.planes[a[1] | 0].length : 0;
+  #|       }
+  #|       case "mbt_wasm_frame_copy_plane_to": {
+  #|         copyToCalls++;
+  #|         const f = slots.get(a[0] | 0);
+  #|         const pl = f && f.planes[a[1] | 0];
+  #|         if (!pl) return -22;
+  #|         const n = Math.min(a[3] | 0, pl.length);
+  #|         mem.set(pl.subarray(0, n), a[2] | 0);
+  #|         return n;
+  #|       }
+  #|       case "mbt_wasm_frame_copy_plane_from": {
+  #|         copyFromCalls++;
+  #|         return 0;
+  #|       }
+  #|       case "mbt_wasm_handles_live": return slots.size;
+  #|       default: return 0;
+  #|     }
+  #|   };
+  #|   globalThis.__mbt_ffmpeg_wasm = {
+  #|     ready: true,
+  #|     scratchAlloc: (n) => alloc(n),
+  #|     readBytesInto: (ptr, len, dst) => dst.set(mem.subarray(ptr, ptr + len), 0),
+  #|     readBytes: (ptr, len) => mem.slice(ptr, ptr + len),
+  #|     call,
+  #|     call0: (n) => call(n),
+  #|     call1: (n, a0) => call(n, a0),
+  #|     call2: (n, a0, a1) => call(n, a0, a1),
+  #|     call4: (n, a0, a1, a2, a3) => call(n, a0, a1, a2, a3),
+  #|     handlesLive: () => slots.size,
+  #|     errorMessage: (c) => "err " + c,
+  #|   };
+  #|   globalThis.__mbt_res_stats = () => ({ copyToCalls, copyFromCalls, live: slots.size });
+  #|   return id;
+  #| }
+
+///|
+extern "js" fn js_resident_copy_to_calls() -> Int =
+  #| () => (globalThis.__mbt_res_stats ? globalThis.__mbt_res_stats().copyToCalls : -1)
+
+///|
+extern "js" fn js_resident_copy_from_calls() -> Int =
+  #| () => (globalThis.__mbt_res_stats ? globalThis.__mbt_res_stats().copyFromCalls : -1)
+
+///|
+extern "js" fn js_clear_resident_mock() -> Unit =
+  #| () => { delete globalThis.__mbt_ffmpeg_wasm; delete globalThis.__mbt_res_stats; }
+
+///|
+test "AvUtil (js): Wasm-resident Frame lazy sync, direct read_plane_into, zero leaks" {
+  let h = js_install_resident_frame_mock()
+  let frame = @AvUtil.wasm_adopt_frame(h)
+  // Adopting must NOT download any plane bytes.
+  assert_eq(js_resident_copy_to_calls(), 0)
+  assert_eq(@FfmpegRuntime.wasm_handles_live(), 1)
+  assert_eq(frame.width(), 4)
+  assert_eq(frame.height(), 4)
+  assert_true(frame.has_plane(0))
+  assert_eq(frame.plane_size(0), 16)
+  assert_eq(frame.plane_size(1), 4)
+  assert_eq(js_resident_copy_to_calls(), 0)
+
+  // Borrowing a clean resident handle returns the same slot with zero uploads.
+  let (bh, is_temp) = @AvUtil.wasm_borrow_frame(frame)
+  assert_eq(bh, h)
+  assert_false(is_temp)
+  assert_eq(js_resident_copy_from_calls(), 0)
+
+  // read_plane_into reads plane 0 directly from Wasm without materializing planes 1/2.
+  let dst : FixedArray[Byte] = FixedArray::make(16, b'\x00')
+  assert_eq(frame.read_plane_into(0, dst), 16)
+  assert_eq(dst[0], b'\x77')
+  assert_eq(dst[15], b'\x77')
+  assert_eq(js_resident_copy_to_calls(), 1)
+
+  // Closing releases the resident handle cleanly.
+  frame.close()
+  assert_eq(@FfmpegRuntime.wasm_handles_live(), 0)
+
+  // Stale handle detection across bridge generation change.
+  let h2 = js_install_resident_frame_mock()
+  let f2 = @AvUtil.wasm_adopt_frame(h2)
+  assert_eq(@FfmpegRuntime.wasm_handles_live(), 1)
+  // Replace bridge (new generation) -> f2.close() must NOT close handle in new bridge.
+  let _ = js_install_resident_frame_mock()
+  assert_eq(@FfmpegRuntime.wasm_handles_live(), 1)
+  f2.close()
+  assert_eq(@FfmpegRuntime.wasm_handles_live(), 1)
+  js_clear_resident_mock()
+}

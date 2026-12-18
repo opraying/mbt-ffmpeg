@@ -270,7 +270,9 @@ pub fn Frame::pict_type(Self) -> Int32
 pub fn Frame::pkt_dts(Self) -> Int64
 pub fn Frame::plane_bytes(Self, Int32, Int32) -> Bytes?
 pub fn Frame::plane_linesize(Self, Int32) -> Int32
+pub fn Frame::plane_size(Self, Int32) -> Int32 raise @FfmpegRuntime.FFmpegError
 pub fn Frame::pts(Self) -> Int64
+pub fn Frame::read_plane_into(Self, Int32, FixedArray[Byte]) -> Int32 raise @FfmpegRuntime.FFmpegError
 pub fn Frame::ref_from(Self, Self) -> Unit raise @FfmpegRuntime.FFmpegError
 pub fn Frame::sample_rate(Self) -> Int32
 pub fn Frame::set_channels(Self, Int32) -> Unit

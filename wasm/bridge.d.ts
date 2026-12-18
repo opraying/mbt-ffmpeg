@@ -29,6 +29,8 @@ export interface MbtFfmpegWasmModule {
 export interface MbtFfmpegWasmBridge {
   /** True once the Wasm module is loaded and the bridge is installed. */
   ready: boolean;
+  /** Monotonic bridge generation; incremented on init and handlesReset(). */
+  readonly generation: number;
   module: MbtFfmpegWasmModule;
 
   /** Copy `bytes` into Wasm linear memory. Returns 0 on empty/OOM. */
@@ -72,6 +74,7 @@ export interface MbtFfmpegWasmBridge {
   lastI64(): bigint;
   takeBlob(): Uint8Array;
   handlesReset(): number;
+  handlesLive(): number;
 
   openInputBytes(bytes: Uint8Array | ArrayLike<number>, formatHint?: string): Handle | AvError;
   closeInput(handle: Handle): number;

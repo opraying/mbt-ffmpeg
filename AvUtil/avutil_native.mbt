@@ -363,6 +363,19 @@ extern "C" fn mbt_avutil_frame_plane_bytes(
 extern "C" fn mbt_avutil_frame_last_plane_ok(frame : Frame) -> Int32 = "mbt_avutil_frame_last_plane_ok"
 
 ///|
+#borrow(frame)
+extern "C" fn mbt_avutil_frame_plane_size(frame : Frame, plane : Int) -> Int = "mbt_avutil_frame_plane_size"
+
+///|
+#borrow(frame, dst)
+extern "C" fn mbt_avutil_frame_read_plane_into(
+  frame : Frame,
+  plane : Int,
+  dst : FixedArray[Byte],
+  dst_len : Int,
+) -> Int = "mbt_avutil_frame_read_plane_into"
+
+///|
 #borrow(frame, src)
 extern "C" fn mbt_avutil_frame_copy_plane_from(
   frame : Frame,
@@ -420,6 +433,38 @@ pub fn Frame::copy_plane_from(
 /// negative for flipped frames), or 0 when closed/out of range.
 pub fn Frame::plane_linesize(self : Frame, index : Int32) -> Int32 {
   mbt_avutil_frame_plane_linesize(self, index)
+}
+
+///|
+/// Return the exact byte length of plane without allocating a Bytes.
+/// Raises FFmpegError(InvalidArg) if the frame is closed, plane is out of
+/// range, or the plane has no allocated data buffer.
+pub fn Frame::plane_size(
+  self : Frame,
+  plane : Int,
+) -> Int raise @FfmpegRuntime.FFmpegError {
+  let n = mbt_avutil_frame_plane_size(self, plane)
+  if n < 0 {
+    @FfmpegRuntime.check(n)
+  }
+  n
+}
+
+///|
+/// Copy plane bytes directly into caller-provided dst with bounds checking,
+/// returning the number of bytes written (zero heap allocation).
+/// Raises FFmpegError(InvalidArg) if the frame is closed, plane is invalid
+/// or unallocated, or dst.length() < plane_size(plane).
+pub fn Frame::read_plane_into(
+  self : Frame,
+  plane : Int,
+  dst : FixedArray[Byte],
+) -> Int raise @FfmpegRuntime.FFmpegError {
+  let n = mbt_avutil_frame_read_plane_into(self, plane, dst, dst.length())
+  if n < 0 {
+    @FfmpegRuntime.check(n)
+  }
+  n
 }
 
 ///|

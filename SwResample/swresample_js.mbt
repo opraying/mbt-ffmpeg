@@ -147,34 +147,12 @@ fn swr_free_slot(handle : Int32) -> Unit {
 }
 
 ///|
-fn upload_audio_frame(
-  frame : @AvUtil.Frame,
-) -> Int32 raise @FfmpegRuntime.FFmpegError {
-  @AvUtil.wasm_upload_frame(frame)
-}
-
-///|
-fn download_audio_frame(
-  handle : Int32,
-  dst : @AvUtil.Frame,
-) -> Unit raise @FfmpegRuntime.FFmpegError {
-  @AvUtil.wasm_download_frame_into(handle, dst)
-}
-
-///|
 fn adopt_last_frame() -> @AvUtil.Frame? raise @FfmpegRuntime.FFmpegError {
   let id = @FfmpegRuntime.wasm_call0("mbt_wasm_last_handle")
   if id <= 0 {
     return None
   }
-  let frame = @AvUtil.Frame::new()
-  errdefer {
-    frame_close_slot(id)
-    frame.close()
-  }
-  download_audio_frame(id, frame)
-  frame_close_slot(id)
-  Some(frame)
+  Some(@AvUtil.wasm_adopt_frame(id))
 }
 
 ///|
@@ -283,12 +261,10 @@ pub fn prepare_audio_frame(
     @FfmpegRuntime.check(rc)
   }
   let ch = channel_layout_nb_channels(channel_layout)
-  frame.set_channels(ch)
-  if !frame.has_plane(0) {
-    frame.get_buffer(0)
+  @AvUtil.wasm_adopt_frame_into(id, frame)
+  if frame.channels() <= 0 {
+    frame.set_channels(ch)
   }
-  download_audio_frame(id, frame)
-  frame_close_slot(id)
 }
 
 ///|
@@ -297,10 +273,11 @@ pub fn Context::convert(
   input : @AvUtil.Frame,
 ) -> @AvUtil.Frame? raise @FfmpegRuntime.FFmpegError {
   require_open(self, "SwResample::convert")
-  let src_h = upload_audio_frame(input)
-  errdefer frame_close_slot(src_h)
+  let (src_h, src_temp) = @AvUtil.wasm_borrow_frame(input)
   let rc = js_swr_call2("mbt_wasm_swresample_convert", self.handle, src_h)
-  frame_close_slot(src_h)
+  if src_temp {
+    frame_close_slot(src_h)
+  }
   if rc < 0 {
     @FfmpegRuntime.check(rc)
   }
@@ -314,10 +291,11 @@ pub fn Context::convert_frame(
   dst : @AvUtil.Frame,
 ) -> Unit raise @FfmpegRuntime.FFmpegError {
   require_open(self, "SwResample::convert_frame")
-  let src_h = upload_audio_frame(src)
-  errdefer frame_close_slot(src_h)
+  let (src_h, src_temp) = @AvUtil.wasm_borrow_frame(src)
   let rc = js_swr_call2("mbt_wasm_swresample_convert", self.handle, src_h)
-  frame_close_slot(src_h)
+  if src_temp {
+    frame_close_slot(src_h)
+  }
   if rc < 0 {
     @FfmpegRuntime.check(rc)
   }
@@ -325,9 +303,7 @@ pub fn Context::convert_frame(
   if out_h <= 0 {
     return
   }
-  errdefer frame_close_slot(out_h)
-  download_audio_frame(out_h, dst)
-  frame_close_slot(out_h)
+  @AvUtil.wasm_adopt_frame_into(out_h, dst)
 }
 
 ///|
@@ -344,9 +320,7 @@ pub fn Context::flush(
   if out_h <= 0 {
     return
   }
-  errdefer frame_close_slot(out_h)
-  download_audio_frame(out_h, out)
-  frame_close_slot(out_h)
+  @AvUtil.wasm_adopt_frame_into(out_h, out)
 }
 
 ///|

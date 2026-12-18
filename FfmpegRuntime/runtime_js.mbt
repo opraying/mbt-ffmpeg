@@ -49,6 +49,57 @@ pub extern "js" fn wasm_read_bytes(ptr : Int32, len : Int32) -> Bytes =
   #| }
 
 ///|
+/// Monotonic generation ID of the active Wasm bridge (0 when not ready).
+/// Changes whenever the bridge is re-initialized or handles are reset,
+/// allowing resident Frame/Packet handles to detect stale slots safely.
+pub extern "js" fn wasm_generation() -> Int =
+  #| () => {
+  #|   const b = globalThis.__mbt_ffmpeg_wasm;
+  #|   if (!b || !b.ready) return 0;
+  #|   if (typeof b.generation === "number" && (b.generation | 0) !== 0) {
+  #|     return b.generation | 0;
+  #|   }
+  #|   if (!b.__mbt_gen) {
+  #|     const seq = ((globalThis.__mbt_gen_seq | 0) + 1) | 0;
+  #|     globalThis.__mbt_gen_seq = seq === 0 ? 1 : seq;
+  #|     b.__mbt_gen = globalThis.__mbt_gen_seq;
+  #|   }
+  #|   return b.__mbt_gen | 0;
+  #| }
+
+///|
+/// Number of currently live slots in the Wasm C-ABI handle table (0 if not ready).
+pub extern "js" fn wasm_handles_live() -> Int32 =
+  #| () => {
+  #|   const b = globalThis.__mbt_ffmpeg_wasm;
+  #|   if (!b || !b.ready) return 0;
+  #|   if (typeof b.handlesLive === "function") return b.handlesLive() | 0;
+  #|   try {
+  #|     if (typeof b.call0 === "function") return b.call0("mbt_wasm_handles_live") | 0;
+  #|     if (typeof b.call === "function") return b.call("mbt_wasm_handles_live") | 0;
+  #|   } catch (_) {}
+  #|   return 0;
+  #| }
+
+///|
+/// Copy len bytes out of Wasm linear memory directly into an existing
+/// caller-owned FixedArray[Byte] buffer (starting at offset 0).
+pub extern "js" fn wasm_read_bytes_into_fixed(
+  ptr : Int32,
+  len : Int32,
+  dst : FixedArray[Byte],
+) -> Unit =
+  #| (ptr, len, dst) => {
+  #|   const b = globalThis.__mbt_ffmpeg_wasm;
+  #|   if (!b || !b.ready || (len | 0) <= 0 || (ptr | 0) === 0) return;
+  #|   if (typeof b.readBytesInto === "function") {
+  #|     b.readBytesInto(ptr | 0, len | 0, dst);
+  #|   } else if (typeof b.readBytes === "function") {
+  #|     dst.set(b.readBytes(ptr | 0, len | 0), 0);
+  #|   }
+  #| }
+
+///|
 /// Copy len bytes out of Wasm linear memory directly into an existing
 /// caller-owned MoonBit Bytes buffer (starting at offset 0).
 pub extern "js" fn wasm_read_bytes_into(

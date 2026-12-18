@@ -665,31 +665,6 @@ pub fn FormatContext::seek_frame(
 }
 
 ///|
-fn wasm_download_packet(
-  h : Int32,
-) -> @AvCodec.Packet raise @FfmpegRuntime.FFmpegError {
-  let pkt = @AvCodec.Packet::new()
-  let n = @FfmpegRuntime.wasm_call1("mbt_wasm_packet_copy_data", h)
-  if n < 0 {
-    wasm_close_slot("mbt_wasm_packet_close", h)
-    @FfmpegRuntime.check(n)
-  }
-  if n > 0 {
-    pkt.set_data(wasm_take_blob(n))
-  }
-  pkt.set_stream_index(
-    @FfmpegRuntime.wasm_call1("mbt_wasm_packet_stream_index", h),
-  )
-  pkt.set_flags(@FfmpegRuntime.wasm_call1("mbt_wasm_packet_flags", h))
-  ignore(@FfmpegRuntime.wasm_call1("mbt_wasm_packet_pts", h))
-  pkt.set_pts(wasm_last_i64())
-  ignore(@FfmpegRuntime.wasm_call1("mbt_wasm_packet_dts", h))
-  pkt.set_dts(wasm_last_i64())
-  wasm_close_slot("mbt_wasm_packet_close", h)
-  pkt
-}
-
-///|
 pub fn FormatContext::read_packet(
   self : FormatContext,
 ) -> @AvCodec.Packet? raise @FfmpegRuntime.FFmpegError {
@@ -706,7 +681,7 @@ pub fn FormatContext::read_packet(
   }
   @FfmpegRuntime.check(rc)
   let ph = @FfmpegRuntime.wasm_call0("mbt_wasm_last_handle")
-  Some(wasm_download_packet(ph))
+  Some(@AvCodec.Packet::wasm_adopt(ph))
 }
 
 ///|
@@ -1121,68 +1096,6 @@ pub fn FormatOutputContext::write_header(
 }
 
 ///|
-fn wasm_fill_packet(
-  h : Int32,
-  pkt : @AvCodec.Packet,
-) -> Unit raise @FfmpegRuntime.FFmpegError {
-  let data = pkt.data()
-  let ptr = if data.length() == 0 {
-    0
-  } else {
-    @FfmpegRuntime.wasm_scratch_write(data)
-  }
-  if data.length() > 0 && ptr == 0 {
-    @FfmpegRuntime.check(@FfmpegRuntime.averror_enomem())
-  }
-  let rc = @FfmpegRuntime.wasm_call3(
-    "mbt_wasm_packet_set_data",
-    h,
-    ptr,
-    data.length(),
-  )
-  @FfmpegRuntime.wasm_scratch_release(ptr)
-  if rc < 0 {
-    @FfmpegRuntime.check(rc)
-  }
-  ignore(
-    @FfmpegRuntime.wasm_call2(
-      "mbt_wasm_packet_set_stream_index",
-      h,
-      pkt.stream_index(),
-    ),
-  )
-  ignore(@FfmpegRuntime.wasm_call2("mbt_wasm_packet_set_flags", h, pkt.flags()))
-  ignore(
-    @FfmpegRuntime.wasm_call3(
-      "mbt_wasm_packet_set_pts",
-      h,
-      js_i64_lo(pkt.pts()),
-      js_i64_hi(pkt.pts()),
-    ),
-  )
-  ignore(
-    @FfmpegRuntime.wasm_call3(
-      "mbt_wasm_packet_set_dts",
-      h,
-      js_i64_lo(pkt.dts()),
-      js_i64_hi(pkt.dts()),
-    ),
-  )
-}
-
-///|
-fn FormatOutputContext::ensure_scratch_pkt(
-  self : FormatOutputContext,
-) -> Int32 raise @FfmpegRuntime.FFmpegError {
-  if !wasm_live_handle(self.scratch_pkt) {
-    self.scratch_pkt = wasm_check_handle(
-      @FfmpegRuntime.wasm_call0("mbt_wasm_packet_new"),
-    )
-  }
-  self.scratch_pkt
-}
-
-///|
 pub fn FormatOutputContext::write_packet(
   self : FormatOutputContext,
   pkt : @AvCodec.Packet,
@@ -1192,9 +1105,11 @@ pub fn FormatOutputContext::write_packet(
   }
   require_wasm("AvFormat::write_packet")
   require_output_open(self)
-  let ph = self.ensure_scratch_pkt()
-  wasm_fill_packet(ph, pkt)
+  let (ph, ph_temp) = pkt.wasm_borrow_handle()
   let rc = @FfmpegRuntime.wasm_call2("mbt_wasm_write_packet", self.handle, ph)
+  if ph_temp {
+    wasm_close_slot("mbt_wasm_packet_close", ph)
+  }
   @FfmpegRuntime.check(rc)
 }
 
@@ -1208,13 +1123,15 @@ pub fn FormatOutputContext::interleaved_write_frame(
   }
   require_wasm("AvFormat::interleaved_write_frame")
   require_output_open(self)
-  let ph = self.ensure_scratch_pkt()
-  wasm_fill_packet(ph, pkt)
+  let (ph, ph_temp) = pkt.wasm_borrow_handle()
   let rc = @FfmpegRuntime.wasm_call2(
     "mbt_wasm_interleaved_write_frame",
     self.handle,
     ph,
   )
+  if ph_temp {
+    wasm_close_slot("mbt_wasm_packet_close", ph)
+  }
   @FfmpegRuntime.check(rc)
 }
 
