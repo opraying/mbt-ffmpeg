@@ -89,11 +89,16 @@ function runtimeKeysFromJs() {
 }
 
 function exportsFromC() {
-  const text = read("wasm/mbt_ffmpeg_wasm.c");
+  const sources = ["wasm/mbt_ffmpeg_wasm.c", "wasm/mbt_ffmpeg_wasm.generated.c"];
   const re =
     /EMSCRIPTEN_KEEPALIVE\s+(?:const\s+char\s*\*|uint32_t|int32_t|void\s*\*|void)\s*(\w+)\s*\(/g;
   const names = [];
-  for (const m of text.matchAll(re)) names.push(m[1]);
+  for (const rel of sources) {
+    const full = path.join(REPO, rel);
+    if (!fs.existsSync(full)) continue;
+    const text = read(rel);
+    for (const m of text.matchAll(re)) names.push(m[1]);
+  }
   return names;
 }
 

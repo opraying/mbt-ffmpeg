@@ -10,6 +10,7 @@ fi
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 ./scripts/check-tree.sh
+python3 scripts/gen-ffi.py --check --verify-headers
 python3 scripts/check-abi.py
 ./scripts/ffmpeg-build.sh check
 ./scripts/ffmpeg-build.sh test

@@ -3733,44 +3733,7 @@ int32_t mbt_wasm_frame_is_hw_frame(int32_t handle) {
   return s->u.frame->hw_frames_ctx != NULL ? 1 : 0;
 }
 
-EMSCRIPTEN_KEEPALIVE
-int32_t mbt_wasm_avcodec_set_thread_count(int32_t handle, int32_t count) {
-  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_CODEC);
-  if (s == NULL || s->u.codec.ctx == NULL || s->u.codec.opened || count < 0) {
-    return AVERROR(EINVAL);
-  }
-  s->u.codec.ctx->thread_count = count;
-  return 0;
-}
-
-EMSCRIPTEN_KEEPALIVE
-int32_t mbt_wasm_avcodec_thread_count(int32_t handle) {
-  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_CODEC);
-  if (s == NULL || s->u.codec.ctx == NULL) {
-    return 0;
-  }
-  return s->u.codec.ctx->thread_count;
-}
-
-EMSCRIPTEN_KEEPALIVE
-int32_t mbt_wasm_avcodec_set_thread_type(int32_t handle, int32_t thread_type) {
-  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_CODEC);
-  if (s == NULL || s->u.codec.ctx == NULL || s->u.codec.opened ||
-      thread_type < 0) {
-    return AVERROR(EINVAL);
-  }
-  s->u.codec.ctx->thread_type = thread_type;
-  return 0;
-}
-
-EMSCRIPTEN_KEEPALIVE
-int32_t mbt_wasm_avcodec_thread_type(int32_t handle) {
-  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_CODEC);
-  if (s == NULL || s->u.codec.ctx == NULL) {
-    return 0;
-  }
-  return s->u.codec.ctx->thread_type;
-}
+#include "mbt_ffmpeg_wasm.generated.c"
 
 EMSCRIPTEN_KEEPALIVE
 int32_t mbt_wasm_avcodec_set_hw_device_ctx(int32_t handle, int32_t dev_handle) {

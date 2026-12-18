@@ -564,65 +564,7 @@ void mbt_avutil_frame_set_key_frame(moonbit_value_t obj, int32_t v) {
 #endif
 }
 
-int32_t mbt_avutil_frame_pict_type(moonbit_value_t obj) {
-  AVFrame *frame = mbt_avutil_unwrap_frame(obj);
-  return frame == NULL ? 0 : (int32_t)frame->pict_type;
-}
-
-void mbt_avutil_frame_set_pict_type(moonbit_value_t obj, int32_t v) {
-  AVFrame *frame = mbt_avutil_unwrap_frame(obj);
-  if (frame != NULL) {
-    frame->pict_type = (enum AVPictureType)v;
-  }
-}
-
-int32_t mbt_avutil_frame_color_range(moonbit_value_t obj) {
-  AVFrame *frame = mbt_avutil_unwrap_frame(obj);
-  return frame == NULL ? 0 : (int32_t)frame->color_range;
-}
-
-void mbt_avutil_frame_set_color_range(moonbit_value_t obj, int32_t v) {
-  AVFrame *frame = mbt_avutil_unwrap_frame(obj);
-  if (frame != NULL) {
-    frame->color_range = (enum AVColorRange)v;
-  }
-}
-
-int32_t mbt_avutil_frame_color_primaries(moonbit_value_t obj) {
-  AVFrame *frame = mbt_avutil_unwrap_frame(obj);
-  return frame == NULL ? 0 : (int32_t)frame->color_primaries;
-}
-
-void mbt_avutil_frame_set_color_primaries(moonbit_value_t obj, int32_t v) {
-  AVFrame *frame = mbt_avutil_unwrap_frame(obj);
-  if (frame != NULL) {
-    frame->color_primaries = (enum AVColorPrimaries)v;
-  }
-}
-
-int32_t mbt_avutil_frame_color_trc(moonbit_value_t obj) {
-  AVFrame *frame = mbt_avutil_unwrap_frame(obj);
-  return frame == NULL ? 0 : (int32_t)frame->color_trc;
-}
-
-void mbt_avutil_frame_set_color_trc(moonbit_value_t obj, int32_t v) {
-  AVFrame *frame = mbt_avutil_unwrap_frame(obj);
-  if (frame != NULL) {
-    frame->color_trc = (enum AVColorTransferCharacteristic)v;
-  }
-}
-
-int32_t mbt_avutil_frame_colorspace(moonbit_value_t obj) {
-  AVFrame *frame = mbt_avutil_unwrap_frame(obj);
-  return frame == NULL ? 0 : (int32_t)frame->colorspace;
-}
-
-void mbt_avutil_frame_set_colorspace(moonbit_value_t obj, int32_t v) {
-  AVFrame *frame = mbt_avutil_unwrap_frame(obj);
-  if (frame != NULL) {
-    frame->colorspace = (enum AVColorSpace)v;
-  }
-}
+#include "glue.generated.c"
 
 int32_t mbt_avutil_frame_channels(moonbit_value_t obj) {
   AVFrame *frame = mbt_avutil_unwrap_frame(obj);

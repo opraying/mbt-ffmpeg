@@ -637,51 +637,6 @@ extern "C" fn mbt_avutil_frame_key_frame(frame : Frame) -> Int32 = "mbt_avutil_f
 #borrow(frame)
 extern "C" fn mbt_avutil_frame_set_key_frame(frame : Frame, v : Int32) -> Unit = "mbt_avutil_frame_set_key_frame"
 
-///|
-#borrow(frame)
-extern "C" fn mbt_avutil_frame_pict_type(frame : Frame) -> Int32 = "mbt_avutil_frame_pict_type"
-
-///|
-#borrow(frame)
-extern "C" fn mbt_avutil_frame_set_pict_type(frame : Frame, v : Int32) -> Unit = "mbt_avutil_frame_set_pict_type"
-
-///|
-#borrow(frame)
-extern "C" fn mbt_avutil_frame_color_range(frame : Frame) -> Int32 = "mbt_avutil_frame_color_range"
-
-///|
-#borrow(frame)
-extern "C" fn mbt_avutil_frame_set_color_range(
-  frame : Frame,
-  v : Int32,
-) -> Unit = "mbt_avutil_frame_set_color_range"
-
-///|
-#borrow(frame)
-extern "C" fn mbt_avutil_frame_color_primaries(frame : Frame) -> Int32 = "mbt_avutil_frame_color_primaries"
-
-///|
-#borrow(frame)
-extern "C" fn mbt_avutil_frame_set_color_primaries(
-  frame : Frame,
-  v : Int32,
-) -> Unit = "mbt_avutil_frame_set_color_primaries"
-
-///|
-#borrow(frame)
-extern "C" fn mbt_avutil_frame_color_trc(frame : Frame) -> Int32 = "mbt_avutil_frame_color_trc"
-
-///|
-#borrow(frame)
-extern "C" fn mbt_avutil_frame_set_color_trc(frame : Frame, v : Int32) -> Unit = "mbt_avutil_frame_set_color_trc"
-
-///|
-#borrow(frame)
-extern "C" fn mbt_avutil_frame_colorspace(frame : Frame) -> Int32 = "mbt_avutil_frame_colorspace"
-
-///|
-#borrow(frame)
-extern "C" fn mbt_avutil_frame_set_colorspace(frame : Frame, v : Int32) -> Unit = "mbt_avutil_frame_set_colorspace"
 
 ///|
 #borrow(frame)
@@ -761,56 +716,6 @@ pub fn Frame::set_key_frame(self : Frame, v : Bool) -> Unit {
   mbt_avutil_frame_set_key_frame(self, if v { 1 } else { 0 })
 }
 
-///|
-/// Picture type (`AV_PICTURE_TYPE_*`).
-pub fn Frame::pict_type(self : Frame) -> Int32 {
-  mbt_avutil_frame_pict_type(self)
-}
-
-///|
-pub fn Frame::set_pict_type(self : Frame, v : Int32) -> Unit {
-  mbt_avutil_frame_set_pict_type(self, v)
-}
-
-///|
-pub fn Frame::color_range(self : Frame) -> Int32 {
-  mbt_avutil_frame_color_range(self)
-}
-
-///|
-pub fn Frame::set_color_range(self : Frame, v : Int32) -> Unit {
-  mbt_avutil_frame_set_color_range(self, v)
-}
-
-///|
-pub fn Frame::color_primaries(self : Frame) -> Int32 {
-  mbt_avutil_frame_color_primaries(self)
-}
-
-///|
-pub fn Frame::set_color_primaries(self : Frame, v : Int32) -> Unit {
-  mbt_avutil_frame_set_color_primaries(self, v)
-}
-
-///|
-pub fn Frame::color_trc(self : Frame) -> Int32 {
-  mbt_avutil_frame_color_trc(self)
-}
-
-///|
-pub fn Frame::set_color_trc(self : Frame, v : Int32) -> Unit {
-  mbt_avutil_frame_set_color_trc(self, v)
-}
-
-///|
-pub fn Frame::colorspace(self : Frame) -> Int32 {
-  mbt_avutil_frame_colorspace(self)
-}
-
-///|
-pub fn Frame::set_colorspace(self : Frame, v : Int32) -> Unit {
-  mbt_avutil_frame_set_colorspace(self, v)
-}
 
 ///|
 /// Audio channel count (`AVChannelLayout.nb_channels`; 0 if unset/closed).

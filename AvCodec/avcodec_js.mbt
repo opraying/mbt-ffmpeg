@@ -1925,53 +1925,6 @@ pub fn BitstreamFilter::close(self : BitstreamFilter) -> Unit {
   self.closed = true
 }
 
-///|
-pub fn CodecContext::set_thread_count(
-  self : CodecContext,
-  count : Int32,
-) -> Unit raise @FfmpegRuntime.FFmpegError {
-  require_writable(self)
-  if count < 0 {
-    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
-  }
-  wasm_sync(self, "mbt_wasm_avcodec_set_thread_count", count)
-  self.thread_count = count
-}
-
-///|
-pub fn CodecContext::thread_count(self : CodecContext) -> Int32 {
-  if self.closed {
-    0
-  } else if self.handle > 0 && @FfmpegRuntime.is_wasm_ready() {
-    @FfmpegRuntime.wasm_call1("mbt_wasm_avcodec_thread_count", self.handle)
-  } else {
-    self.thread_count
-  }
-}
-
-///|
-pub fn CodecContext::set_thread_type(
-  self : CodecContext,
-  thread_type : Int32,
-) -> Unit raise @FfmpegRuntime.FFmpegError {
-  require_writable(self)
-  if thread_type < 0 {
-    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
-  }
-  wasm_sync(self, "mbt_wasm_avcodec_set_thread_type", thread_type)
-  self.thread_type = thread_type
-}
-
-///|
-pub fn CodecContext::thread_type(self : CodecContext) -> Int32 {
-  if self.closed {
-    0
-  } else if self.handle > 0 && @FfmpegRuntime.is_wasm_ready() {
-    @FfmpegRuntime.wasm_call1("mbt_wasm_avcodec_thread_type", self.handle)
-  } else {
-    self.thread_type
-  }
-}
 
 ///|
 pub fn CodecContext::set_hw_device_ctx(

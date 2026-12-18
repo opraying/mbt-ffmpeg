@@ -286,10 +286,10 @@ def parse_cross_c_externs(c_files: list[Path]) -> set[str]:
 
 
 def parse_bridge_exports() -> list[str]:
-    txt = (ROOT / "wasm" / "bridge.mjs").read_text(encoding="utf-8")
+    txt = (ROOT / "wasm" / "exports.generated.mjs").read_text(encoding="utf-8")
     m = re.search(r"export\s+const\s+WASM_C_EXPORTS\s*=\s*Object\.freeze\(\[(.*?)\]\)", txt, re.S)
     if not m:
-        raise RuntimeError("Could not find WASM_C_EXPORTS in wasm/bridge.mjs")
+        raise RuntimeError("Could not find WASM_C_EXPORTS in wasm/exports.generated.mjs")
     return re.findall(r'"(mbt_wasm_[A-Za-z0-9_]+)"', m.group(1))
 
 
@@ -393,7 +393,7 @@ def run_strict_c_compile_check(c_files: list[Path], wasm_c: Path) -> list[str]:
         "-Werror=int-conversion",
     ]
 
-    for c_file in [*c_files, wasm_c]:
+    for c_file in [*[p for p in c_files if not p.name.endswith(".generated.c")], wasm_c]:
         cmd = ["cc", *strict_flags, f"-I{moon_inc}", *ff_cflags, str(c_file)]
         proc = subprocess.run(cmd, capture_output=True, text=True, env=env)
         if proc.returncode != 0:
@@ -463,7 +463,11 @@ def main() -> int:
 
     # 2. Wasm C-ABI & JS Bridge check
     wasm_c = ROOT / "wasm" / "mbt_ffmpeg_wasm.c"
-    wasm_defs = parse_c_functions([wasm_c], only_keepalive=True)
+    wasm_c_files = [wasm_c]
+    wasm_gen_c = ROOT / "wasm" / "mbt_ffmpeg_wasm.generated.c"
+    if wasm_gen_c.exists():
+        wasm_c_files.append(wasm_gen_c)
+    wasm_defs = parse_c_functions(wasm_c_files, only_keepalive=True)
     bridge_exports = parse_bridge_exports()
     bridge_set = set(bridge_exports)
     wasm_set = set(wasm_defs.keys())

@@ -1283,35 +1283,7 @@ void mbt_avcodec_bsf_close(moonbit_value_t obj) {
 /* CodecContext threading & hardware acceleration contexts             */
 /* ------------------------------------------------------------------ */
 
-int32_t mbt_avcodec_context_set_thread_count(moonbit_value_t obj,
-                                             int32_t count) {
-  mbt_codec_context_t *h = mbt_unwrap_context_handle(obj);
-  if (!mbt_ctx_writable(h) || count < 0) {
-    return AVERROR(EINVAL);
-  }
-  h->ctx->thread_count = count;
-  return 0;
-}
-
-int32_t mbt_avcodec_context_thread_count(moonbit_value_t obj) {
-  AVCodecContext *ctx = mbt_unwrap_context(obj);
-  return ctx == NULL ? 0 : ctx->thread_count;
-}
-
-int32_t mbt_avcodec_context_set_thread_type(moonbit_value_t obj,
-                                            int32_t thread_type) {
-  mbt_codec_context_t *h = mbt_unwrap_context_handle(obj);
-  if (!mbt_ctx_writable(h) || thread_type < 0) {
-    return AVERROR(EINVAL);
-  }
-  h->ctx->thread_type = thread_type;
-  return 0;
-}
-
-int32_t mbt_avcodec_context_thread_type(moonbit_value_t obj) {
-  AVCodecContext *ctx = mbt_unwrap_context(obj);
-  return ctx == NULL ? 0 : ctx->thread_type;
-}
+#include "glue.generated.c"
 
 int32_t mbt_avcodec_context_set_hw_device_ctx(moonbit_value_t obj,
                                               moonbit_value_t dev_obj) {

@@ -1021,12 +1021,12 @@
       "signature": "int32_t mbt_avcodec_context_set_sample_rate(moonbit_value_t obj, int32_t sample_rate)"
     },
     "mbt_avcodec_context_set_thread_count": {
-      "file": "AvCodec/glue.c",
+      "file": "AvCodec/glue.generated.c",
       "params_count": 2,
       "signature": "int32_t mbt_avcodec_context_set_thread_count(moonbit_value_t obj, int32_t count)"
     },
     "mbt_avcodec_context_set_thread_type": {
-      "file": "AvCodec/glue.c",
+      "file": "AvCodec/glue.generated.c",
       "params_count": 2,
       "signature": "int32_t mbt_avcodec_context_set_thread_type(moonbit_value_t obj, int32_t thread_type)"
     },
@@ -1041,12 +1041,12 @@
       "signature": "int32_t mbt_avcodec_context_set_width(moonbit_value_t obj, int32_t v)"
     },
     "mbt_avcodec_context_thread_count": {
-      "file": "AvCodec/glue.c",
+      "file": "AvCodec/glue.generated.c",
       "params_count": 1,
       "signature": "int32_t mbt_avcodec_context_thread_count(moonbit_value_t obj)"
     },
     "mbt_avcodec_context_thread_type": {
-      "file": "AvCodec/glue.c",
+      "file": "AvCodec/glue.generated.c",
       "params_count": 1,
       "signature": "int32_t mbt_avcodec_context_thread_type(moonbit_value_t obj)"
     },
@@ -2071,22 +2071,22 @@
       "signature": "void mbt_avutil_frame_close(moonbit_value_t obj)"
     },
     "mbt_avutil_frame_color_primaries": {
-      "file": "AvUtil/glue.c",
+      "file": "AvUtil/glue.generated.c",
       "params_count": 1,
       "signature": "int32_t mbt_avutil_frame_color_primaries(moonbit_value_t obj)"
     },
     "mbt_avutil_frame_color_range": {
-      "file": "AvUtil/glue.c",
+      "file": "AvUtil/glue.generated.c",
       "params_count": 1,
       "signature": "int32_t mbt_avutil_frame_color_range(moonbit_value_t obj)"
     },
     "mbt_avutil_frame_color_trc": {
-      "file": "AvUtil/glue.c",
+      "file": "AvUtil/glue.generated.c",
       "params_count": 1,
       "signature": "int32_t mbt_avutil_frame_color_trc(moonbit_value_t obj)"
     },
     "mbt_avutil_frame_colorspace": {
-      "file": "AvUtil/glue.c",
+      "file": "AvUtil/glue.generated.c",
       "params_count": 1,
       "signature": "int32_t mbt_avutil_frame_colorspace(moonbit_value_t obj)"
     },
@@ -2176,7 +2176,7 @@
       "signature": "void * mbt_avutil_frame_new_raw(void)"
     },
     "mbt_avutil_frame_pict_type": {
-      "file": "AvUtil/glue.c",
+      "file": "AvUtil/glue.generated.c",
       "params_count": 1,
       "signature": "int32_t mbt_avutil_frame_pict_type(moonbit_value_t obj)"
     },
@@ -2236,22 +2236,22 @@
       "signature": "void mbt_avutil_frame_set_channels(moonbit_value_t obj, int32_t v)"
     },
     "mbt_avutil_frame_set_color_primaries": {
-      "file": "AvUtil/glue.c",
+      "file": "AvUtil/glue.generated.c",
       "params_count": 2,
       "signature": "void mbt_avutil_frame_set_color_primaries(moonbit_value_t obj, int32_t v)"
     },
     "mbt_avutil_frame_set_color_range": {
-      "file": "AvUtil/glue.c",
+      "file": "AvUtil/glue.generated.c",
       "params_count": 2,
       "signature": "void mbt_avutil_frame_set_color_range(moonbit_value_t obj, int32_t v)"
     },
     "mbt_avutil_frame_set_color_trc": {
-      "file": "AvUtil/glue.c",
+      "file": "AvUtil/glue.generated.c",
       "params_count": 2,
       "signature": "void mbt_avutil_frame_set_color_trc(moonbit_value_t obj, int32_t v)"
     },
     "mbt_avutil_frame_set_colorspace": {
-      "file": "AvUtil/glue.c",
+      "file": "AvUtil/glue.generated.c",
       "params_count": 2,
       "signature": "void mbt_avutil_frame_set_colorspace(moonbit_value_t obj, int32_t v)"
     },
@@ -2281,7 +2281,7 @@
       "signature": "void mbt_avutil_frame_set_nb_samples(moonbit_value_t obj, int32_t v)"
     },
     "mbt_avutil_frame_set_pict_type": {
-      "file": "AvUtil/glue.c",
+      "file": "AvUtil/glue.generated.c",
       "params_count": 2,
       "signature": "void mbt_avutil_frame_set_pict_type(moonbit_value_t obj, int32_t v)"
     },

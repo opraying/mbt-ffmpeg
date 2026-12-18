@@ -25,24 +25,6 @@ pub fn error_message(code : Int32) -> String {
 }
 
 ///|
-pub const AV_CODEC_ID_NONE : Int32 = 0
-
-///|
-pub const AV_CODEC_ID_MPEG4 : Int32 = 12
-
-///|
-pub const AV_CODEC_ID_RAWVIDEO : Int32 = 13
-
-///|
-pub const AV_CODEC_ID_H264 : Int32 = 27
-
-///|
-pub const AV_CODEC_ID_AAC : Int32 = 86018
-
-///|
-pub const AV_CODEC_ID_PCM_S16LE : Int32 = 65536
-
-///|
 /// `AVMEDIA_TYPE_UNKNOWN`.
 pub const AVMEDIA_TYPE_UNKNOWN : Int32 = -1
 
@@ -97,10 +79,6 @@ pub const CHANNEL_LAYOUT_STEREO : UInt64 = 3UL
 ///|
 /// `AV_NOPTS_VALUE` (`INT64_MIN`): unset packet/frame timestamp.
 pub const AV_NOPTS_VALUE : Int64 = -9223372036854775808L
-
-///|
-/// `AV_PKT_FLAG_KEY`: packet contains a keyframe.
-pub const AV_PKT_FLAG_KEY : Int32 = 1
 
 ///|
 /// Outcome of one `avcodec_receive_frame` attempt. Eagain and Eof are
@@ -205,57 +183,6 @@ pub fn CodecContext::set_nb_channels(
 ) -> Unit raise @FfmpegRuntime.FFmpegError {
   self.set_channels(channels)
 }
-
-///|
-/// Decode/encode more than one frame at once (FF_THREAD_FRAME).
-pub const FF_THREAD_FRAME : Int32 = 1
-
-///|
-/// Decode/encode more than one part of a single frame at once (FF_THREAD_SLICE).
-pub const FF_THREAD_SLICE : Int32 = 2
-
-///|
-/// AV_PKT_DATA_PALETTE (0).
-pub const AV_PKT_DATA_PALETTE : Int32 = 0
-
-///|
-/// AV_PKT_DATA_NEW_EXTRADATA (1).
-pub const AV_PKT_DATA_NEW_EXTRADATA : Int32 = 1
-
-///|
-/// AV_PKT_DATA_DISPLAYMATRIX (5).
-pub const AV_PKT_DATA_DISPLAYMATRIX : Int32 = 5
-
-///|
-/// AV_PKT_DATA_MASTERING_DISPLAY_METADATA (20).
-pub const AV_PKT_DATA_MASTERING_DISPLAY_METADATA : Int32 = 20
-
-///|
-/// AV_PKT_DATA_CONTENT_LIGHT_LEVEL (22).
-pub const AV_PKT_DATA_CONTENT_LIGHT_LEVEL : Int32 = 22
-
-///|
-/// AVSubtitleType constants.
-pub const SUBTITLE_NONE : Int32 = 0
-
-///|
-pub const SUBTITLE_BITMAP : Int32 = 1
-
-///|
-pub const SUBTITLE_TEXT : Int32 = 2
-
-///|
-pub const SUBTITLE_ASS : Int32 = 3
-
-///|
-/// Subtitle codec IDs.
-pub const AV_CODEC_ID_SRT : Int32 = 94216
-
-///|
-pub const AV_CODEC_ID_SUBRIP : Int32 = 94225
-
-///|
-pub const AV_CODEC_ID_ASS : Int32 = 94230
 
 ///|
 /// One decoded or to-be-encoded subtitle rectangle (AVSubtitleRect).

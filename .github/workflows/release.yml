@@ -33,7 +33,7 @@ jobs:
       - name: Package Wasm archive
         run: |
           mkdir -p release-dist/wasm-${{ matrix.profile }}
-          cp vendor/wasm/mbt_ffmpeg.wasm vendor/wasm/mbt_ffmpeg.mjs vendor/wasm/manifest.json              wasm/bridge.mjs wasm/worker.mjs wasm/worker-client.mjs              release-dist/wasm-${{ matrix.profile }}/
+          cp vendor/wasm/mbt_ffmpeg.wasm vendor/wasm/mbt_ffmpeg.mjs vendor/wasm/manifest.json              wasm/bridge.mjs wasm/exports.generated.mjs wasm/worker.mjs wasm/worker-client.mjs              release-dist/wasm-${{ matrix.profile }}/
           tar -czf mbt-ffmpeg-wasm-${{ matrix.profile }}.tar.gz -C release-dist wasm-${{ matrix.profile }}
       - uses: actions/upload-artifact@v4
         with:

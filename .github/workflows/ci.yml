@@ -43,6 +43,9 @@ jobs:
       - name: Tree invariants
         run: ./scripts/check-tree.sh
 
+      - name: Declarative FFI Codegen & FFmpeg Header Constants Check
+        run: python3 scripts/gen-ffi.py --check --verify-headers
+
       - name: ABI & Public API Surface Check
         run: python3 scripts/check-abi.py
 

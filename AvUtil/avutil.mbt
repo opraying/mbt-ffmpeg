@@ -49,10 +49,6 @@ pub fn license_string() -> String {
 }
 
 ///|
-/// AV_TIME_BASE: microsecond time base used by AVFormatContext durations.
-pub const AV_TIME_BASE : Int32 = 1_000_000
-
-///|
 /// AV_TIME_BASE_Q numerator (1).
 pub const AV_TIME_BASE_Q_NUM : Int64 = 1L
 
@@ -84,10 +80,6 @@ pub fn rescale_from_microseconds(ts : Int64, num : Int64, den : Int64) -> Int64 
 }
 
 ///|
-/// AV_NUM_DATA_POINTERS: number of plane slots in AVFrame.data/linesize.
-pub const AV_NUM_DATA_POINTERS : Int32 = 8
-
-///|
 /// AV_PIX_FMT_NONE (-1): no pixel format set — the frame default.
 pub const PIX_FMT_NONE : Int32 = -1
 
@@ -106,166 +98,6 @@ pub const PIX_FMT_GRAY8 : Int32 = 8
 ///|
 /// AV_PIX_FMT_NV12 (23).
 pub const PIX_FMT_NV12 : Int32 = 23
-
-///|
-/// `AV_PIX_FMT_NONE` (-1).
-pub const AV_PIX_FMT_NONE : Int32 = -1
-
-///|
-/// `AV_PIX_FMT_YUV420P` (0) — planar YUV 4:2:0.
-pub const AV_PIX_FMT_YUV420P : Int32 = 0
-
-///|
-/// `AV_PIX_FMT_YUYV422` (1) — packed YUV 4:2:2.
-pub const AV_PIX_FMT_YUYV422 : Int32 = 1
-
-///|
-/// `AV_PIX_FMT_RGB24` (2) — packed RGB 8:8:8.
-pub const AV_PIX_FMT_RGB24 : Int32 = 2
-
-///|
-/// `AV_PIX_FMT_BGR24` (3) — packed BGR 8:8:8.
-pub const AV_PIX_FMT_BGR24 : Int32 = 3
-
-///|
-/// `AV_PIX_FMT_YUV422P` (4) — planar YUV 4:2:2.
-pub const AV_PIX_FMT_YUV422P : Int32 = 4
-
-///|
-/// `AV_PIX_FMT_YUV444P` (5) — planar YUV 4:4:4.
-pub const AV_PIX_FMT_YUV444P : Int32 = 5
-
-///|
-/// `AV_PIX_FMT_GRAY8` (8) — 8-bit grayscale.
-pub const AV_PIX_FMT_GRAY8 : Int32 = 8
-
-///|
-/// `AV_PIX_FMT_NV12` (23) — planar YUV 4:2:0 with interleaved chroma.
-pub const AV_PIX_FMT_NV12 : Int32 = 23
-
-///|
-/// `AV_PIX_FMT_NV21` (24).
-pub const AV_PIX_FMT_NV21 : Int32 = 24
-
-///|
-/// `AV_PIX_FMT_ARGB` (25).
-pub const AV_PIX_FMT_ARGB : Int32 = 25
-
-///|
-/// `AV_PIX_FMT_RGBA` (26) — packed RGBA 8:8:8:8.
-pub const AV_PIX_FMT_RGBA : Int32 = 26
-
-///|
-/// `AV_PIX_FMT_ABGR` (27).
-pub const AV_PIX_FMT_ABGR : Int32 = 27
-
-///|
-/// `AV_PIX_FMT_BGRA` (28) — packed BGRA 8:8:8:8.
-pub const AV_PIX_FMT_BGRA : Int32 = 28
-
-///|
-/// `AV_SAMPLE_FMT_NONE` (-1).
-pub const AV_SAMPLE_FMT_NONE : Int32 = -1
-
-///|
-/// `AV_SAMPLE_FMT_U8`: unsigned 8-bit packed samples.
-pub const AV_SAMPLE_FMT_U8 : Int32 = 0
-
-///|
-/// `AV_SAMPLE_FMT_S16`: signed 16-bit packed samples.
-pub const AV_SAMPLE_FMT_S16 : Int32 = 1
-
-///|
-/// `AV_SAMPLE_FMT_S32`: signed 32-bit packed samples.
-pub const AV_SAMPLE_FMT_S32 : Int32 = 2
-
-///|
-/// `AV_SAMPLE_FMT_FLT`: 32-bit float packed samples.
-pub const AV_SAMPLE_FMT_FLT : Int32 = 3
-
-///|
-/// `AV_SAMPLE_FMT_DBL`: 64-bit double packed samples.
-pub const AV_SAMPLE_FMT_DBL : Int32 = 4
-
-///|
-/// `AV_SAMPLE_FMT_U8P`: unsigned 8-bit planar samples.
-pub const AV_SAMPLE_FMT_U8P : Int32 = 5
-
-///|
-/// `AV_SAMPLE_FMT_S16P`: signed 16-bit planar samples.
-pub const AV_SAMPLE_FMT_S16P : Int32 = 6
-
-///|
-/// `AV_SAMPLE_FMT_S32P`: signed 32-bit planar samples.
-pub const AV_SAMPLE_FMT_S32P : Int32 = 7
-
-///|
-/// `AV_SAMPLE_FMT_FLTP`: 32-bit float planar samples.
-pub const AV_SAMPLE_FMT_FLTP : Int32 = 8
-
-///|
-/// `AV_SAMPLE_FMT_DBLP`: 64-bit double planar samples.
-pub const AV_SAMPLE_FMT_DBLP : Int32 = 9
-
-///|
-/// `AV_SAMPLE_FMT_S64`: signed 64-bit packed samples.
-pub const AV_SAMPLE_FMT_S64 : Int32 = 10
-
-///|
-/// `AV_SAMPLE_FMT_S64P`: signed 64-bit planar samples.
-pub const AV_SAMPLE_FMT_S64P : Int32 = 11
-
-///|
-/// `AVMEDIA_TYPE_UNKNOWN` (-1).
-pub const AVMEDIA_TYPE_UNKNOWN : Int32 = -1
-
-///|
-/// `AVMEDIA_TYPE_VIDEO` (0).
-pub const AVMEDIA_TYPE_VIDEO : Int32 = 0
-
-///|
-/// `AVMEDIA_TYPE_AUDIO` (1).
-pub const AVMEDIA_TYPE_AUDIO : Int32 = 1
-
-///|
-/// `AVMEDIA_TYPE_DATA` (2).
-pub const AVMEDIA_TYPE_DATA : Int32 = 2
-
-///|
-/// `AVMEDIA_TYPE_SUBTITLE` (3).
-pub const AVMEDIA_TYPE_SUBTITLE : Int32 = 3
-
-///|
-/// `AVMEDIA_TYPE_ATTACHMENT` (4).
-pub const AVMEDIA_TYPE_ATTACHMENT : Int32 = 4
-
-///|
-/// `AV_PICTURE_TYPE_NONE` (0).
-pub const AV_PICTURE_TYPE_NONE : Int32 = 0
-
-///|
-/// `AV_PICTURE_TYPE_I` (1).
-pub const AV_PICTURE_TYPE_I : Int32 = 1
-
-///|
-/// `AV_PICTURE_TYPE_P` (2).
-pub const AV_PICTURE_TYPE_P : Int32 = 2
-
-///|
-/// `AV_PICTURE_TYPE_B` (3).
-pub const AV_PICTURE_TYPE_B : Int32 = 3
-
-///|
-/// `AVCOL_RANGE_UNSPECIFIED` (0).
-pub const AVCOL_RANGE_UNSPECIFIED : Int32 = 0
-
-///|
-/// `AVCOL_RANGE_MPEG` (1) — limited / TV range.
-pub const AVCOL_RANGE_MPEG : Int32 = 1
-
-///|
-/// `AVCOL_RANGE_JPEG` (2) — full / PC range.
-pub const AVCOL_RANGE_JPEG : Int32 = 2
 
 ///|
 /// `AV_CH_LAYOUT_MONO` (`AV_CH_FRONT_CENTER`).
@@ -294,66 +126,6 @@ pub const AV_CH_LAYOUT_5POINT1 : UInt64 = 0x60FUL
 ///|
 /// `AV_CH_LAYOUT_7POINT1` (`5.1|BL|BR`).
 pub const AV_CH_LAYOUT_7POINT1 : UInt64 = 0x63FUL
-
-///|
-/// `AV_ROUND_ZERO` (0) — toward zero.
-pub const AV_ROUND_ZERO : Int32 = 0
-
-///|
-/// `AV_ROUND_INF` (1) — away from zero.
-pub const AV_ROUND_INF : Int32 = 1
-
-///|
-/// `AV_ROUND_DOWN` (2) — toward -infinity.
-pub const AV_ROUND_DOWN : Int32 = 2
-
-///|
-/// `AV_ROUND_UP` (3) — toward +infinity.
-pub const AV_ROUND_UP : Int32 = 3
-
-///|
-/// `AV_ROUND_NEAR_INF` (5) — nearest, halfway away from zero.
-pub const AV_ROUND_NEAR_INF : Int32 = 5
-
-///|
-/// `AV_ROUND_PASS_MINMAX` (8192) — pass INT64_MIN/MAX through unchanged.
-pub const AV_ROUND_PASS_MINMAX : Int32 = 8192
-
-///|
-/// `AV_LOG_QUIET` (-8).
-pub const AV_LOG_QUIET : Int32 = -8
-
-///|
-/// `AV_LOG_PANIC` (0).
-pub const AV_LOG_PANIC : Int32 = 0
-
-///|
-/// `AV_LOG_FATAL` (8).
-pub const AV_LOG_FATAL : Int32 = 8
-
-///|
-/// `AV_LOG_ERROR` (16).
-pub const AV_LOG_ERROR : Int32 = 16
-
-///|
-/// `AV_LOG_WARNING` (24).
-pub const AV_LOG_WARNING : Int32 = 24
-
-///|
-/// `AV_LOG_INFO` (32) — libav default.
-pub const AV_LOG_INFO : Int32 = 32
-
-///|
-/// `AV_LOG_VERBOSE` (40).
-pub const AV_LOG_VERBOSE : Int32 = 40
-
-///|
-/// `AV_LOG_DEBUG` (48).
-pub const AV_LOG_DEBUG : Int32 = 48
-
-///|
-/// `AV_LOG_TRACE` (56).
-pub const AV_LOG_TRACE : Int32 = 56
 
 ///|
 /// A rational number num/den, mirroring libavutil's AVRational.
@@ -1295,10 +1067,6 @@ pub fn sample_buffer_size(
 }
 
 ///|
-/// `AV_HWDEVICE_TYPE_NONE` (0).
-pub const HWDEVICE_TYPE_NONE : Int32 = 0
-
-///|
 /// Registered hardware-device types (`av_hwdevice_iterate_types`).
 /// Empty when the backend has no libavutil (JS without Wasm).
 pub fn list_hw_device_types() -> Array[Int32] {
@@ -1314,23 +1082,3 @@ pub fn list_hw_device_types() -> Array[Int32] {
   }
   out
 }
-
-///|
-/// AV_FRAME_DATA_A53_CC (1).
-pub const AV_FRAME_DATA_A53_CC : Int32 = 1
-
-///|
-/// AV_FRAME_DATA_DISPLAYMATRIX (6).
-pub const AV_FRAME_DATA_DISPLAYMATRIX : Int32 = 6
-
-///|
-/// AV_FRAME_DATA_MASTERING_DISPLAY_METADATA (11).
-pub const AV_FRAME_DATA_MASTERING_DISPLAY_METADATA : Int32 = 11
-
-///|
-/// AV_FRAME_DATA_GOP_TIMECODE (12).
-pub const AV_FRAME_DATA_GOP_TIMECODE : Int32 = 12
-
-///|
-/// AV_FRAME_DATA_CONTENT_LIGHT_LEVEL (14).
-pub const AV_FRAME_DATA_CONTENT_LIGHT_LEVEL : Int32 = 14

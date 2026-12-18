@@ -1,0 +1,733 @@
+{
+  "schema_version": 1,
+  "description": "Declarative single source of truth for FFmpeg header-verified constants, mechanical 1:1 struct field accessors, and Wasm C-ABI export manifest.",
+  "constants": [
+    {
+      "package": "AvUtil",
+      "output": "AvUtil/avutil_constants.generated.mbt",
+      "headers": [
+        "<libavutil/avutil.h>",
+        "<libavutil/pixfmt.h>",
+        "<libavutil/samplefmt.h>",
+        "<libavutil/mathematics.h>",
+        "<libavutil/log.h>",
+        "<libavutil/hwcontext.h>",
+        "<libavutil/frame.h>"
+      ],
+      "items": [
+        {
+          "name": "AV_TIME_BASE",
+          "type": "Int32",
+          "value": 1000000,
+          "c_expr": "AV_TIME_BASE",
+          "doc": "`AV_TIME_BASE` (1_000_000 microseconds per second)."
+        },
+        {
+          "name": "AV_NUM_DATA_POINTERS",
+          "type": "Int32",
+          "value": 8,
+          "c_expr": "AV_NUM_DATA_POINTERS",
+          "doc": "`AV_NUM_DATA_POINTERS` (8)."
+        },
+        {
+          "name": "AV_PIX_FMT_NONE",
+          "type": "Int32",
+          "value": -1,
+          "c_expr": "AV_PIX_FMT_NONE"
+        },
+        {
+          "name": "AV_PIX_FMT_YUV420P",
+          "type": "Int32",
+          "value": 0,
+          "c_expr": "AV_PIX_FMT_YUV420P"
+        },
+        {
+          "name": "AV_PIX_FMT_YUYV422",
+          "type": "Int32",
+          "value": 1,
+          "c_expr": "AV_PIX_FMT_YUYV422"
+        },
+        {
+          "name": "AV_PIX_FMT_RGB24",
+          "type": "Int32",
+          "value": 2,
+          "c_expr": "AV_PIX_FMT_RGB24"
+        },
+        {
+          "name": "AV_PIX_FMT_BGR24",
+          "type": "Int32",
+          "value": 3,
+          "c_expr": "AV_PIX_FMT_BGR24"
+        },
+        {
+          "name": "AV_PIX_FMT_YUV422P",
+          "type": "Int32",
+          "value": 4,
+          "c_expr": "AV_PIX_FMT_YUV422P"
+        },
+        {
+          "name": "AV_PIX_FMT_YUV444P",
+          "type": "Int32",
+          "value": 5,
+          "c_expr": "AV_PIX_FMT_YUV444P"
+        },
+        {
+          "name": "AV_PIX_FMT_GRAY8",
+          "type": "Int32",
+          "value": 8,
+          "c_expr": "AV_PIX_FMT_GRAY8"
+        },
+        {
+          "name": "AV_PIX_FMT_NV12",
+          "type": "Int32",
+          "value": 23,
+          "c_expr": "AV_PIX_FMT_NV12"
+        },
+        {
+          "name": "AV_PIX_FMT_NV21",
+          "type": "Int32",
+          "value": 24,
+          "c_expr": "AV_PIX_FMT_NV21"
+        },
+        {
+          "name": "AV_PIX_FMT_ARGB",
+          "type": "Int32",
+          "value": 25,
+          "c_expr": "AV_PIX_FMT_ARGB"
+        },
+        {
+          "name": "AV_PIX_FMT_RGBA",
+          "type": "Int32",
+          "value": 26,
+          "c_expr": "AV_PIX_FMT_RGBA"
+        },
+        {
+          "name": "AV_PIX_FMT_ABGR",
+          "type": "Int32",
+          "value": 27,
+          "c_expr": "AV_PIX_FMT_ABGR"
+        },
+        {
+          "name": "AV_PIX_FMT_BGRA",
+          "type": "Int32",
+          "value": 28,
+          "c_expr": "AV_PIX_FMT_BGRA"
+        },
+        {
+          "name": "AV_SAMPLE_FMT_NONE",
+          "type": "Int32",
+          "value": -1,
+          "c_expr": "AV_SAMPLE_FMT_NONE"
+        },
+        {
+          "name": "AV_SAMPLE_FMT_U8",
+          "type": "Int32",
+          "value": 0,
+          "c_expr": "AV_SAMPLE_FMT_U8"
+        },
+        {
+          "name": "AV_SAMPLE_FMT_S16",
+          "type": "Int32",
+          "value": 1,
+          "c_expr": "AV_SAMPLE_FMT_S16"
+        },
+        {
+          "name": "AV_SAMPLE_FMT_S32",
+          "type": "Int32",
+          "value": 2,
+          "c_expr": "AV_SAMPLE_FMT_S32"
+        },
+        {
+          "name": "AV_SAMPLE_FMT_FLT",
+          "type": "Int32",
+          "value": 3,
+          "c_expr": "AV_SAMPLE_FMT_FLT"
+        },
+        {
+          "name": "AV_SAMPLE_FMT_DBL",
+          "type": "Int32",
+          "value": 4,
+          "c_expr": "AV_SAMPLE_FMT_DBL"
+        },
+        {
+          "name": "AV_SAMPLE_FMT_U8P",
+          "type": "Int32",
+          "value": 5,
+          "c_expr": "AV_SAMPLE_FMT_U8P"
+        },
+        {
+          "name": "AV_SAMPLE_FMT_S16P",
+          "type": "Int32",
+          "value": 6,
+          "c_expr": "AV_SAMPLE_FMT_S16P"
+        },
+        {
+          "name": "AV_SAMPLE_FMT_S32P",
+          "type": "Int32",
+          "value": 7,
+          "c_expr": "AV_SAMPLE_FMT_S32P"
+        },
+        {
+          "name": "AV_SAMPLE_FMT_FLTP",
+          "type": "Int32",
+          "value": 8,
+          "c_expr": "AV_SAMPLE_FMT_FLTP"
+        },
+        {
+          "name": "AV_SAMPLE_FMT_DBLP",
+          "type": "Int32",
+          "value": 9,
+          "c_expr": "AV_SAMPLE_FMT_DBLP"
+        },
+        {
+          "name": "AV_SAMPLE_FMT_S64",
+          "type": "Int32",
+          "value": 10,
+          "c_expr": "AV_SAMPLE_FMT_S64"
+        },
+        {
+          "name": "AV_SAMPLE_FMT_S64P",
+          "type": "Int32",
+          "value": 11,
+          "c_expr": "AV_SAMPLE_FMT_S64P"
+        },
+        {
+          "name": "AVMEDIA_TYPE_UNKNOWN",
+          "type": "Int32",
+          "value": -1,
+          "c_expr": "AVMEDIA_TYPE_UNKNOWN"
+        },
+        {
+          "name": "AVMEDIA_TYPE_VIDEO",
+          "type": "Int32",
+          "value": 0,
+          "c_expr": "AVMEDIA_TYPE_VIDEO"
+        },
+        {
+          "name": "AVMEDIA_TYPE_AUDIO",
+          "type": "Int32",
+          "value": 1,
+          "c_expr": "AVMEDIA_TYPE_AUDIO"
+        },
+        {
+          "name": "AVMEDIA_TYPE_DATA",
+          "type": "Int32",
+          "value": 2,
+          "c_expr": "AVMEDIA_TYPE_DATA"
+        },
+        {
+          "name": "AVMEDIA_TYPE_SUBTITLE",
+          "type": "Int32",
+          "value": 3,
+          "c_expr": "AVMEDIA_TYPE_SUBTITLE"
+        },
+        {
+          "name": "AVMEDIA_TYPE_ATTACHMENT",
+          "type": "Int32",
+          "value": 4,
+          "c_expr": "AVMEDIA_TYPE_ATTACHMENT"
+        },
+        {
+          "name": "AV_PICTURE_TYPE_NONE",
+          "type": "Int32",
+          "value": 0,
+          "c_expr": "AV_PICTURE_TYPE_NONE"
+        },
+        {
+          "name": "AV_PICTURE_TYPE_I",
+          "type": "Int32",
+          "value": 1,
+          "c_expr": "AV_PICTURE_TYPE_I"
+        },
+        {
+          "name": "AV_PICTURE_TYPE_P",
+          "type": "Int32",
+          "value": 2,
+          "c_expr": "AV_PICTURE_TYPE_P"
+        },
+        {
+          "name": "AV_PICTURE_TYPE_B",
+          "type": "Int32",
+          "value": 3,
+          "c_expr": "AV_PICTURE_TYPE_B"
+        },
+        {
+          "name": "AVCOL_RANGE_UNSPECIFIED",
+          "type": "Int32",
+          "value": 0,
+          "c_expr": "AVCOL_RANGE_UNSPECIFIED"
+        },
+        {
+          "name": "AVCOL_RANGE_MPEG",
+          "type": "Int32",
+          "value": 1,
+          "c_expr": "AVCOL_RANGE_MPEG"
+        },
+        {
+          "name": "AVCOL_RANGE_JPEG",
+          "type": "Int32",
+          "value": 2,
+          "c_expr": "AVCOL_RANGE_JPEG"
+        },
+        {
+          "name": "AV_ROUND_ZERO",
+          "type": "Int32",
+          "value": 0,
+          "c_expr": "AV_ROUND_ZERO"
+        },
+        {
+          "name": "AV_ROUND_INF",
+          "type": "Int32",
+          "value": 1,
+          "c_expr": "AV_ROUND_INF"
+        },
+        {
+          "name": "AV_ROUND_DOWN",
+          "type": "Int32",
+          "value": 2,
+          "c_expr": "AV_ROUND_DOWN"
+        },
+        {
+          "name": "AV_ROUND_UP",
+          "type": "Int32",
+          "value": 3,
+          "c_expr": "AV_ROUND_UP"
+        },
+        {
+          "name": "AV_ROUND_NEAR_INF",
+          "type": "Int32",
+          "value": 5,
+          "c_expr": "AV_ROUND_NEAR_INF"
+        },
+        {
+          "name": "AV_ROUND_PASS_MINMAX",
+          "type": "Int32",
+          "value": 8192,
+          "c_expr": "AV_ROUND_PASS_MINMAX"
+        },
+        {
+          "name": "AV_LOG_QUIET",
+          "type": "Int32",
+          "value": -8,
+          "c_expr": "AV_LOG_QUIET"
+        },
+        {
+          "name": "AV_LOG_PANIC",
+          "type": "Int32",
+          "value": 0,
+          "c_expr": "AV_LOG_PANIC"
+        },
+        {
+          "name": "AV_LOG_FATAL",
+          "type": "Int32",
+          "value": 8,
+          "c_expr": "AV_LOG_FATAL"
+        },
+        {
+          "name": "AV_LOG_ERROR",
+          "type": "Int32",
+          "value": 16,
+          "c_expr": "AV_LOG_ERROR"
+        },
+        {
+          "name": "AV_LOG_WARNING",
+          "type": "Int32",
+          "value": 24,
+          "c_expr": "AV_LOG_WARNING"
+        },
+        {
+          "name": "AV_LOG_INFO",
+          "type": "Int32",
+          "value": 32,
+          "c_expr": "AV_LOG_INFO"
+        },
+        {
+          "name": "AV_LOG_VERBOSE",
+          "type": "Int32",
+          "value": 40,
+          "c_expr": "AV_LOG_VERBOSE"
+        },
+        {
+          "name": "AV_LOG_DEBUG",
+          "type": "Int32",
+          "value": 48,
+          "c_expr": "AV_LOG_DEBUG"
+        },
+        {
+          "name": "AV_LOG_TRACE",
+          "type": "Int32",
+          "value": 56,
+          "c_expr": "AV_LOG_TRACE"
+        },
+        {
+          "name": "HWDEVICE_TYPE_NONE",
+          "type": "Int32",
+          "value": 0,
+          "c_expr": "AV_HWDEVICE_TYPE_NONE",
+          "doc": "`AV_HWDEVICE_TYPE_NONE` (0)."
+        },
+        {
+          "name": "AV_FRAME_DATA_A53_CC",
+          "type": "Int32",
+          "value": 1,
+          "c_expr": "AV_FRAME_DATA_A53_CC",
+          "doc": "AV_FRAME_DATA_A53_CC (1)."
+        },
+        {
+          "name": "AV_FRAME_DATA_DISPLAYMATRIX",
+          "type": "Int32",
+          "value": 6,
+          "c_expr": "AV_FRAME_DATA_DISPLAYMATRIX",
+          "doc": "AV_FRAME_DATA_DISPLAYMATRIX (6)."
+        },
+        {
+          "name": "AV_FRAME_DATA_MASTERING_DISPLAY_METADATA",
+          "type": "Int32",
+          "value": 11,
+          "c_expr": "AV_FRAME_DATA_MASTERING_DISPLAY_METADATA",
+          "doc": "AV_FRAME_DATA_MASTERING_DISPLAY_METADATA (11)."
+        },
+        {
+          "name": "AV_FRAME_DATA_GOP_TIMECODE",
+          "type": "Int32",
+          "value": 12,
+          "c_expr": "AV_FRAME_DATA_GOP_TIMECODE",
+          "doc": "AV_FRAME_DATA_GOP_TIMECODE (12)."
+        },
+        {
+          "name": "AV_FRAME_DATA_CONTENT_LIGHT_LEVEL",
+          "type": "Int32",
+          "value": 14,
+          "c_expr": "AV_FRAME_DATA_CONTENT_LIGHT_LEVEL",
+          "doc": "AV_FRAME_DATA_CONTENT_LIGHT_LEVEL (14)."
+        }
+      ]
+    },
+    {
+      "package": "AvCodec",
+      "output": "AvCodec/avcodec_constants.generated.mbt",
+      "headers": [
+        "<libavcodec/avcodec.h>",
+        "<libavcodec/codec_id.h>",
+        "<libavcodec/packet.h>"
+      ],
+      "items": [
+        {
+          "name": "AV_CODEC_ID_NONE",
+          "type": "Int32",
+          "value": 0,
+          "c_expr": "AV_CODEC_ID_NONE"
+        },
+        {
+          "name": "AV_CODEC_ID_MPEG4",
+          "type": "Int32",
+          "value": 12,
+          "c_expr": "AV_CODEC_ID_MPEG4"
+        },
+        {
+          "name": "AV_CODEC_ID_RAWVIDEO",
+          "type": "Int32",
+          "value": 13,
+          "c_expr": "AV_CODEC_ID_RAWVIDEO"
+        },
+        {
+          "name": "AV_CODEC_ID_H264",
+          "type": "Int32",
+          "value": 27,
+          "c_expr": "AV_CODEC_ID_H264"
+        },
+        {
+          "name": "AV_CODEC_ID_AAC",
+          "type": "Int32",
+          "value": 86018,
+          "c_expr": "AV_CODEC_ID_AAC"
+        },
+        {
+          "name": "AV_CODEC_ID_PCM_S16LE",
+          "type": "Int32",
+          "value": 65536,
+          "c_expr": "AV_CODEC_ID_PCM_S16LE"
+        },
+        {
+          "name": "AV_CODEC_ID_SRT",
+          "type": "Int32",
+          "value": 94216,
+          "c_expr": "AV_CODEC_ID_SRT"
+        },
+        {
+          "name": "AV_CODEC_ID_SUBRIP",
+          "type": "Int32",
+          "value": 94225,
+          "c_expr": "AV_CODEC_ID_SUBRIP"
+        },
+        {
+          "name": "AV_CODEC_ID_ASS",
+          "type": "Int32",
+          "value": 94230,
+          "c_expr": "AV_CODEC_ID_ASS"
+        },
+        {
+          "name": "AV_PKT_FLAG_KEY",
+          "type": "Int32",
+          "value": 1,
+          "c_expr": "AV_PKT_FLAG_KEY"
+        },
+        {
+          "name": "FF_THREAD_FRAME",
+          "type": "Int32",
+          "value": 1,
+          "c_expr": "FF_THREAD_FRAME",
+          "doc": "Decode/encode more than one frame at once (FF_THREAD_FRAME)."
+        },
+        {
+          "name": "FF_THREAD_SLICE",
+          "type": "Int32",
+          "value": 2,
+          "c_expr": "FF_THREAD_SLICE",
+          "doc": "Decode/encode more than one part of a single frame at once (FF_THREAD_SLICE)."
+        },
+        {
+          "name": "AV_PKT_DATA_PALETTE",
+          "type": "Int32",
+          "value": 0,
+          "c_expr": "AV_PKT_DATA_PALETTE",
+          "doc": "AV_PKT_DATA_PALETTE (0)."
+        },
+        {
+          "name": "AV_PKT_DATA_NEW_EXTRADATA",
+          "type": "Int32",
+          "value": 1,
+          "c_expr": "AV_PKT_DATA_NEW_EXTRADATA",
+          "doc": "AV_PKT_DATA_NEW_EXTRADATA (1)."
+        },
+        {
+          "name": "AV_PKT_DATA_DISPLAYMATRIX",
+          "type": "Int32",
+          "value": 5,
+          "c_expr": "AV_PKT_DATA_DISPLAYMATRIX",
+          "doc": "AV_PKT_DATA_DISPLAYMATRIX (5)."
+        },
+        {
+          "name": "AV_PKT_DATA_MASTERING_DISPLAY_METADATA",
+          "type": "Int32",
+          "value": 20,
+          "c_expr": "AV_PKT_DATA_MASTERING_DISPLAY_METADATA",
+          "doc": "AV_PKT_DATA_MASTERING_DISPLAY_METADATA (20)."
+        },
+        {
+          "name": "AV_PKT_DATA_CONTENT_LIGHT_LEVEL",
+          "type": "Int32",
+          "value": 22,
+          "c_expr": "AV_PKT_DATA_CONTENT_LIGHT_LEVEL",
+          "doc": "AV_PKT_DATA_CONTENT_LIGHT_LEVEL (22)."
+        },
+        {
+          "name": "SUBTITLE_NONE",
+          "type": "Int32",
+          "value": 0,
+          "c_expr": "SUBTITLE_NONE",
+          "doc": "AVSubtitleType constants."
+        },
+        {
+          "name": "SUBTITLE_BITMAP",
+          "type": "Int32",
+          "value": 1,
+          "c_expr": "SUBTITLE_BITMAP"
+        },
+        {
+          "name": "SUBTITLE_TEXT",
+          "type": "Int32",
+          "value": 2,
+          "c_expr": "SUBTITLE_TEXT"
+        },
+        {
+          "name": "SUBTITLE_ASS",
+          "type": "Int32",
+          "value": 3,
+          "c_expr": "SUBTITLE_ASS"
+        }
+      ]
+    },
+    {
+      "package": "AvFormat",
+      "output": "AvFormat/avformat_constants.generated.mbt",
+      "headers": [
+        "<stdio.h>",
+        "<libavutil/avutil.h>",
+        "<libavformat/avformat.h>",
+        "<libavformat/avio.h>"
+      ],
+      "items": [
+        {
+          "name": "AVMEDIA_TYPE_UNKNOWN",
+          "type": "Int32",
+          "value": -1,
+          "c_expr": "AVMEDIA_TYPE_UNKNOWN"
+        },
+        {
+          "name": "AVMEDIA_TYPE_VIDEO",
+          "type": "Int32",
+          "value": 0,
+          "c_expr": "AVMEDIA_TYPE_VIDEO"
+        },
+        {
+          "name": "AVMEDIA_TYPE_AUDIO",
+          "type": "Int32",
+          "value": 1,
+          "c_expr": "AVMEDIA_TYPE_AUDIO"
+        },
+        {
+          "name": "AVMEDIA_TYPE_DATA",
+          "type": "Int32",
+          "value": 2,
+          "c_expr": "AVMEDIA_TYPE_DATA"
+        },
+        {
+          "name": "AVMEDIA_TYPE_SUBTITLE",
+          "type": "Int32",
+          "value": 3,
+          "c_expr": "AVMEDIA_TYPE_SUBTITLE"
+        },
+        {
+          "name": "AVMEDIA_TYPE_ATTACHMENT",
+          "type": "Int32",
+          "value": 4,
+          "c_expr": "AVMEDIA_TYPE_ATTACHMENT"
+        },
+        {
+          "name": "AVMEDIA_TYPE_NB",
+          "type": "Int32",
+          "value": 5,
+          "c_expr": "AVMEDIA_TYPE_NB"
+        },
+        {
+          "name": "AVSEEK_FLAG_BACKWARD",
+          "type": "Int32",
+          "value": 1,
+          "c_expr": "AVSEEK_FLAG_BACKWARD",
+          "doc": "`AVSEEK_FLAG_BACKWARD`: seek to any frame before the requested timestamp."
+        },
+        {
+          "name": "AVSEEK_FLAG_BYTE",
+          "type": "Int32",
+          "value": 2,
+          "c_expr": "AVSEEK_FLAG_BYTE",
+          "doc": "`AVSEEK_FLAG_BYTE`: seeking based on position in bytes."
+        },
+        {
+          "name": "AVSEEK_FLAG_ANY",
+          "type": "Int32",
+          "value": 4,
+          "c_expr": "AVSEEK_FLAG_ANY",
+          "doc": "`AVSEEK_FLAG_ANY`: seek to any frame, not just keyframes."
+        },
+        {
+          "name": "AVSEEK_FLAG_FRAME",
+          "type": "Int32",
+          "value": 8,
+          "c_expr": "AVSEEK_FLAG_FRAME",
+          "doc": "`AVSEEK_FLAG_FRAME`: seeking based on frame number."
+        },
+        {
+          "name": "AVSEEK_SET",
+          "type": "Int32",
+          "value": 0,
+          "c_expr": "SEEK_SET",
+          "doc": "Seek from beginning of stream (SEEK_SET)."
+        },
+        {
+          "name": "AVSEEK_CUR",
+          "type": "Int32",
+          "value": 1,
+          "c_expr": "SEEK_CUR",
+          "doc": "Seek relative to current position (SEEK_CUR)."
+        },
+        {
+          "name": "AVSEEK_END",
+          "type": "Int32",
+          "value": 2,
+          "c_expr": "SEEK_END",
+          "doc": "Seek relative to end of stream (SEEK_END)."
+        },
+        {
+          "name": "AVSEEK_SIZE",
+          "type": "Int32",
+          "value": 65536,
+          "c_expr": "AVSEEK_SIZE",
+          "doc": "Query total stream size in AVIO seek callback (AVSEEK_SIZE)."
+        },
+        {
+          "name": "AVSEEK_FORCE",
+          "type": "Int32",
+          "value": 131072,
+          "c_expr": "AVSEEK_FORCE",
+          "doc": "Force seek even on unseekable streams (AVSEEK_FORCE)."
+        }
+      ]
+    }
+  ],
+  "frame_enum_accessors": {
+    "native_c_output": "AvUtil/glue.generated.c",
+    "native_mbt_output": "AvUtil/avutil_ffi.generated_native.mbt",
+    "js_mbt_output": "AvUtil/avutil_ffi.generated_js.mbt",
+    "items": [
+      {
+        "name": "pict_type",
+        "c_field": "pict_type",
+        "c_enum_type": "enum AVPictureType",
+        "doc_get": "Picture type (`AV_PICTURE_TYPE_*`)."
+      },
+      {
+        "name": "color_range",
+        "c_field": "color_range",
+        "c_enum_type": "enum AVColorRange"
+      },
+      {
+        "name": "color_primaries",
+        "c_field": "color_primaries",
+        "c_enum_type": "enum AVColorPrimaries"
+      },
+      {
+        "name": "color_trc",
+        "c_field": "color_trc",
+        "c_enum_type": "enum AVColorTransferCharacteristic"
+      },
+      {
+        "name": "colorspace",
+        "c_field": "colorspace",
+        "c_enum_type": "enum AVColorSpace"
+      }
+    ]
+  },
+  "codec_ctx_int_accessors": {
+    "native_c_output": "AvCodec/glue.generated.c",
+    "wasm_c_output": "wasm/mbt_ffmpeg_wasm.generated.c",
+    "native_mbt_output": "AvCodec/avcodec_ffi.generated_native.mbt",
+    "js_mbt_output": "AvCodec/avcodec_ffi.generated_js.mbt",
+    "items": [
+      {
+        "name": "thread_count",
+        "c_field": "thread_count",
+        "param_name": "count",
+        "min_value": 0,
+        "doc_set": "Set codec thread_count before open (0 = auto).",
+        "doc_get": "Configured thread_count (0 when closed or auto)."
+      },
+      {
+        "name": "thread_type",
+        "c_field": "thread_type",
+        "param_name": "thread_type",
+        "min_value": 0,
+        "doc_set": "Set codec thread_type bitmask (FF_THREAD_FRAME / FF_THREAD_SLICE) before open.",
+        "doc_get": "Configured thread_type bitmask (0 when closed/unset)."
+      }
+    ]
+  },
+  "wasm_exports": {
+    "sources": [
+      "wasm/mbt_ffmpeg_wasm.c",
+      "wasm/mbt_ffmpeg_wasm.generated.c"
+    ],
+    "output": "wasm/exports.generated.mjs"
+  }
+}

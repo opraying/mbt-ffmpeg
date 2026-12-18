@@ -15,7 +15,9 @@ options(
   link: { "native": { "stub-cc-flags": "${build.FFMPEG_STUB_CC_FLAGS}" } },
   targets: {
     "avcodec_native.mbt": [ "native" ],
+    "avcodec_ffi.generated_native.mbt": [ "native" ],
     "avcodec_js.mbt": [ "js" ],
+    "avcodec_ffi.generated_js.mbt": [ "js" ],
     "avcodec_test.mbt": [ "native" ],
     "avcodec_js_test.mbt": [ "js" ],
   },

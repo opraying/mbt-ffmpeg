@@ -54,6 +54,7 @@ Cross-platform MoonBit bindings for FFmpeg's libav* C libraries, module `oprayin
 
 ## Development & Release Workflow
 
+- **Hybrid FFI codegen**: mechanical FFmpeg constants, 1:1 struct field accessors, and `wasm/exports.generated.mjs` are generated from `ffi-spec.json` via `python3 scripts/gen-ffi.py` (CI runs `python3 scripts/gen-ffi.py --check --verify-headers` before `python3 scripts/check-abi.py`). Keep ownership/refcount/finalizer/zero-copy/AVIO callback glue hand-written.
 - **Daily loop**: load workspace env → edit → `./scripts/ffmpeg-build.sh check|test|check-js|test-js` → `moon info --target native` → `moon fmt` → Conventional Commits.
 - **Parallel porting (Phase 2)**: one package per sub-agent following `docs/PORTING.md` (both `*_native.mbt` + `glue.c` and `*_js.mbt` + `wasm/` exports).
 - **App packaging (`mx`)**: end-user macOS/iOS/Android/Web packaging is handled by `mx` (`opraying/xtool`).
