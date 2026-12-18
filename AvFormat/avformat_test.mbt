@@ -431,3 +431,241 @@ test "AvFormat+AvCodec: decode tone.wav fixture end to end" {
   dec.close()
   ctx.close()
 }
+
+///|
+fn fill_gray_yuv(
+  frame : @AvUtil.Frame,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  let w = frame.width().to_int()
+  let h = frame.height().to_int()
+  frame.copy_plane_from(0, Bytes::make(w * h, b'\x80'))
+  let cw = (w + 1) / 2
+  let ch = (h + 1) / 2
+  frame.copy_plane_from(1, Bytes::make(cw * ch, b'\x80'))
+  frame.copy_plane_from(2, Bytes::make(cw * ch, b'\x80'))
+}
+
+///|
+fn open_mpeg4_encoder() -> @AvCodec.CodecContext raise @FfmpegRuntime.FFmpegError {
+  let enc_codec = match @AvCodec.find_encoder(@AvCodec.AV_CODEC_ID_MPEG4) {
+    Some(c) => c
+    None => abort("mpeg4 encoder must be registered")
+  }
+  let enc = @AvCodec.CodecContext::new(enc_codec)
+  enc.set_width(160)
+  enc.set_height(120)
+  enc.set_pix_fmt(@AvUtil.PIX_FMT_YUV420P)
+  enc.set_time_base(@AvUtil.Rational::new(1L, 25L))
+  enc.set_bit_rate(400_000L)
+  enc.set_gop_size(12)
+  enc.set_max_b_frames(0)
+  @AvCodec.open_encoder(enc, enc_codec)
+  enc
+}
+
+///|
+fn drain_mpeg4_to_mux(
+  enc : @AvCodec.CodecContext,
+  mux : @AvFormat.FormatOutputContext,
+  idx : Int32,
+  src_tb : @AvUtil.Rational,
+) -> Int32 raise @FfmpegRuntime.FFmpegError {
+  let dst_tb = match mux.stream_time_base(idx) {
+    Some(t) => t
+    None => src_tb
+  }
+  let mut n = 0
+  while true {
+    match enc.receive_packet() {
+      @AvCodec.ReceivePacketOutcome::Packet(pkt) => {
+        pkt.rescale_ts(src_tb, dst_tb)
+        pkt.set_stream_index(idx)
+        mux.write_packet(pkt)
+        n = n + 1
+        pkt.close()
+      }
+      @AvCodec.ReceivePacketOutcome::Eagain => break
+      @AvCodec.ReceivePacketOutcome::Eof => break
+    }
+  }
+  n
+}
+
+///|
+fn mux_synthetic_mpeg4(format_name : String, copy_from_ctx : Bool) -> Bytes {
+  try {
+    let enc = open_mpeg4_encoder()
+    let src_tb = enc.time_base()
+    let mux = @AvFormat.open_output_bytes(format_name)
+    let idx = mux.add_stream(@AvCodec.AV_CODEC_ID_MPEG4)
+    mux.set_stream_video(
+      idx,
+      @AvCodec.AV_CODEC_ID_MPEG4,
+      160,
+      120,
+      @AvUtil.PIX_FMT_YUV420P,
+      1,
+      25,
+      bit_rate=400_000L,
+    )
+    if mux.stream_width(idx) != Some(160) || mux.stream_height(idx) != Some(120) {
+      abort("set_stream_video did not store 160x120 on \{format_name}")
+    }
+    if copy_from_ctx {
+      mux.copy_stream_parameters_from_context(idx, enc)
+    } else {
+      let par = enc.parameters_from_context()
+      mux.set_stream_extradata(idx, par.extradata())
+      mux.copy_codec_parameters(idx, par)
+      par.close()
+    }
+    mux.write_header()
+    let mut encoded = 0
+    for i in 0..<4 {
+      let frame = enc.new_frame(0)
+      fill_gray_yuv(frame)
+      @AvCodec.set_frame_pts(frame, i.to_int64())
+      enc.send_frame(Some(frame))
+      encoded = encoded + drain_mpeg4_to_mux(enc, mux, idx, src_tb)
+      frame.close()
+    }
+    enc.send_frame(None)
+    encoded = encoded + drain_mpeg4_to_mux(enc, mux, idx, src_tb)
+    if encoded < 1 {
+      abort("\{format_name} mux produced no packets")
+    }
+    mux.write_trailer()
+    let muxed = mux.finalize()
+    enc.close()
+    muxed
+  } catch {
+    e => abort("\{format_name} mux failed: \{e}")
+  }
+}
+
+///|
+fn assert_mpeg4_roundtrip(format_name : String, muxed : Bytes) -> Unit {
+  if muxed.length() <= 0 {
+    abort("\{format_name} muxed buffer is empty")
+  }
+  let round = @AvFormat.open_input_bytes(muxed) catch {
+    e => abort("\{format_name} open_input_bytes failed: \{e}")
+  }
+  if round.stream_count() != 1 {
+    abort("\{format_name} expected 1 stream, got \{round.stream_count()}")
+  }
+  if round.stream_media_type(0) != Some(@AvFormat.AVMEDIA_TYPE_VIDEO) {
+    abort("\{format_name} expected video stream")
+  }
+  if round.stream_codec_id(0) != Some(@AvCodec.AV_CODEC_ID_MPEG4) {
+    abort("\{format_name} expected mpeg4 codec id")
+  }
+  if round.stream_width(0) != Some(160) {
+    abort("\{format_name} expected width 160")
+  }
+  if round.stream_height(0) != Some(120) {
+    abort("\{format_name} expected height 120")
+  }
+  match round.stream_codec_name(0) {
+    Some(name) =>
+      if name != "mpeg4" {
+        abort("\{format_name} expected codec name mpeg4, got \{name}")
+      }
+    None => abort("\{format_name} round-trip must report mpeg4")
+  }
+  let mut packets = 0
+  let mut eof = false
+  while !eof {
+    let pkt = round.read_packet() catch {
+      e => abort("\{format_name} read_packet failed: \{e}")
+    }
+    match pkt {
+      Some(pkt) => {
+        if pkt.stream_index() != 0 {
+          abort("\{format_name} packet stream_index != 0")
+        }
+        if pkt.size() <= 0 {
+          abort("\{format_name} empty packet")
+        }
+        packets = packets + 1
+        pkt.close()
+      }
+      None => eof = true
+    }
+  }
+  if packets < 1 {
+    abort("\{format_name} demuxed no packets")
+  }
+  round.close()
+}
+
+///|
+test "AvFormat: set_stream_video validation" {
+  let dst = @AvFormat.open_output_bytes("avi")
+  let idx = dst.add_stream(@AvCodec.AV_CODEC_ID_MPEG4)
+  let err_w : @FfmpegRuntime.FFmpegError? = try {
+    dst.set_stream_video(idx, @AvCodec.AV_CODEC_ID_MPEG4, 0, 120, 0, 1, 25)
+    None
+  } catch {
+    e => Some(e)
+  }
+  match err_w {
+    Some(@FfmpegRuntime.FFmpegError(code~, ..)) => assert_eq(code, -22)
+    None => abort("width <= 0 must raise EINVAL")
+  }
+  let err_tb : @FfmpegRuntime.FFmpegError? = try {
+    dst.set_stream_video(idx, @AvCodec.AV_CODEC_ID_MPEG4, 160, 120, 0, 1, 0)
+    None
+  } catch {
+    e => Some(e)
+  }
+  match err_tb {
+    Some(@FfmpegRuntime.FFmpegError(code~, ..)) => assert_eq(code, -22)
+    None => abort("time_base_den <= 0 must raise EINVAL")
+  }
+  let err_idx : @FfmpegRuntime.FFmpegError? = try {
+    dst.set_stream_video(3, @AvCodec.AV_CODEC_ID_MPEG4, 160, 120, 0, 1, 25)
+    None
+  } catch {
+    e => Some(e)
+  }
+  match err_idx {
+    Some(@FfmpegRuntime.FFmpegError(code~, ..)) => assert_eq(code, -22)
+    None => abort("out-of-range stream index must raise EINVAL")
+  }
+  dst.set_stream_video(
+    idx,
+    @AvCodec.AV_CODEC_ID_MPEG4,
+    160,
+    120,
+    @AvUtil.PIX_FMT_YUV420P,
+    1,
+    25,
+    bit_rate=400_000L,
+  )
+  assert_eq(dst.stream_width(idx), Some(160))
+  assert_eq(dst.stream_height(idx), Some(120))
+  dst.close()
+  let err_closed : @FfmpegRuntime.FFmpegError? = try {
+    dst.set_stream_video(0, @AvCodec.AV_CODEC_ID_MPEG4, 160, 120, 0, 1, 25)
+    None
+  } catch {
+    e => Some(e)
+  }
+  match err_closed {
+    Some(@FfmpegRuntime.FFmpegError(code~, ..)) => assert_eq(code, -22)
+    None => abort("set_stream_video after close must raise EINVAL")
+  }
+}
+
+///|
+test "AvFormat: in-memory Matroska MPEG-4 mux/demux round-trip" {
+  let muxed = mux_synthetic_mpeg4("matroska", true)
+  assert_mpeg4_roundtrip("matroska", muxed)
+}
+
+///|
+test "AvFormat: in-memory MP4 MPEG-4 mux/demux via set_stream_video" {
+  let muxed = mux_synthetic_mpeg4("mp4", false)
+  assert_mpeg4_roundtrip("mp4", muxed)
+}

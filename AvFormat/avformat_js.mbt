@@ -195,9 +195,28 @@ pub struct FormatContext {
 }
 
 ///|
+priv struct OutStreamVideo {
+  width : Int32
+  height : Int32
+  tb_num : Int64
+  tb_den : Int64
+}
+
+///|
+fn empty_out_video() -> OutStreamVideo {
+  { width: 0, height: 0, tb_num: 1L, tb_den: 1L, }
+}
+
+///|
+fn empty_video_slots() -> Array[OutStreamVideo] {
+  []
+}
+
+///|
 pub struct FormatOutputContext {
   priv mut closed : Bool
   priv mut handle : Int32
+  priv mut video : Array[OutStreamVideo]
 }
 
 ///|
@@ -237,7 +256,11 @@ pub fn open_input_bytes(
 pub fn open_output_path(
   _path : Bytes,
 ) -> FormatOutputContext raise @FfmpegRuntime.FFmpegError {
-  let ctx : FormatOutputContext = { closed: false, handle: 0, }
+  let ctx : FormatOutputContext = {
+    closed: false,
+    handle: 0,
+    video: empty_video_slots(),
+  }
   ctx.close()
   raise @FfmpegRuntime.FFmpegError::not_initialized(
     "AvFormat::open_output_path",
@@ -255,7 +278,7 @@ pub fn open_output_bytes(
   }
   let rc = @FfmpegRuntime.wasm_call2("mbt_wasm_open_output_bytes", ptr, len)
   wasm_free_ptr(ptr)
-  { closed: false, handle: wasm_check_handle(rc), }
+  { closed: false, handle: wasm_check_handle(rc), video: empty_video_slots(), }
 }
 
 ///|
@@ -326,6 +349,36 @@ pub fn FormatContext::stream_codec_id(
     None
   } else {
     Some(id)
+  }
+}
+
+///|
+pub fn FormatContext::stream_width(
+  self : FormatContext,
+  index : Int32,
+) -> Int32? {
+  if self.closed || !wasm_live_handle(self.handle) {
+    return None
+  }
+  if index < 0 || index >= self.stream_count() {
+    None
+  } else {
+    None
+  }
+}
+
+///|
+pub fn FormatContext::stream_height(
+  self : FormatContext,
+  index : Int32,
+) -> Int32? {
+  if self.closed || !wasm_live_handle(self.handle) {
+    return None
+  }
+  if index < 0 || index >= self.stream_count() {
+    None
+  } else {
+    None
   }
 }
 
@@ -622,6 +675,7 @@ pub fn FormatOutputContext::close(self : FormatOutputContext) -> Unit {
   }
   self.handle = 0
   self.closed = true
+  self.video = empty_video_slots()
 }
 
 ///|
@@ -656,6 +710,20 @@ fn require_output_open(
 }
 
 ///|
+fn FormatOutputContext::ensure_video_slot(
+  self : FormatOutputContext,
+  index : Int32,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  if index < 0 {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  let i = index.to_int()
+  while self.video.length() <= i {
+    self.video.push(empty_out_video())
+  }
+}
+
+///|
 pub fn FormatOutputContext::add_stream(
   self : FormatOutputContext,
   codec_id : Int32,
@@ -671,6 +739,7 @@ pub fn FormatOutputContext::add_stream(
     codec_id,
   )
   @FfmpegRuntime.check(idx)
+  self.ensure_video_slot(idx)
   idx
 }
 
@@ -720,6 +789,16 @@ pub fn FormatOutputContext::set_stream_time_base(
       time_base.den.to_int(),
     ),
   )
+  if index >= 0 {
+    self.ensure_video_slot(index)
+    let prev = self.video[index.to_int()]
+    self.video[index.to_int()] = {
+      width: prev.width,
+      height: prev.height,
+      tb_num: time_base.num,
+      tb_den: time_base.den,
+    }
+  }
 }
 
 ///|
@@ -743,6 +822,171 @@ pub fn FormatOutputContext::set_stream_audio(
       channels,
     ),
   )
+}
+
+///|
+pub fn FormatOutputContext::set_stream_video(
+  self : FormatOutputContext,
+  index : Int32,
+  codec_id : Int32,
+  width : Int32,
+  height : Int32,
+  pix_fmt : Int32,
+  time_base_num : Int32,
+  time_base_den : Int32,
+  bit_rate~ : Int64 = 0L,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  if self.closed {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  require_wasm("AvFormat::set_stream_video")
+  require_output_open(self)
+  if width <= 0 ||
+    height <= 0 ||
+    time_base_num <= 0 ||
+    time_base_den <= 0 ||
+    bit_rate < 0L {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  if index < 0 || index >= self.stream_count() || codec_id < 0 {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  ignore(pix_fmt)
+  self.ensure_video_slot(index)
+  let tb_num = time_base_num.to_int64()
+  let tb_den = time_base_den.to_int64()
+  self.video[index.to_int()] = { width, height, tb_num, tb_den, }
+  self.set_stream_time_base(index, @AvUtil.Rational::new(tb_num, tb_den))
+}
+
+///|
+pub fn FormatOutputContext::set_stream_extradata(
+  self : FormatOutputContext,
+  index : Int32,
+  data : Bytes,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  if self.closed {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  require_wasm("AvFormat::set_stream_extradata")
+  require_output_open(self)
+  if index < 0 || index >= self.stream_count() {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  self.ensure_video_slot(index)
+  ignore(data.length())
+}
+
+///|
+pub fn FormatOutputContext::copy_codec_parameters(
+  self : FormatOutputContext,
+  index : Int32,
+  params : @AvCodec.CodecParameters,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  if self.closed {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  require_wasm("AvFormat::copy_codec_parameters")
+  require_output_open(self)
+  if index < 0 || index >= self.stream_count() || params.is_closed() {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  self.ensure_video_slot(index)
+  let prev = self.video[index.to_int()]
+  self.video[index.to_int()] = {
+    width: params.width(),
+    height: params.height(),
+    tb_num: prev.tb_num,
+    tb_den: prev.tb_den,
+  }
+  ignore(params.codec_id())
+  ignore(params.format())
+  ignore(params.bit_rate())
+  ignore(params.extradata().length())
+}
+
+///|
+pub fn FormatOutputContext::copy_stream_parameters_from_context(
+  self : FormatOutputContext,
+  index : Int32,
+  codec_ctx : @AvCodec.CodecContext,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  let par = codec_ctx.parameters_from_context()
+  self.copy_codec_parameters(index, par)
+  self.set_stream_time_base(index, codec_ctx.time_base())
+  par.close()
+}
+
+///|
+pub fn FormatOutputContext::set_stream_codec_parameters(
+  self : FormatOutputContext,
+  index : Int32,
+  params : @AvCodec.CodecParameters,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  self.copy_codec_parameters(index, params)
+}
+
+///|
+pub fn FormatOutputContext::stream_width(
+  self : FormatOutputContext,
+  index : Int32,
+) -> Int32? {
+  if self.closed || index < 0 {
+    return None
+  }
+  let i = index.to_int()
+  if i >= self.video.length() {
+    None
+  } else {
+    let w = self.video[i].width
+    if w <= 0 {
+      None
+    } else {
+      Some(w)
+    }
+  }
+}
+
+///|
+pub fn FormatOutputContext::stream_height(
+  self : FormatOutputContext,
+  index : Int32,
+) -> Int32? {
+  if self.closed || index < 0 {
+    return None
+  }
+  let i = index.to_int()
+  if i >= self.video.length() {
+    None
+  } else {
+    let h = self.video[i].height
+    if h <= 0 {
+      None
+    } else {
+      Some(h)
+    }
+  }
+}
+
+///|
+pub fn FormatOutputContext::stream_time_base(
+  self : FormatOutputContext,
+  index : Int32,
+) -> @AvUtil.Rational? {
+  if self.closed || index < 0 {
+    return None
+  }
+  let i = index.to_int()
+  if i >= self.video.length() {
+    None
+  } else {
+    let den = self.video[i].tb_den
+    if den == 0L {
+      None
+    } else {
+      Some(@AvUtil.Rational::new(self.video[i].tb_num, den))
+    }
+  }
 }
 
 ///|
@@ -869,6 +1113,7 @@ pub fn FormatOutputContext::finalize(
   let n = @FfmpegRuntime.wasm_call1("mbt_wasm_finalize_output", self.handle)
   self.handle = 0
   self.closed = true
+  self.video = empty_video_slots()
   @FfmpegRuntime.check(n)
   wasm_take_blob(n)
 }

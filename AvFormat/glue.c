@@ -39,8 +39,10 @@
 #include <libavformat/avformat.h>
 #include <libavformat/avio.h>
 #include <libavutil/channel_layout.h>
+#include <libavutil/common.h>
 #include <libavutil/dict.h>
 #include <libavutil/error.h>
+#include <libavutil/intreadwrite.h>
 #include <libavutil/mem.h>
 #include <libavutil/samplefmt.h>
 #include <moonbit.h>
@@ -358,6 +360,22 @@ int32_t mbt_avformat_stream_codec_id(moonbit_value_t obj, int32_t index) {
   return (int32_t)st->codecpar->codec_id;
 }
 
+int32_t mbt_avformat_stream_width(moonbit_value_t obj, int32_t index) {
+  AVStream *st = mbt_stream(mbt_unwrap(obj), index);
+  if (st == NULL || st->codecpar == NULL) {
+    return 0;
+  }
+  return st->codecpar->width;
+}
+
+int32_t mbt_avformat_stream_height(moonbit_value_t obj, int32_t index) {
+  AVStream *st = mbt_stream(mbt_unwrap(obj), index);
+  if (st == NULL || st->codecpar == NULL) {
+    return 0;
+  }
+  return st->codecpar->height;
+}
+
 int32_t mbt_avformat_stream_media_type(moonbit_value_t obj, int32_t index) {
   AVStream *st = mbt_stream(mbt_unwrap(obj), index);
   if (st == NULL || st->codecpar == NULL) {
@@ -605,6 +623,39 @@ static AVStream *mbt_out_stream(AVFormatContext *ctx, int32_t index) {
   return mbt_stream(ctx, index);
 }
 
+/* Assign a container-native codec tag. MPEG-4 in AVI needs 'FMP4';
+ * MPEG-4 in MP4/MOV needs 'mp4v'. Otherwise use the muxer's tag list
+ * when the stream has no tag yet. */
+static void mbt_assign_codec_tag(AVFormatContext *ctx, AVStream *st) {
+  unsigned int tag;
+  const char *name;
+  if (ctx == NULL || ctx->oformat == NULL || st == NULL ||
+      st->codecpar == NULL) {
+    return;
+  }
+  name = ctx->oformat->name;
+  if (st->codecpar->codec_id == AV_CODEC_ID_MPEG4 && name != NULL) {
+    if (strcmp(name, "avi") == 0) {
+      st->codecpar->codec_tag = MKTAG('F', 'M', 'P', '4');
+      return;
+    }
+    if (strcmp(name, "mp4") == 0 || strcmp(name, "mov") == 0 ||
+        strcmp(name, "ipod") == 0) {
+      st->codecpar->codec_tag = MKTAG('m', 'p', '4', 'v');
+      return;
+    }
+  }
+  if (st->codecpar->codec_tag != 0) {
+    return;
+  }
+  if (ctx->oformat->codec_tag != NULL) {
+    tag = av_codec_get_tag(ctx->oformat->codec_tag, st->codecpar->codec_id);
+    if (tag != 0) {
+      st->codecpar->codec_tag = tag;
+    }
+  }
+}
+
 moonbit_value_t mbt_ffmpeg_assume_output_context(void *p) {
   return (moonbit_value_t)p;
 }
@@ -747,6 +798,102 @@ int32_t mbt_avformat_set_stream_audio(moonbit_value_t obj, int32_t index,
     st->codecpar->block_align = channels * 2;
   }
   return 0;
+}
+
+int32_t mbt_avformat_set_stream_video(moonbit_value_t obj, int32_t index,
+                                      int32_t codec_id, int32_t width,
+                                      int32_t height, int32_t pix_fmt,
+                                      int32_t time_base_num,
+                                      int32_t time_base_den, int64_t bit_rate) {
+  AVStream *st = mbt_out_stream(mbt_unwrap_output(obj), index);
+  if (st == NULL || st->codecpar == NULL || width <= 0 || height <= 0 ||
+      time_base_num <= 0 || time_base_den <= 0 || bit_rate < 0) {
+    return AVERROR(EINVAL);
+  }
+  if (codec_id > 0) {
+    st->codecpar->codec_id = (enum AVCodecID)codec_id;
+  }
+  st->codecpar->codec_type = AVMEDIA_TYPE_VIDEO;
+  st->codecpar->width = width;
+  st->codecpar->height = height;
+  st->codecpar->format = pix_fmt;
+  if (bit_rate > 0) {
+    st->codecpar->bit_rate = bit_rate;
+  }
+  st->time_base.num = time_base_num;
+  st->time_base.den = time_base_den;
+  st->avg_frame_rate.num = time_base_den;
+  st->avg_frame_rate.den = time_base_num;
+  st->r_frame_rate = st->avg_frame_rate;
+  mbt_assign_codec_tag(mbt_unwrap_output(obj), st);
+  return 0;
+}
+
+int32_t mbt_avformat_set_stream_extradata(moonbit_value_t obj, int32_t index,
+                                          moonbit_bytes_t data) {
+  AVStream *st = mbt_out_stream(mbt_unwrap_output(obj), index);
+  size_t n;
+  uint8_t *buf;
+  if (st == NULL || st->codecpar == NULL) {
+    return AVERROR(EINVAL);
+  }
+  n = mbt_ffmpeg_bytes_len(data);
+  av_freep(&st->codecpar->extradata);
+  st->codecpar->extradata_size = 0;
+  if (n == 0) {
+    return 0;
+  }
+  buf = (uint8_t *)av_mallocz(n + AV_INPUT_BUFFER_PADDING_SIZE);
+  if (buf == NULL) {
+    return AVERROR(ENOMEM);
+  }
+  memcpy(buf, mbt_ffmpeg_bytes_ptr(data), n);
+  st->codecpar->extradata = buf;
+  st->codecpar->extradata_size = (int)n;
+  return 0;
+}
+
+int32_t mbt_avformat_copy_codec_parameters(moonbit_value_t obj, int32_t index,
+                                           void *raw_par) {
+  AVStream *st = mbt_out_stream(mbt_unwrap_output(obj), index);
+  AVCodecParameters *par = (AVCodecParameters *)raw_par;
+  if (st == NULL || st->codecpar == NULL || par == NULL) {
+    return AVERROR(EINVAL);
+  }
+  int ret = avcodec_parameters_copy(st->codecpar, par);
+  if (ret < 0) {
+    return ret;
+  }
+  mbt_assign_codec_tag(mbt_unwrap_output(obj), st);
+  return 0;
+}
+
+int32_t mbt_avformat_output_stream_width(moonbit_value_t obj, int32_t index) {
+  AVStream *st = mbt_out_stream(mbt_unwrap_output(obj), index);
+  if (st == NULL || st->codecpar == NULL) {
+    return 0;
+  }
+  return st->codecpar->width;
+}
+
+int32_t mbt_avformat_output_stream_height(moonbit_value_t obj, int32_t index) {
+  AVStream *st = mbt_out_stream(mbt_unwrap_output(obj), index);
+  if (st == NULL || st->codecpar == NULL) {
+    return 0;
+  }
+  return st->codecpar->height;
+}
+
+int64_t mbt_avformat_output_stream_time_base_num(moonbit_value_t obj,
+                                                 int32_t index) {
+  AVStream *st = mbt_out_stream(mbt_unwrap_output(obj), index);
+  return st == NULL ? 0 : (int64_t)st->time_base.num;
+}
+
+int64_t mbt_avformat_output_stream_time_base_den(moonbit_value_t obj,
+                                                 int32_t index) {
+  AVStream *st = mbt_out_stream(mbt_unwrap_output(obj), index);
+  return st == NULL ? 0 : (int64_t)st->time_base.den;
 }
 
 int32_t mbt_avformat_write_header(moonbit_value_t obj) {
