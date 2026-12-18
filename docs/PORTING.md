@@ -11,12 +11,12 @@ now that Phase 1 infrastructure (`native+js`, `FFMPEG_TARGET`, `wasm/` bridge,
 | --- | --- | --- | --- | --- | --- |
 | 0 | `FfmpegRuntime` | shared + JS/Wasm bridge | libavutil | **accepted** (`native+js`) | Coordinator-owned |
 | 1 | `AvUtil` | `libavutil` | FfmpegRuntime | **accepted** (`native+js`) | Foundation complete |
-| 2 | `AvCodec` | `libavcodec` | AvUtil, FfmpegRuntime | smoke (`native+js`) | **YES — dispatch now** (encode + CodecParameters + JS/Wasm wiring) |
-| 3 | `AvFormat` | `libavformat` | AvCodec, AvUtil | smoke (`native+js`) | **YES — dispatch now** (muxing + custom AVIO + JS/Wasm wiring) |
-| 4 | `SwScale` | `libswscale` | AvUtil | smoke (`native+js`) | **YES — dispatch now** (pixel-value verification + dynamic API + JS/Wasm wiring) |
-| 5 | `SwResample` | `libswresample` | AvUtil | smoke (`native+js`) | **YES — dispatch now** (audio frame lift + full tests + JS/Wasm wiring) |
-| 6 | `AvFilter` | `libavfilter` | AvFormat, AvCodec, AvUtil | not started | After #2 + #3 accepted |
-| 7 | `AvDevice` | `libavdevice` | AvFormat, AvCodec | not started (optional, native-only device capture) | After #3 accepted |
+| 2 | `AvCodec` | `libavcodec` | AvUtil, FfmpegRuntime | **accepted** (`native+js`) | Encode + `CodecParameters` + JS PCM overlay landed |
+| 3 | `AvFormat` | `libavformat` | AvCodec, AvUtil | **accepted** (`native+js`) | Mux + `open_input_bytes` / `open_output_bytes` landed |
+| 4 | `SwScale` | `libswscale` | AvUtil | **accepted** (`native+js`) | Pixel-accurate scale + opaque-`SwsContext` geometry landed |
+| 5 | `SwResample` | `libswresample` | AvUtil | **accepted** (`native+js`) | `swr_alloc_set_opts2`; version floor is **major ≥ 4** (Ubuntu 24.04 / FFmpeg 6.1 ships libswresample 4.x; API exists since 4.5) |
+| 6 | `AvFilter` | `libavfilter` | AvFormat, AvCodec, AvUtil | not started | **YES — dispatch now** (#2 and #3 are accepted) |
+| 7 | `AvDevice` | `libavdevice` | AvFormat, AvCodec | not started (optional, native-only device capture) | **YES — dispatch now** (#3 is accepted) |
 
 ## Per-package checklist (both native and JS/Wasm backends)
 
@@ -47,5 +47,24 @@ moon fmt && moon info --target native
 ## Parallel-agent ground rules
 
 - One agent = one package directory (+ its `generated/<Pkg>/link.json`).
-- Coordinator owns `FfmpegRuntime/`, `wasm/`, `scripts/`, `moon.mod`, and `.github/`.
+- Coordinator owns `FfmpegRuntime/`, `wasm/`, `scripts/`, `moon.mod`, `.github/`, `examples/`, and `docs/`.
 - Use the shared core workspace (`source "$HOME/.cache/mbt/workspaces/core/env.sh"`) or an ephemeral `scratchpad/<task>-ws-<MMDD>` workspace (deleted at task end).
+
+## Coordinator close-out (Phase 2 wave 1)
+
+With packages 0–5 **accepted**, the coordinator (not a package agent) owns:
+
+- `examples/pipeline` — native+js end-to-end video + audio path using every
+  accepted module together (`moon test` + `moon run` on both targets).
+- `.github/workflows/ci.yml` — Ubuntu 24.04 **and** macOS; native + js
+  `--deny-warn` check/test; `examples/probe`; `examples/pipeline`;
+  `./scripts/check-tree.sh`.
+- Docs (`README.md`, this file, `ARCHITECTURE.md`) — maturity table and
+  the cross-platform matrix (macOS, iOS, Android, Linux, Web/Wasm).
+- Remaining Wasm live-handle exports in `wasm/mbt_ffmpeg_wasm.c`
+  (`open_output_bytes` / `sws_scale` / `swr_convert` / …) — still
+  coordinator-owned, out of package-agent file boundaries.
+
+Do **not** assert `SwResample.version_major() >= 5`: Ubuntu 24.04 CI
+links libswresample **4.12** (FFmpeg 6.1), which already has
+`swr_alloc_set_opts2`. The accepted floor is `>= 4`.

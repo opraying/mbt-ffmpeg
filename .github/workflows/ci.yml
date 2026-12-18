@@ -7,11 +7,16 @@ on:
 
 jobs:
   check-and-test:
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install FFmpeg dev libraries (LGPL)
+      - name: Install FFmpeg dev libraries (Ubuntu)
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
@@ -24,6 +29,11 @@ jobs:
             libswresample-dev \
             libavfilter-dev
 
+      - name: Install FFmpeg (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          brew install pkg-config ffmpeg
+
       - name: Install MoonBit
         run: |
           curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
@@ -32,27 +42,24 @@ jobs:
       - name: Tree invariants
         run: ./scripts/check-tree.sh
 
-      - name: Native check & test
+      - name: Native check & test (0 warnings)
         run: |
           moon check --deny-warn --target native
-          moon test --target native \
-            -p opraying/ffmpeg/FfmpegRuntime \
-            -p opraying/ffmpeg/AvUtil \
-            -p opraying/ffmpeg/AvCodec \
-            -p opraying/ffmpeg/AvFormat \
-            -p opraying/ffmpeg/SwScale \
-            -p opraying/ffmpeg/SwResample
+          moon test --target native
 
-      - name: JS target check & test
+      - name: JS target check & test (0 warnings)
         run: |
           moon check --deny-warn --target js
-          moon test --target js \
-            -p opraying/ffmpeg/FfmpegRuntime \
-            -p opraying/ffmpeg/AvUtil \
-            -p opraying/ffmpeg/AvCodec \
-            -p opraying/ffmpeg/AvFormat \
-            -p opraying/ffmpeg/SwScale \
-            -p opraying/ffmpeg/SwResample
+          moon test --target js
+
+      - name: examples/probe
+        run: moon run examples/probe --target native -- AvFormat/testdata/tone.wav
+
+      - name: examples/pipeline
+        run: |
+          moon test --target native -p opraying/ffmpeg/examples/pipeline
+          moon test --target js -p opraying/ffmpeg/examples/pipeline
+          moon run examples/pipeline --target native
 
       - name: Shell script syntax check
         run: |
