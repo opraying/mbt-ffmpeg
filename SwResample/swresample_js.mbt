@@ -1,5 +1,13 @@
 ///|
 // JS/Wasm backend for opraying/ffmpeg/SwResample.
+//
+// Version queries delegate to `globalThis.__mbt_ffmpeg_wasm` when the
+// Emscripten module is loaded (`mbt_wasm_swresample_version`). Full
+// resample/convert C-ABI exports live in the coordinator-owned
+// `wasm/mbt_ffmpeg_wasm.c`; until those land, C-backed operations raise
+// `FFmpegError::not_initialized`. Shared helpers (sample formats,
+// channel layouts, `pcm_buffer_size`) are pure MoonBit and work without
+// Wasm.
 
 ///|
 fn swresample_version() -> UInt32 {
@@ -12,6 +20,14 @@ fn swresample_version() -> UInt32 {
 
 ///|
 pub fn configuration() -> Bytes {
+  if @FfmpegRuntime.is_wasm_ready() {
+    let s = @FfmpegRuntime.wasm_call_string0(
+      "mbt_wasm_swresample_configuration",
+    )
+    if !s.is_empty() {
+      return @utf8.encode(s)
+    }
+  }
   @utf8.encode("js-wasm (uninitialized)")
 }
 
@@ -21,16 +37,28 @@ pub struct Context {
 }
 
 ///|
-pub fn open(_params : Params) -> Context raise @FfmpegRuntime.FFmpegError {
+pub fn Context::open(
+  params : Params,
+) -> Context raise @FfmpegRuntime.FFmpegError {
+  if !params_are_valid(params) {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
   if !@FfmpegRuntime.is_wasm_ready() {
     raise @FfmpegRuntime.FFmpegError::not_initialized("SwResample::open")
   }
+  // Handle is a JS stub until coordinator-owned wasm exports for
+  // swr_alloc_set_opts2 land; convert/flush still raise not_initialized.
   { closed: false, }
 }
 
 ///|
 pub fn Context::close(self : Context) -> Unit {
   self.closed = true
+}
+
+///|
+pub fn Context::is_initialized(self : Context) -> Bool {
+  !self.closed && @FfmpegRuntime.is_wasm_ready()
 }
 
 ///|
@@ -49,28 +77,38 @@ pub fn Context::convert(
   _input : @AvUtil.Frame,
 ) -> @AvUtil.Frame? raise @FfmpegRuntime.FFmpegError {
   if self.closed {
-    return None
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
   }
   raise @FfmpegRuntime.FFmpegError::not_initialized("SwResample::convert")
 }
 
 ///|
+pub fn Context::convert_frame(
+  self : Context,
+  _src : @AvUtil.Frame,
+  _dst : @AvUtil.Frame,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  if self.closed {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  raise @FfmpegRuntime.FFmpegError::not_initialized("SwResample::convert_frame")
+}
+
+///|
 pub fn Context::flush(
   self : Context,
-) -> @AvUtil.Frame? raise @FfmpegRuntime.FFmpegError {
+  _out : @AvUtil.Frame,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
   if self.closed {
-    return None
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
   }
   raise @FfmpegRuntime.FFmpegError::not_initialized("SwResample::flush")
 }
 
 ///|
 pub fn Context::get_delay(self : Context, _base : Int64) -> Int64 {
-  if self.closed {
-    0L
-  } else {
-    0L
-  }
+  let _ = self.closed
+  0L
 }
 
 ///|
@@ -87,14 +125,13 @@ pub fn Context::get_out_samples(
 }
 
 ///|
-pub fn Context::estimate_out_samples(
+pub fn Context::convert_bytes(
   self : Context,
-  _in_samples : Int32,
-) -> Int32 raise @FfmpegRuntime.FFmpegError {
-  if self.closed {
+  _src : Bytes,
+  in_samples : Int32,
+) -> Bytes raise @FfmpegRuntime.FFmpegError {
+  if self.closed || in_samples < 0 {
     @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
   }
-  raise @FfmpegRuntime.FFmpegError::not_initialized(
-    "SwResample::estimate_out_samples",
-  )
+  raise @FfmpegRuntime.FFmpegError::not_initialized("SwResample::convert_bytes")
 }

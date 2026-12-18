@@ -67,6 +67,10 @@ extern "C" fn mbt_swresample_close(ctx : Context) -> Unit = "mbt_swresample_clos
 
 ///|
 #borrow(ctx)
+extern "C" fn mbt_swresample_is_initialized(ctx : Context) -> Int32 = "mbt_swresample_is_initialized"
+
+///|
+#borrow(ctx)
 extern "C" fn mbt_swresample_get_delay(ctx : Context, base : Int64) -> Int64 = "mbt_swresample_get_delay"
 
 ///|
@@ -111,11 +115,28 @@ extern "C" fn mbt_swresample_convert(
 ) -> RawFramePtr = "mbt_swresample_convert"
 
 ///|
-#borrow(ctx, errbuf)
-extern "C" fn mbt_swresample_flush(
+#borrow(ctx, src, dst)
+extern "C" fn mbt_swresample_convert_frame(
   ctx : Context,
+  src : @AvUtil.Frame,
+  dst : @AvUtil.Frame,
+) -> Int32 = "mbt_swresample_convert_frame"
+
+///|
+#borrow(ctx, dst)
+extern "C" fn mbt_swresample_flush_frame(
+  ctx : Context,
+  dst : @AvUtil.Frame,
+) -> Int32 = "mbt_swresample_flush_frame"
+
+///|
+#borrow(ctx, src, errbuf)
+extern "C" fn mbt_swresample_convert_bytes(
+  ctx : Context,
+  src : Bytes,
+  in_samples : Int32,
   errbuf : FixedArray[Int32],
-) -> RawFramePtr = "mbt_swresample_flush"
+) -> Bytes = "mbt_swresample_convert_bytes"
 
 ///|
 #borrow(frame)
@@ -130,17 +151,11 @@ extern "C" fn mbt_swresample_prepare_audio_frame(
 /// invalid parameters (`EINVAL`, without touching libswresample) or on
 /// a libav failure; the returned handle owns the context (finalizer
 /// calls `swr_free` on drop).
-pub fn open(params : Params) -> Context raise @FfmpegRuntime.FFmpegError {
-  if params.in_layout == 0UL ||
-    params.out_layout == 0UL ||
-    params.in_fmt < 0 ||
-    params.out_fmt < 0 ||
-    params.in_rate <= 0 ||
-    params.out_rate <= 0 {
-    raise @FfmpegRuntime.FFmpegError(
-      code=-22,
-      message=@FfmpegRuntime.error_message(-22),
-    )
+pub fn Context::open(
+  params : Params,
+) -> Context raise @FfmpegRuntime.FFmpegError {
+  if !params_are_valid(params) {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
   }
   let errbuf : FixedArray[Int32] = FixedArray::make(1, 0)
   match
@@ -157,7 +172,11 @@ pub fn open(params : Params) -> Context raise @FfmpegRuntime.FFmpegError {
     ) {
     Some(ctx) => ctx
     None => {
-      let code = if errbuf[0] == 0 { -12 } else { errbuf[0] }
+      let code = if errbuf[0] == 0 {
+        @FfmpegRuntime.averror_enomem()
+      } else {
+        errbuf[0]
+      }
       raise @FfmpegRuntime.FFmpegError(
         code~,
         message=@FfmpegRuntime.error_message(code),
@@ -168,10 +187,17 @@ pub fn open(params : Params) -> Context raise @FfmpegRuntime.FFmpegError {
 
 ///|
 /// Explicit, idempotent close; see the type doc. After `close`,
-/// `convert`/`flush`/`get_out_samples` raise `FFmpegError(EINVAL)`
-/// and `get_delay` reads 0.
+/// `convert`/`flush`/`get_out_samples` raise `FFmpegError(EINVAL)`,
+/// `is_initialized` is false, and `get_delay` reads 0.
 pub fn Context::close(self : Context) -> Unit {
   mbt_swresample_close(self)
+}
+
+///|
+/// Whether the underlying `SwrContext` is initialized (`swr_is_initialized`).
+/// False after `close`.
+pub fn Context::is_initialized(self : Context) -> Bool {
+  mbt_swresample_is_initialized(self) != 0
 }
 
 ///|
@@ -204,27 +230,29 @@ pub fn Context::convert(
 }
 
 ///|
-/// EOF path: drain samples buffered inside the resampler
+/// Convert `src` into caller-owned `dst` (`swr_convert_frame`). If `dst`
+/// has no buffers yet, glue sets layout/format/rate from this context
+/// and allocates with `av_frame_get_buffer` sized by
+/// `swr_get_out_samples`. After success, `dst.nb_samples()` is the
+/// number of samples actually written (`0` if everything was buffered).
+pub fn Context::convert_frame(
+  self : Context,
+  src : @AvUtil.Frame,
+  dst : @AvUtil.Frame,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(mbt_swresample_convert_frame(self, src, dst))
+}
+
+///|
+/// Drain samples buffered inside the resampler into `out`
 /// (`swr_convert_frame` with a NULL input). Call repeatedly after the
-/// last input frame until it returns `None` (stream exhausted); each
-/// `Some` frame holds the next chunk at the output parameters. Raises
-/// `FFmpegError` on libav failure (including use after `close`).
+/// last input frame until `out.nb_samples()` is 0. Raises `FFmpegError`
+/// on libav failure (including use after `close`).
 pub fn Context::flush(
   self : Context,
-) -> @AvUtil.Frame? raise @FfmpegRuntime.FFmpegError {
-  let errbuf : FixedArray[Int32] = FixedArray::make(1, 0)
-  match adopt_raw_frame(mbt_swresample_flush(self, errbuf)) {
-    Some(frame) => Some(frame)
-    None => {
-      if errbuf[0] < 0 {
-        raise @FfmpegRuntime.FFmpegError(
-          code=errbuf[0],
-          message=@FfmpegRuntime.error_message(errbuf[0]),
-        )
-      }
-      None
-    }
-  }
+  out : @AvUtil.Frame,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(mbt_swresample_flush_frame(self, out))
 }
 
 ///|
@@ -257,35 +285,43 @@ pub fn Context::get_out_samples(
 }
 
 ///|
-/// Alias for `get_out_samples` (the output-size estimate for
-/// `in_samples` input samples).
-pub fn Context::estimate_out_samples(
+/// Convert interleaved (packed) or concatenated-planar PCM in `src`
+/// (`swr_convert`). `in_samples` is the number of samples per channel;
+/// pass `0` with empty `src` to drain the resampler delay. The returned
+/// `Bytes` is sized with `av_samples_get_buffer_size` (never
+/// `linesize * nb_samples`). Raises `FFmpegError` on a closed context
+/// or a libav failure.
+pub fn Context::convert_bytes(
   self : Context,
+  src : Bytes,
   in_samples : Int32,
-) -> Int32 raise @FfmpegRuntime.FFmpegError {
-  self.get_out_samples(in_samples)
+) -> Bytes raise @FfmpegRuntime.FFmpegError {
+  if in_samples < 0 {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  let errbuf : FixedArray[Int32] = FixedArray::make(1, 0)
+  let out = mbt_swresample_convert_bytes(self, src, in_samples, errbuf)
+  if errbuf[0] < 0 {
+    raise @FfmpegRuntime.FFmpegError(
+      code=errbuf[0],
+      message=@FfmpegRuntime.error_message(errbuf[0]),
+    )
+  }
+  out
 }
 
 ///|
 /// Attach `layout_mask` (a `UInt64` AVChannelLayout mask such as
-/// `CHANNEL_LAYOUT_MONO`) to `frame` and allocate its sample buffers,
-/// zero-filled (silence). Set `nb_samples`/`format`/`sample_rate` on
+/// `CHANNEL_LAYOUT_MONO`) to `frame` and allocate its sample buffers
+/// with `av_frame_get_buffer`, then silence them with
+/// `av_samples_set_silence` (never `linesize * nb_samples`, which
+/// overruns packed audio). Set `nb_samples`/`format`/`sample_rate` on
 /// the frame first (AvUtil setters); re-preparing a frame that already
 /// has buffers replaces them. Raises `FFmpegError` on a closed frame
 /// or a libav failure.
-///
-/// Lift note: AvUtil deliberately has no channel-layout setter or
-/// `av_frame_get_buffer` yet (it lands with the AvCodec milestone);
-/// this helper fills that gap for resampling callers until then.
 pub fn prepare_audio_frame(
   frame : @AvUtil.Frame,
   layout_mask : UInt64,
 ) -> Unit raise @FfmpegRuntime.FFmpegError {
-  let rc = mbt_swresample_prepare_audio_frame(frame, layout_mask)
-  if rc < 0 {
-    raise @FfmpegRuntime.FFmpegError(
-      code=rc,
-      message=@FfmpegRuntime.error_message(rc),
-    )
-  }
+  @FfmpegRuntime.check(mbt_swresample_prepare_audio_frame(frame, layout_mask))
 }

@@ -1,5 +1,6 @@
 /*
- * SwResample glue (day-one slice) — audio resampling/format conversion.
+ * SwResample glue — audio resampling / sample-format conversion /
+ * channel remixing.
  *
  * `SwrContext*` ownership follows the AvFormat/glue.c law: the MoonBit
  * value is a `moonbit_make_external_object` payload holding the raw
@@ -21,10 +22,15 @@
  * read/written here in C, never via a MoonBit-side struct layout:
  * layouts differ across FFmpeg versions and ABIs.
  *
+ * Audio buffer sizing always goes through `av_frame_get_buffer` /
+ * `av_samples_get_buffer_size` / `av_samples_set_silence`. Never
+ * `linesize * nb_samples`: for packed audio `linesize[0]` already
+ * covers the whole interleaved buffer, so that product overruns.
+ *
  * Error channel: `mbt_swresample_open` / `mbt_swresample_convert` /
- * `mbt_swresample_flush` write the AVERROR code into the caller-owned
- * FixedArray[Int32] `errbuf` (index 0); 0 means "no error" (for
- * convert/flush: no output produced yet, the resampler buffered the
+ * `mbt_swresample_convert_bytes` write the AVERROR code into the
+ * caller-owned FixedArray[Int32] `errbuf` (index 0); 0 means "no error"
+ * (for convert: no output produced yet, the resampler buffered the
  * input). No globals.
  */
 
@@ -32,14 +38,18 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <libavutil/channel_layout.h>
+#include <libavutil/frame.h>
+#include <libavutil/mem.h>
 #include <libavutil/samplefmt.h>
 #include <libswresample/swresample.h>
-#include <libavutil/frame.h>
 #include <moonbit.h>
 
 typedef void *moonbit_value_t;
 
 extern moonbit_bytes_t mbt_ffmpeg_copy_cstring(const char *s);
+extern const void *mbt_ffmpeg_bytes_ptr(moonbit_bytes_t b);
+extern size_t mbt_ffmpeg_bytes_len(moonbit_bytes_t b);
 
 /* AvUtil cross-package frame contract (AvUtil/glue.c). */
 extern void *mbt_avutil_frame_ptr(moonbit_value_t handle);
@@ -56,9 +66,11 @@ typedef struct {
   uint64_t in_layout;
   int32_t in_fmt;
   int32_t in_rate;
+  int32_t in_channels;
   uint64_t out_layout;
   int32_t out_fmt;
   int32_t out_rate;
+  int32_t out_channels;
 } mbt_swr_context_t;
 
 static void mbt_swr_context_finalize(void *p) {
@@ -119,6 +131,8 @@ void *mbt_swresample_open(uint64_t in_layout, int32_t in_fmt, int32_t in_rate,
   ret = swr_alloc_set_opts2(&swr, &out_ch, (enum AVSampleFormat)out_fmt,
                             out_rate, &in_ch, (enum AVSampleFormat)in_fmt,
                             in_rate, 0, NULL);
+  int32_t in_channels = in_ch.nb_channels;
+  int32_t out_channels = out_ch.nb_channels;
   av_channel_layout_uninit(&in_ch);
   av_channel_layout_uninit(&out_ch);
   if (ret < 0) {
@@ -137,9 +151,11 @@ void *mbt_swresample_open(uint64_t in_layout, int32_t in_fmt, int32_t in_rate,
   init.in_layout = in_layout;
   init.in_fmt = in_fmt;
   init.in_rate = in_rate;
+  init.in_channels = in_channels;
   init.out_layout = out_layout;
   init.out_fmt = out_fmt;
   init.out_rate = out_rate;
+  init.out_channels = out_channels;
   return mbt_wrap_context(&init);
 }
 
@@ -159,6 +175,14 @@ int32_t mbt_swresample_is_null(void *p) {
 /* Reinterpret a non-NULL wrapped handle for the MoonBit side. */
 moonbit_value_t mbt_swresample_assume_context(void *p) {
   return (moonbit_value_t)p;
+}
+
+int32_t mbt_swresample_is_initialized(moonbit_value_t obj) {
+  mbt_swr_context_t *h = mbt_unwrap_context(obj);
+  if (h == NULL) {
+    return 0;
+  }
+  return swr_is_initialized(h->ctx) ? 1 : 0;
 }
 
 /* Delay of the next input sample in 1/base units (swr_get_delay). */
@@ -187,6 +211,38 @@ int32_t mbt_swresample_get_out_samples(moonbit_value_t obj,
 /* ------------------------------------------------------------------ */
 /* Conversion                                                          */
 /* ------------------------------------------------------------------ */
+
+/*
+ * If `out` has no allocated buffers, set layout/format/rate from the
+ * context and allocate with av_frame_get_buffer sized by
+ * swr_get_out_samples. Returns 0 with out->nb_samples = 0 when there
+ * is nothing to produce (no allocation).
+ */
+static int mbt_swr_prepare_out_frame(mbt_swr_context_t *h, AVFrame *out,
+                                     int32_t in_samples) {
+  if (out->buf[0] != NULL || out->data[0] != NULL) {
+    return 0;
+  }
+  av_channel_layout_uninit(&out->ch_layout);
+  int ret = av_channel_layout_from_mask(&out->ch_layout, h->out_layout);
+  if (ret < 0) {
+    return ret;
+  }
+  out->format = h->out_fmt;
+  out->sample_rate = h->out_rate;
+  if (out->nb_samples <= 0) {
+    int est = swr_get_out_samples(h->ctx, in_samples);
+    if (est < 0) {
+      return est;
+    }
+    if (est == 0) {
+      out->nb_samples = 0;
+      return 0;
+    }
+    out->nb_samples = est;
+  }
+  return av_frame_get_buffer(out, 0);
+}
 
 /*
  * Shared convert/flush core. `in` is borrowed (may be NULL when
@@ -268,16 +324,157 @@ void *mbt_swresample_flush(moonbit_value_t ctx_obj, void *errbuf) {
   return mbt_swr_convert_impl(h, NULL, errbuf);
 }
 
+int32_t mbt_swresample_convert_frame(moonbit_value_t ctx_obj,
+                                     moonbit_value_t src_obj,
+                                     moonbit_value_t dst_obj) {
+  mbt_swr_context_t *h = mbt_unwrap_context(ctx_obj);
+  AVFrame *in = src_obj != NULL ? (AVFrame *)mbt_avutil_frame_ptr(src_obj) : NULL;
+  AVFrame *out = dst_obj != NULL ? (AVFrame *)mbt_avutil_frame_ptr(dst_obj) : NULL;
+  if (h == NULL || in == NULL || out == NULL) {
+    return -22; /* AVERROR(EINVAL) */
+  }
+  int ret = mbt_swr_prepare_out_frame(h, out, in->nb_samples);
+  if (ret < 0) {
+    return ret;
+  }
+  if (out->data[0] == NULL && out->nb_samples <= 0) {
+    return 0;
+  }
+  return swr_convert_frame(h->ctx, out, in);
+}
+
+int32_t mbt_swresample_flush_frame(moonbit_value_t ctx_obj,
+                                   moonbit_value_t dst_obj) {
+  mbt_swr_context_t *h = mbt_unwrap_context(ctx_obj);
+  AVFrame *out = dst_obj != NULL ? (AVFrame *)mbt_avutil_frame_ptr(dst_obj) : NULL;
+  if (h == NULL || out == NULL) {
+    return -22; /* AVERROR(EINVAL) */
+  }
+  int ret = mbt_swr_prepare_out_frame(h, out, 0);
+  if (ret < 0) {
+    return ret;
+  }
+  if (out->data[0] == NULL && out->nb_samples <= 0) {
+    return 0;
+  }
+  return swr_convert_frame(h->ctx, out, NULL);
+}
+
+/*
+ * Packed / concatenated-planar PCM conversion via swr_convert.
+ * Buffer sizes come from av_samples_get_buffer_size (align=1), never
+ * from linesize * nb_samples. in_samples == 0 drains the delay.
+ */
+moonbit_bytes_t mbt_swresample_convert_bytes(moonbit_value_t ctx_obj,
+                                             moonbit_bytes_t src,
+                                             int32_t in_samples,
+                                             void *errbuf) {
+  mbt_swr_context_t *h = mbt_unwrap_context(ctx_obj);
+  if (h == NULL || in_samples < 0) {
+    mbt_swr_set_err(errbuf, -22);
+    return moonbit_make_bytes_raw(0);
+  }
+  enum AVSampleFormat in_fmt = (enum AVSampleFormat)h->in_fmt;
+  enum AVSampleFormat out_fmt = (enum AVSampleFormat)h->out_fmt;
+  int in_ch = h->in_channels;
+  int out_ch = h->out_channels;
+  if (in_ch <= 0 || out_ch <= 0) {
+    mbt_swr_set_err(errbuf, -22);
+    return moonbit_make_bytes_raw(0);
+  }
+
+  const uint8_t *src_ptr = NULL;
+  uint8_t *in_planes[AV_NUM_DATA_POINTERS];
+  memset(in_planes, 0, sizeof(in_planes));
+  if (in_samples > 0) {
+    int in_size = av_samples_get_buffer_size(NULL, in_ch, in_samples, in_fmt, 1);
+    if (in_size < 0) {
+      mbt_swr_set_err(errbuf, in_size);
+      return moonbit_make_bytes_raw(0);
+    }
+    size_t src_len = mbt_ffmpeg_bytes_len(src);
+    if ((int)src_len < in_size) {
+      mbt_swr_set_err(errbuf, -22);
+      return moonbit_make_bytes_raw(0);
+    }
+    src_ptr = (const uint8_t *)mbt_ffmpeg_bytes_ptr(src);
+    int in_linesize = 0;
+    int fill = av_samples_fill_arrays(in_planes, &in_linesize, src_ptr, in_ch,
+                                      in_samples, in_fmt, 1);
+    if (fill < 0) {
+      mbt_swr_set_err(errbuf, fill);
+      return moonbit_make_bytes_raw(0);
+    }
+  }
+
+  int out_samples = swr_get_out_samples(h->ctx, in_samples);
+  if (out_samples < 0) {
+    mbt_swr_set_err(errbuf, out_samples);
+    return moonbit_make_bytes_raw(0);
+  }
+  if (out_samples == 0) {
+    mbt_swr_set_err(errbuf, 0);
+    return moonbit_make_bytes_raw(0);
+  }
+
+  int out_size = av_samples_get_buffer_size(NULL, out_ch, out_samples, out_fmt, 1);
+  if (out_size < 0) {
+    mbt_swr_set_err(errbuf, out_size);
+    return moonbit_make_bytes_raw(0);
+  }
+  uint8_t *out_buf = (uint8_t *)av_malloc((size_t)out_size);
+  if (out_buf == NULL) {
+    mbt_swr_set_err(errbuf, -12);
+    return moonbit_make_bytes_raw(0);
+  }
+  uint8_t *out_planes[AV_NUM_DATA_POINTERS];
+  memset(out_planes, 0, sizeof(out_planes));
+  int out_linesize = 0;
+  int fill = av_samples_fill_arrays(out_planes, &out_linesize, out_buf, out_ch,
+                                    out_samples, out_fmt, 1);
+  if (fill < 0) {
+    av_free(out_buf);
+    mbt_swr_set_err(errbuf, fill);
+    return moonbit_make_bytes_raw(0);
+  }
+
+  const uint8_t **in_arg = in_samples > 0 ? (const uint8_t **)in_planes : NULL;
+  int got = swr_convert(h->ctx, out_planes, out_samples, in_arg, in_samples);
+  if (got < 0) {
+    av_free(out_buf);
+    mbt_swr_set_err(errbuf, got);
+    return moonbit_make_bytes_raw(0);
+  }
+  int actual = 0;
+  if (got > 0) {
+    actual = av_samples_get_buffer_size(NULL, out_ch, got, out_fmt, 1);
+    if (actual < 0) {
+      av_free(out_buf);
+      mbt_swr_set_err(errbuf, actual);
+      return moonbit_make_bytes_raw(0);
+    }
+  }
+  moonbit_bytes_t result = moonbit_make_bytes_raw(actual);
+  if (actual > 0 && result != NULL) {
+    memcpy(result, out_buf, (size_t)actual);
+  }
+  av_free(out_buf);
+  mbt_swr_set_err(errbuf, 0);
+  return result;
+}
+
 /* ------------------------------------------------------------------ */
-/* Audio frame preparation (until AvUtil gains ch_layout/get_buffer)   */
+/* Audio frame preparation                                             */
 /* ------------------------------------------------------------------ */
 
 /*
  * Attach `layout_mask` (AVChannelLayout from mask) to the frame and
- * allocate its sample buffers with av_frame_get_buffer, zero-filled
- * (silence) for deterministic contents. The frame's nb_samples /
- * format / sample_rate must already be set (AvUtil setters). Returns
- * 0 on success, AVERROR(EINVAL) on a closed frame, or the libav error.
+ * allocate its sample buffers with av_frame_get_buffer, then silence
+ * with av_samples_set_silence (NOT linesize * nb_samples — that
+ * overruns packed audio because linesize[0] already spans the whole
+ * interleaved buffer). The frame's nb_samples / format / sample_rate
+ * must already be set (AvUtil setters). Returns 0 on success,
+ * AVERROR(EINVAL) on a closed frame, or the libav error.
  */
 int32_t mbt_swresample_prepare_audio_frame(moonbit_value_t frame_obj,
                                            uint64_t layout_mask) {
