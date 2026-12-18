@@ -33,18 +33,51 @@ println("streams: \{ctx.stream_count()}")
 ctx.close()
 ```
 
+End-to-end encode/mux/demux (native):
+
+```bash
+moon run examples/pipeline --target native
+moon run examples/probe --target native -- AvFormat/testdata/tone.wav
+```
+
+`examples/pipeline` walks every accepted package together: synthetic
+YUV420P → `SwScale` resize → MPEG-4 encode → MPEG-TS in-memory mux/demux
+→ decode (luma/dimension checks), plus PCM S16 44.1 kHz mono →
+`SwResample` 48 kHz stereo → `pcm_s16le` WAV mux/demux. On `--target js`
+without the Wasm bridge, C-backed steps raise
+`FFmpegError::not_initialized`; the PCM passthrough still runs.
+
 ## Packages
 
 | Package | Wraps | Targets | Status |
 | --- | --- | --- | --- |
 | `opraying/ffmpeg/FfmpegRuntime` | shared runtime (`FFmpegError`, `ErrorKind`, C helpers, JS/Wasm bridge) | `native+js` | accepted |
 | `opraying/ffmpeg/AvUtil` | `libavutil` (`Frame` with safe `Bytes` planes, `Rational`, `Dictionary`, rescale) | `native+js` | accepted |
-| `opraying/ffmpeg/AvCodec` | `libavcodec` (`Codec`, `CodecContext`, `Packet`, decode loop) | `native+js` | smoke |
-| `opraying/ffmpeg/AvFormat` | `libavformat` (`FormatContext`, `open_input`, stream probing, `read_packet`) | `native+js` | smoke |
-| `opraying/ffmpeg/SwScale` | `libswscale` (`SwsContext`, whole-frame scaling/pixel conversion) | `native+js` | smoke |
-| `opraying/ffmpeg/SwResample` | `libswresample` (`Context`, `swr_alloc_set_opts2` convert/flush) | `native+js` | smoke |
+| `opraying/ffmpeg/AvCodec` | `libavcodec` (`Codec`, `CodecContext`, `Packet`, `CodecParameters`, decode **and** encode) | `native+js` | accepted |
+| `opraying/ffmpeg/AvFormat` | `libavformat` (`FormatContext`, `open_input` / `open_input_bytes`, mux via `open_output_bytes`, `read_packet`) | `native+js` | accepted |
+| `opraying/ffmpeg/SwScale` | `libswscale` (`SwsContext`, whole-frame / slice / packed scaling and pixel conversion) | `native+js` | accepted |
+| `opraying/ffmpeg/SwResample` | `libswresample` (`Context`, `swr_alloc_set_opts2` convert/flush, 4.5+ / FFmpeg 6.1 on Ubuntu 24.04) | `native+js` | accepted |
 | `opraying/ffmpeg/AvFilter` | `libavfilter` (planned Phase 2) | `native+js` | not started |
 | `opraying/ffmpeg/AvDevice` | `libavdevice` (optional Phase 2) | `native+js` | not started |
+
+`accepted` means native **and** JS public signatures match, both
+`--deny-warn` checks are clean, and the package tests pass on each target.
+JS C-backed ops still raise `NotInitialized` until `wasm/bridge.mjs` is
+loaded (and until coordinator-owned `wasm/mbt_ffmpeg_wasm.c` grows live
+handles for mux/scale/resample).
+
+## Cross-platform build matrix
+
+| Host / target | How FFmpeg is found | Typical CI / check |
+| --- | --- | --- |
+| Linux native (Ubuntu 24.04 = FFmpeg 6.1, libswresample 4.x) | `pkg-config` via `libav*-dev` | `moon check --deny-warn --target native` + `moon test --target native` |
+| macOS native (Homebrew FFmpeg) | `pkg-config` / `brew --prefix ffmpeg` | same as Linux; GitHub `macos-latest` |
+| iOS / iOS Simulator / Android | `FFMPEG_TARGET` + `./scripts/build-ffmpeg.sh <target>` LGPL static slice | `mx` packaging (`opraying/xtool`) |
+| Web / Wasm (`--target js`) | Emscripten LGPL module + `wasm/bridge.mjs` | `moon check --deny-warn --target js` + `moon test --target js` |
+
+CI (`.github/workflows/ci.yml`) runs Ubuntu 24.04 **and** macOS: tree
+invariants, native + JS 0-warning check/test, `examples/probe`, and
+`examples/pipeline`.
 
 ## Licensing
 

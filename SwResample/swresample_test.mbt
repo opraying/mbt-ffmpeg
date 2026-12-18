@@ -51,7 +51,8 @@ fn s16_energy(buf : Bytes, n : Int32) -> Bool {
 
 ///|
 test "SwResample: version is linked and modern (alloc_set_opts2 era)" {
-  // libswresample >= 5 provides swr_alloc_set_opts2; this host links 4.x+.
+  // libswresample 4.5+ (FFmpeg 5.1+) provides swr_alloc_set_opts2.
+  // Ubuntu 24.04 ships libswresample 4.x / FFmpeg 6.1, so accept major >= 4.
   assert_true(@SwResample.version_major() >= 4U)
   assert_true(@SwResample.version_major() != 0U)
   assert_false(@SwResample.configuration_string().is_empty())

@@ -1,0 +1,14 @@
+// End-to-end native+js pipeline: AvUtil + SwScale + SwResample + AvCodec + AvFormat.
+import {
+  "opraying/ffmpeg/FfmpegRuntime",
+  "opraying/ffmpeg/AvUtil",
+  "opraying/ffmpeg/AvCodec",
+  "opraying/ffmpeg/AvFormat",
+  "opraying/ffmpeg/SwScale",
+  "opraying/ffmpeg/SwResample",
+  "moonbitlang/core/encoding/utf8",
+}
+
+pkgtype(kind: "executable")
+
+supported_targets = "native+js"

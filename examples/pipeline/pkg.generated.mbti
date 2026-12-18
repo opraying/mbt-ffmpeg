@@ -1,0 +1,49 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/ffmpeg/examples/pipeline"
+
+import {
+  "opraying/ffmpeg/FfmpegRuntime",
+}
+
+// Values
+pub fn run_audio_pipeline() -> AudioReport raise @FfmpegRuntime.FFmpegError
+
+pub fn run_pcm_passthrough() -> PcmReport raise @FfmpegRuntime.FFmpegError
+
+pub fn run_video_pipeline() -> VideoReport raise @FfmpegRuntime.FFmpegError
+
+// Errors
+
+// Types and methods
+pub(all) struct AudioReport {
+  in_rate : Int32
+  out_rate : Int32
+  in_channels : Int32
+  out_channels : Int32
+  decoded_samples : Int32
+  decoded_rate : Int32
+  muxed_bytes : Int32
+  has_energy : Bool
+}
+
+pub(all) struct PcmReport {
+  samples : Int32
+  sample_rate : Int32
+}
+
+pub(all) struct VideoReport {
+  src_width : Int32
+  src_height : Int32
+  scaled_width : Int32
+  scaled_height : Int32
+  decoded_width : Int32
+  decoded_height : Int32
+  decoded_frames : Int32
+  encoded_packets : Int32
+  muxed_bytes : Int32
+  mean_y : Int32
+}
+
+// Type aliases
+
+// Traits

@@ -13,7 +13,7 @@ mooncakes; see "Prior MoonBit art" below). This repo is an independent
 ## Layers
 
 ```
-examples/            ffprobe-style smoke + consumer-shaped usage
+examples/            probe (ffprobe-style) + pipeline (encode/mux/demux E2E)
   ▲
 <Pkg> overlays        hand-written idiomatic API (builders, RAII helpers)
   ▲
@@ -42,11 +42,14 @@ libav* (system)        discovered by pkg-config, linked via prebuild
 
 | C type | MoonBit handle | Free (explicit / finalizer) |
 | --- | --- | --- |
-| `AVFormatContext*` | `FormatContext` (external object) | `avformat_close_input` |
-| `AVCodecContext*` | (AvCodec milestone) | `avcodec_free_context` |
-| `AVFrame*` | (AvUtil milestone) | `av_frame_free` |
-| `AVPacket*` | (AvCodec milestone) | `av_packet_free` |
-| `AVBufferRef*`, `AVDictionary*` | (AvUtil milestone) | refcount unref / `av_dict_free` |
+| `AVFormatContext*` | `FormatContext` / `FormatOutputContext` | `avformat_close_input` / trailer + `avio_closep` |
+| `AVCodecContext*` | `CodecContext` | `avcodec_free_context` |
+| `AVCodecParameters*` | `CodecParameters` | `avcodec_parameters_free` |
+| `AVFrame*` | `Frame` | `av_frame_free` |
+| `AVPacket*` | `Packet` | `av_packet_free` |
+| `SwsContext*` | `SwsContext` | `sws_freeContext` |
+| `SwrContext*` | `SwResample.Context` | `swr_free` |
+| `AVBufferRef*`, `AVDictionary*` | `Dictionary` | refcount unref / `av_dict_free` |
 | `const AVCodec*`, `const char*` | borrowed; never freed, copied out if stringified | — |
 
 Rules (from the mbt-jni/mbt-linux 4-tier finalizer law):
@@ -221,6 +224,39 @@ graphs) whose MoonBit closures need the usual upcall discipline.
 - Licensing posture mirrors rust-ffmpeg: bindings Apache-2.0, FFmpeg
   LGPLv2.1+ (GPLv3 in `--enable-gpl` builds such as Homebrew's); the
   consumer owns that compliance surface.
+
+### Build matrix (what CI and `scripts/build-ffmpeg.sh` cover)
+
+| Target | Discovery / slice | Notes |
+| --- | --- | --- |
+| Linux native | host `pkg-config` (`libav*-dev`) | Ubuntu 24.04 CI: FFmpeg 6.1, **libswresample 4.x** (`swr_alloc_set_opts2` since 4.5) |
+| macOS native | Homebrew `ffmpeg` `.pc` | GitHub `macos-latest` CI |
+| `macos-arm64`, `ios-arm64`, `ios-sim-arm64` | `FFMPEG_TARGET` LGPL static + Apple frameworks | `scripts/build-ffmpeg.sh` |
+| `android-arm64`, `android-armv7`, `android-x86_64` | `FFMPEG_TARGET` LGPL static + `-lz -lm`, 16 KB ELF | `scripts/build-ffmpeg.sh` |
+| Web / Wasm | Emscripten LGPL + `wasm/mbt_ffmpeg_wasm.c` | `--target js`; live mux/scale/resample handles still coordinator follow-up |
+
+CI (`.github/workflows/ci.yml`) on Ubuntu 24.04 and macOS runs
+`moon check --deny-warn` + `moon test` for **native and js**,
+`examples/probe`, `examples/pipeline`, and `./scripts/check-tree.sh`.
+
+## End-to-end pipeline example
+
+`examples/pipeline` (`supported_targets = "native+js"`) is the
+cross-module acceptance program:
+
+1. **Video** — synthetic YUV420P `AvUtil.Frame` → `SwScale` 80×60→160×120
+   → `AvCodec` MPEG-4 encode → `AvFormat.open_output_bytes("mpegts")` →
+   `open_input_bytes` → decode → width/height + mean-luma checks.
+   (`FormatOutputContext` has `set_stream_audio` but no video-parameter
+   setter; AVI/MP4/`m4v` `write_header` reject width=0, so MPEG-TS is
+   the muxer that round-trips MPEG-4 from codec_id + time_base alone.)
+2. **Audio** — synthetic PCM S16 44.1 kHz mono → `SwResample` 48 kHz
+   stereo → `pcm_s16le` encode → WAV `open_output_bytes` / `set_stream_audio`
+   → demux → decode → sample-count + energy checks.
+3. **JS** — without `wasm/bridge.mjs`, C-backed steps raise
+   `NotInitialized`; `pcm_s16le` encode/decode still runs as a pure-JS
+   passthrough so `moon test --target js` and `moon run --target js`
+   stay green.
 
 ## Cross-Platform & Web/Wasm Architecture (Phase 1)
 
