@@ -3,16 +3,13 @@
 import {
   "opraying/ffmpeg/FfmpegRuntime",
   "opraying/ffmpeg/AvCodec",
+  "opraying/ffmpeg/AvUtil",
 }
 
 #cfg(target="native")
 import {
   "moonbitlang/core/encoding/utf8",
 }
-
-import {
-  "opraying/ffmpeg/AvUtil",
-} for "wbtest"
 
 import {
   "moonbitlang/core/encoding/utf8",

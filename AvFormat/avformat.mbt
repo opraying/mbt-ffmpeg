@@ -1,7 +1,9 @@
 ///|
-// port-status: smoke
+// port-status: accepted
 //
-// libavformat (opraying/ffmpeg/AvFormat) — native + js shared constants.
+// libavformat (opraying/ffmpeg/AvFormat) — native + js shared constants
+// and version helpers. Owning handles and FFI live in avformat_native.mbt
+// / avformat_js.mbt so public signatures stay identical across targets.
 
 ///|
 pub const AVMEDIA_TYPE_UNKNOWN : Int32 = -1
@@ -23,3 +25,43 @@ pub const AVMEDIA_TYPE_ATTACHMENT : Int32 = 4
 
 ///|
 pub const AVMEDIA_TYPE_NB : Int32 = 5
+
+///|
+/// `AVSEEK_FLAG_BACKWARD`: seek to any frame before the requested timestamp.
+pub const AVSEEK_FLAG_BACKWARD : Int32 = 1
+
+///|
+/// `AVSEEK_FLAG_BYTE`: seeking based on position in bytes.
+pub const AVSEEK_FLAG_BYTE : Int32 = 2
+
+///|
+/// `AVSEEK_FLAG_ANY`: seek to any frame, not just keyframes.
+pub const AVSEEK_FLAG_ANY : Int32 = 4
+
+///|
+/// `AVSEEK_FLAG_FRAME`: seeking based on frame number.
+pub const AVSEEK_FLAG_FRAME : Int32 = 8
+
+///|
+/// Major component of `LIBAVFORMAT_VERSION_INT`.
+pub fn version_major() -> UInt32 {
+  (avformat_version() >> 16) & 0xFFU
+}
+
+///|
+/// Minor component of `LIBAVFORMAT_VERSION_INT`.
+pub fn version_minor() -> UInt32 {
+  (avformat_version() >> 8) & 0xFFU
+}
+
+///|
+/// Micro component of `LIBAVFORMAT_VERSION_INT`.
+pub fn version_micro() -> UInt32 {
+  avformat_version() & 0xFFU
+}
+
+///|
+/// `av_strerror` passthrough (shared via FfmpegRuntime).
+pub fn error_message(code : Int32) -> String {
+  @FfmpegRuntime.error_message(code)
+}
