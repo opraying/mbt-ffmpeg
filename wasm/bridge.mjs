@@ -108,6 +108,8 @@ export const WASM_C_EXPORTS = Object.freeze([
   "mbt_wasm_fmt_format_name",
   "mbt_wasm_fmt_stream_codec_name",
   "mbt_wasm_fmt_stream_codec_id",
+  "mbt_wasm_fmt_stream_width",
+  "mbt_wasm_fmt_stream_height",
   "mbt_wasm_fmt_stream_media_type",
   "mbt_wasm_fmt_stream_duration",
   "mbt_wasm_fmt_duration",
@@ -131,6 +133,16 @@ export const WASM_C_EXPORTS = Object.freeze([
   "mbt_wasm_copy_parameters",
   "mbt_wasm_set_stream_time_base",
   "mbt_wasm_set_stream_audio",
+  "mbt_wasm_set_stream_video",
+  "mbt_wasm_set_stream_extradata",
+  "mbt_wasm_copy_codec_parameters",
+  "mbt_wasm_fmt_output_stream_width",
+  "mbt_wasm_fmt_output_stream_height",
+  "mbt_wasm_fmt_output_stream_time_base_num",
+  "mbt_wasm_fmt_output_stream_time_base_den",
+  "mbt_wasm_open_input_path",
+  "mbt_wasm_open_output_path",
+  "mbt_wasm_set_timeout_ms",
   "mbt_wasm_write_header",
   "mbt_wasm_write_packet",
   "mbt_wasm_interleaved_write_frame",
@@ -189,6 +201,19 @@ export const WASM_C_EXPORTS = Object.freeze([
   "mbt_wasm_avdevice_flags",
   "mbt_wasm_avdevice_name",
   "mbt_wasm_avdevice_long_name",
+  "mbt_wasm_bsf_exists",
+  "mbt_wasm_bsf_new",
+  "mbt_wasm_bsf_set_par_in",
+  "mbt_wasm_bsf_init",
+  "mbt_wasm_bsf_send_packet",
+  "mbt_wasm_bsf_receive_packet",
+  "mbt_wasm_bsf_flush",
+  "mbt_wasm_bsf_close",
+  "mbt_wasm_hwdevice_find_type_by_name",
+  "mbt_wasm_hwdevice_get_type_name",
+  "mbt_wasm_hwdevice_iterate_types",
+  "mbt_wasm_hwdevice_create",
+  "mbt_wasm_hwdevice_close",
   "mbt_wasm_handles_reset",
 ]);
 
@@ -228,6 +253,7 @@ const STRING_EXPORTS = new Set([
   "mbt_wasm_avdevice_license",
   "mbt_wasm_avdevice_name",
   "mbt_wasm_avdevice_long_name",
+  "mbt_wasm_hwdevice_get_type_name",
 ]);
 
 const utf8 = new TextEncoder();
@@ -442,6 +468,61 @@ export function createMbtFfmpegWasmBridge(wasmModule) {
       return takeBlob();
     },
     closeOutput: (h) => call("mbt_wasm_close_output", h | 0),
+    openInputPath: (path) =>
+      withUtf8(path, (ptr, len) => call("mbt_wasm_open_input_path", ptr, len)),
+    openOutputPath: (path, formatName = "") =>
+      withUtf8(path, (pptr, plen) =>
+        withUtf8(formatName, (fptr, flen) =>
+          call("mbt_wasm_open_output_path", pptr, plen, fptr, flen),
+        ),
+      ),
+    setTimeoutMs: (h, timeoutMs) => {
+      const [lo, hi] = splitI64(timeoutMs);
+      return call("mbt_wasm_set_timeout_ms", h | 0, lo, hi);
+    },
+    setStreamVideo: (
+      h,
+      index,
+      codecId,
+      width,
+      height,
+      pixFmt,
+      timeBaseNum,
+      timeBaseDen,
+      bitRate = 0,
+    ) => {
+      const [lo, hi] = splitI64(bitRate);
+      return call(
+        "mbt_wasm_set_stream_video",
+        h | 0,
+        index | 0,
+        codecId | 0,
+        width | 0,
+        height | 0,
+        pixFmt | 0,
+        timeBaseNum | 0,
+        timeBaseDen | 0,
+        lo,
+        hi,
+      );
+    },
+    bsfExists: (name) =>
+      withUtf8(name, (ptr, len) => call("mbt_wasm_bsf_exists", ptr, len)),
+    bsfNew: (name) =>
+      withUtf8(name, (ptr, len) => call("mbt_wasm_bsf_new", ptr, len)),
+    hwdeviceFindTypeByName: (name) =>
+      withUtf8(name, (ptr, len) =>
+        call("mbt_wasm_hwdevice_find_type_by_name", ptr, len),
+      ),
+    hwdeviceGetTypeName: (deviceType) =>
+      callString("mbt_wasm_hwdevice_get_type_name", deviceType | 0),
+    hwdeviceIterateTypes: (prev) =>
+      call("mbt_wasm_hwdevice_iterate_types", prev | 0),
+    hwdeviceCreate: (deviceType, device = "") =>
+      withUtf8(device, (ptr, len) =>
+        call("mbt_wasm_hwdevice_create", deviceType | 0, ptr, len),
+      ),
+    hwdeviceClose: (h) => call("mbt_wasm_hwdevice_close", h | 0),
 
     findDecoder: (codecId) => call("mbt_wasm_avcodec_find_decoder", codecId | 0),
     findEncoder: (codecId) => call("mbt_wasm_avcodec_find_encoder", codecId | 0),

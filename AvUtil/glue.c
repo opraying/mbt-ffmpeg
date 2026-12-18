@@ -36,7 +36,9 @@
 #include <libavutil/avutil.h>
 #include <libavutil/channel_layout.h>
 #include <libavutil/dict.h>
+#include <libavutil/error.h>
 #include <libavutil/frame.h>
+#include <libavutil/hwcontext.h>
 #include <libavutil/log.h>
 #include <libavutil/pixfmt.h>
 #include <libavutil/rational.h>
@@ -50,6 +52,7 @@ extern char *mbt_ffmpeg_path_to_cstr(moonbit_bytes_t b, char *stack_buf,
                                      size_t stack_cap, int *heap_flag,
                                      int32_t *errnum);
 extern void mbt_ffmpeg_free_cstr(char *p, int heap_flag);
+extern size_t mbt_ffmpeg_bytes_len(moonbit_bytes_t b);
 
 moonbit_bytes_t mbt_avutil_configuration_bytes(void) {
   return mbt_ffmpeg_copy_cstring(avutil_configuration());
@@ -855,5 +858,114 @@ void mbt_avutil_fifo_reset(moonbit_value_t obj) {
   mbt_avutil_fifo_t *h = mbt_avutil_unwrap_fifo(obj);
   if (h != NULL && h->fifo != NULL) {
     av_audio_fifo_reset(h->fifo);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* HwDeviceContext handle: owning AVBufferRef* (AVHWDeviceContext)     */
+/* ------------------------------------------------------------------ */
+
+typedef struct {
+  AVBufferRef *ref;
+} mbt_hwdevice_t;
+
+static void mbt_hwdevice_finalize(void *p) {
+  mbt_hwdevice_t *h = (mbt_hwdevice_t *)p;
+  if (h != NULL && h->ref != NULL) {
+    av_buffer_unref(&h->ref);
+    h->ref = NULL;
+  }
+}
+
+static moonbit_value_t mbt_wrap_hwdevice(AVBufferRef *ref) {
+  mbt_hwdevice_t *h = (mbt_hwdevice_t *)moonbit_make_external_object(
+      mbt_hwdevice_finalize, sizeof(mbt_hwdevice_t));
+  h->ref = ref;
+  return (moonbit_value_t)h;
+}
+
+int32_t mbt_avutil_hwdevice_find_type_by_name(moonbit_bytes_t name) {
+  char stack_buf[64];
+  int heap_flag = 0;
+  int32_t errnum = 0;
+  char *n = mbt_ffmpeg_path_to_cstr(name, stack_buf, sizeof(stack_buf),
+                                    &heap_flag, &errnum);
+  int32_t type;
+  if (n == NULL) {
+    return (int32_t)AV_HWDEVICE_TYPE_NONE;
+  }
+  type = (int32_t)av_hwdevice_find_type_by_name(n);
+  mbt_ffmpeg_free_cstr(n, heap_flag);
+  return type;
+}
+
+moonbit_bytes_t mbt_avutil_hwdevice_get_type_name(int32_t type) {
+  const char *name =
+      av_hwdevice_get_type_name((enum AVHWDeviceType)type);
+  return mbt_ffmpeg_copy_cstring(name == NULL ? "" : name);
+}
+
+int32_t mbt_avutil_hwdevice_iterate_types(int32_t prev) {
+  return (int32_t)av_hwdevice_iterate_types((enum AVHWDeviceType)prev);
+}
+
+int32_t mbt_avutil_hwdevice_none(void) {
+  return (int32_t)AV_HWDEVICE_TYPE_NONE;
+}
+
+void *mbt_avutil_hwdevice_create(int32_t type, moonbit_bytes_t device,
+                                 void *errbuf) {
+  char stack_buf[256];
+  int heap_flag = 0;
+  int32_t errnum = 0;
+  char *dev = NULL;
+  const char *dev_arg = NULL;
+  AVBufferRef *ref = NULL;
+  int rc;
+  if (errbuf != NULL && Moonbit_array_length(errbuf) > 0) {
+    ((int32_t *)errbuf)[0] = 0;
+  }
+  if (type <= 0) {
+    if (errbuf != NULL && Moonbit_array_length(errbuf) > 0) {
+      ((int32_t *)errbuf)[0] = AVERROR(EINVAL);
+    }
+    return NULL;
+  }
+  if (mbt_ffmpeg_bytes_len(device) > 0) {
+    dev = mbt_ffmpeg_path_to_cstr(device, stack_buf, sizeof(stack_buf),
+                                  &heap_flag, &errnum);
+    if (dev == NULL) {
+      if (errbuf != NULL && Moonbit_array_length(errbuf) > 0) {
+        ((int32_t *)errbuf)[0] = errnum == 0 ? AVERROR(EINVAL) : errnum;
+      }
+      return NULL;
+    }
+    if (dev[0] != '\0') {
+      dev_arg = dev;
+    }
+  }
+  rc = av_hwdevice_ctx_create(&ref, (enum AVHWDeviceType)type, dev_arg, NULL,
+                              0);
+  mbt_ffmpeg_free_cstr(dev, heap_flag);
+  if (rc < 0) {
+    if (errbuf != NULL && Moonbit_array_length(errbuf) > 0) {
+      ((int32_t *)errbuf)[0] = rc;
+    }
+    return NULL;
+  }
+  return mbt_wrap_hwdevice(ref);
+}
+
+int32_t mbt_ffmpeg_hwdevice_is_null(void *p) { return p == NULL ? 1 : 0; }
+
+moonbit_value_t mbt_ffmpeg_assume_hwdevice(void *p) {
+  return (moonbit_value_t)p;
+}
+
+void mbt_avutil_hwdevice_close(moonbit_value_t obj) {
+  mbt_hwdevice_t *h = (mbt_hwdevice_t *)obj;
+  if (h != NULL && h->ref != NULL) {
+    av_buffer_unref(&h->ref);
+    h->ref = NULL;
   }
 }

@@ -98,6 +98,16 @@ pub fn version_minor() -> UInt32
 // Errors
 
 // Types and methods
+pub type BitstreamFilter
+pub fn BitstreamFilter::close(Self) -> Unit
+pub fn BitstreamFilter::exists(String) -> Bool
+pub fn BitstreamFilter::flush(Self) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn BitstreamFilter::init(Self) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn BitstreamFilter::new(String) -> Self raise @FfmpegRuntime.FFmpegError
+pub fn BitstreamFilter::receive_packet(Self) -> ReceivePacketOutcome raise @FfmpegRuntime.FFmpegError
+pub fn BitstreamFilter::send_packet(Self, Packet) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn BitstreamFilter::set_input_parameters(Self, CodecParameters) -> Unit raise @FfmpegRuntime.FFmpegError
+
 pub type Codec
 pub fn Codec::codec_type(Self) -> Int32
 pub fn Codec::find_decoder(Int32) -> Self?

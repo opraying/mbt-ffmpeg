@@ -33,6 +33,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#include <direct.h>
+#else
+#include <sys/stat.h>
+#endif
 
 #include <libavcodec/avcodec.h>
 #include <libavcodec/packet.h>
@@ -45,6 +50,7 @@
 #include <libavutil/intreadwrite.h>
 #include <libavutil/mem.h>
 #include <libavutil/samplefmt.h>
+#include <libavutil/time.h>
 #include <moonbit.h>
 
 typedef void *moonbit_value_t;
@@ -140,7 +146,23 @@ typedef struct {
   AVFormatContext *ctx;
   AVIOContext *avio; /* custom IO; NULL for path-based input */
   mbt_mem_avio_t *mem;
+  int64_t timeout_us;
+  int64_t start_us;
 } mbt_format_context_t;
+
+static int mbt_interrupt_cb(void *opaque) {
+  mbt_format_context_t *h = (mbt_format_context_t *)opaque;
+  if (h == NULL || h->timeout_us <= 0) {
+    return 0;
+  }
+  return av_gettime_relative() - h->start_us > h->timeout_us;
+}
+
+static void mbt_arm_interrupt(mbt_format_context_t *h) {
+  if (h != NULL && h->timeout_us > 0) {
+    h->start_us = av_gettime_relative();
+  }
+}
 
 static void mbt_format_context_close_inner(mbt_format_context_t *h) {
   if (h == NULL) {
@@ -170,6 +192,8 @@ static moonbit_value_t mbt_wrap_format_context(AVFormatContext *ctx,
   h->ctx = ctx;
   h->avio = avio;
   h->mem = mem;
+  h->timeout_us = 0;
+  h->start_us = 0;
   return (moonbit_value_t)h;
 }
 
@@ -492,6 +516,7 @@ int32_t mbt_avformat_seek_frame(moonbit_value_t obj, int32_t stream_index,
   if (ctx == NULL) {
     return AVERROR(EINVAL);
   }
+  mbt_arm_interrupt((mbt_format_context_t *)obj);
   return av_seek_frame(ctx, stream_index, timestamp, flags);
 }
 
@@ -500,7 +525,20 @@ int32_t mbt_avformat_read_frame(moonbit_value_t obj, void *raw_pkt) {
   if (ctx == NULL || raw_pkt == NULL) {
     return AVERROR(EINVAL);
   }
+  mbt_arm_interrupt((mbt_format_context_t *)obj);
   return av_read_frame(ctx, (AVPacket *)raw_pkt);
+}
+
+int32_t mbt_avformat_set_timeout_ms(moonbit_value_t obj, int64_t timeout_ms) {
+  mbt_format_context_t *h = (mbt_format_context_t *)obj;
+  if (h == NULL || h->ctx == NULL || timeout_ms < 0) {
+    return AVERROR(EINVAL);
+  }
+  h->timeout_us = timeout_ms * 1000;
+  h->start_us = av_gettime_relative();
+  h->ctx->interrupt_callback.callback = mbt_interrupt_cb;
+  h->ctx->interrupt_callback.opaque = h;
+  return 0;
 }
 
 int32_t mbt_avformat_eof_code(void) { return AVERROR_EOF; }
@@ -557,6 +595,46 @@ moonbit_bytes_t mbt_avformat_slurp_path(moonbit_bytes_t path, void *errbuf) {
     return moonbit_make_bytes_raw(0);
   }
   return out;
+}
+
+int32_t mbt_avformat_mkdir(moonbit_bytes_t path) {
+  char stack_buf[512];
+  int heap_flag = 0;
+  int32_t errnum = 0;
+  char *url = mbt_ffmpeg_path_to_cstr(path, stack_buf, sizeof(stack_buf),
+                                      &heap_flag, &errnum);
+  int rc;
+  if (url == NULL) {
+    return errnum == 0 ? AVERROR(EINVAL) : errnum;
+  }
+#ifdef _WIN32
+  rc = _mkdir(url);
+#else
+  rc = mkdir(url, 0755);
+#endif
+  mbt_ffmpeg_free_cstr(url, heap_flag);
+  if (rc != 0 && errno != EEXIST) {
+    return AVERROR(errno == 0 ? EIO : errno);
+  }
+  return 0;
+}
+
+int32_t mbt_avformat_unlink(moonbit_bytes_t path) {
+  char stack_buf[512];
+  int heap_flag = 0;
+  int32_t errnum = 0;
+  char *url = mbt_ffmpeg_path_to_cstr(path, stack_buf, sizeof(stack_buf),
+                                      &heap_flag, &errnum);
+  int rc;
+  if (url == NULL) {
+    return errnum == 0 ? AVERROR(EINVAL) : errnum;
+  }
+  rc = remove(url);
+  mbt_ffmpeg_free_cstr(url, heap_flag);
+  if (rc != 0) {
+    return AVERROR(errno == 0 ? ENOENT : errno);
+  }
+  return 0;
 }
 
 /* ------------------------------------------------------------------ */
@@ -660,7 +738,9 @@ moonbit_value_t mbt_ffmpeg_assume_output_context(void *p) {
   return (moonbit_value_t)p;
 }
 
-void *mbt_avformat_open_output_path(moonbit_bytes_t path, void *errbuf) {
+void *mbt_avformat_open_output_path_fmt(moonbit_bytes_t path,
+                                        moonbit_bytes_t format_name,
+                                        void *errbuf) {
   mbt_set_err(errbuf, 0);
   char stack_buf[512];
   int heap_flag = 0;
@@ -671,8 +751,26 @@ void *mbt_avformat_open_output_path(moonbit_bytes_t path, void *errbuf) {
     mbt_set_err(errbuf, errnum);
     return NULL;
   }
+  char fstack[128];
+  int fheap = 0;
+  int32_t ferr = 0;
+  char *fmt = NULL;
+  const char *fmt_arg = NULL;
+  if (mbt_ffmpeg_bytes_len(format_name) > 0) {
+    fmt = mbt_ffmpeg_path_to_cstr(format_name, fstack, sizeof(fstack), &fheap,
+                                  &ferr);
+    if (fmt == NULL) {
+      mbt_ffmpeg_free_cstr(url, heap_flag);
+      mbt_set_err(errbuf, ferr);
+      return NULL;
+    }
+    if (fmt[0] != '\0') {
+      fmt_arg = fmt;
+    }
+  }
   AVFormatContext *ctx = NULL;
-  int ret = avformat_alloc_output_context2(&ctx, NULL, NULL, url);
+  int ret = avformat_alloc_output_context2(&ctx, NULL, fmt_arg, url);
+  mbt_ffmpeg_free_cstr(fmt, fheap);
   if (ret < 0 || ctx == NULL) {
     mbt_ffmpeg_free_cstr(url, heap_flag);
     mbt_set_err(errbuf, ret < 0 ? ret : AVERROR(ENOMEM));
@@ -689,6 +787,10 @@ void *mbt_avformat_open_output_path(moonbit_bytes_t path, void *errbuf) {
   }
   mbt_ffmpeg_free_cstr(url, heap_flag);
   return mbt_wrap_output(ctx, 0);
+}
+
+void *mbt_avformat_open_output_path(moonbit_bytes_t path, void *errbuf) {
+  return mbt_avformat_open_output_path_fmt(path, NULL, errbuf);
 }
 
 void *mbt_avformat_open_output_bytes(moonbit_bytes_t format_name,

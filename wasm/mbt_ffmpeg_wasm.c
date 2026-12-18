@@ -34,6 +34,7 @@
 #endif
 
 #include <libavcodec/avcodec.h>
+#include <libavcodec/bsf.h>
 #include <libavcodec/packet.h>
 #include <libavfilter/avfilter.h>
 #include <libavfilter/buffersink.h>
@@ -41,16 +42,19 @@
 #include <libavformat/avformat.h>
 #include <libavformat/avio.h>
 #include <libavutil/avutil.h>
+#include <libavutil/common.h>
 #include <libavutil/channel_layout.h>
 #include <libavutil/dict.h>
 #include <libavutil/error.h>
 #include <libavutil/frame.h>
+#include <libavutil/hwcontext.h>
 #include <libavutil/imgutils.h>
 #include <libavutil/mem.h>
 #include <libavutil/pixdesc.h>
 #include <libavutil/pixfmt.h>
 #include <libavutil/rational.h>
 #include <libavutil/samplefmt.h>
+#include <libavutil/time.h>
 #include <libswresample/swresample.h>
 #include <libswscale/swscale.h>
 /*
@@ -89,7 +93,9 @@ typedef enum {
   MBT_KIND_FMT_OUT,
   MBT_KIND_SWS,
   MBT_KIND_SWR,
-  MBT_KIND_FILTER
+  MBT_KIND_FILTER,
+  MBT_KIND_BSF,
+  MBT_KIND_HWDEVICE
 } mbt_kind;
 
 typedef struct {
@@ -113,6 +119,8 @@ typedef struct {
       AVFormatContext *ctx;
       AVIOContext *avio;
       mbt_mem_avio_t *mem;
+      int64_t timeout_us;
+      int64_t start_us;
     } fmt_in;
     struct {
       AVFormatContext *ctx;
@@ -142,6 +150,12 @@ typedef struct {
     struct {
       AVFilterGraph *graph;
     } filter;
+    struct {
+      AVBSFContext *ctx;
+    } bsf;
+    struct {
+      AVBufferRef *ref;
+    } hwdevice;
   } u;
 } mbt_slot;
 
@@ -335,6 +349,18 @@ static void mbt_slot_close(mbt_slot *s) {
       s->u.filter.graph = NULL;
     }
     break;
+  case MBT_KIND_BSF:
+    if (s->u.bsf.ctx != NULL) {
+      av_bsf_free(&s->u.bsf.ctx);
+      s->u.bsf.ctx = NULL;
+    }
+    break;
+  case MBT_KIND_HWDEVICE:
+    if (s->u.hwdevice.ref != NULL) {
+      av_buffer_unref(&s->u.hwdevice.ref);
+      s->u.hwdevice.ref = NULL;
+    }
+    break;
   case MBT_KIND_NONE:
   default:
     break;
@@ -348,6 +374,54 @@ static AVStream *mbt_stream(AVFormatContext *ctx, int32_t index) {
     return NULL;
   }
   return ctx->streams[index];
+}
+
+static int mbt_wasm_interrupt_cb(void *opaque) {
+  int32_t id = (int32_t)(intptr_t)opaque;
+  mbt_slot *s = mbt_ht_get(id, MBT_KIND_FMT_IN);
+  if (s == NULL || s->u.fmt_in.timeout_us <= 0) {
+    return 0;
+  }
+  return av_gettime_relative() - s->u.fmt_in.start_us > s->u.fmt_in.timeout_us;
+}
+
+static void mbt_wasm_arm_interrupt(mbt_slot *s) {
+  if (s != NULL && s->u.fmt_in.timeout_us > 0) {
+    s->u.fmt_in.start_us = av_gettime_relative();
+  }
+}
+
+/* Assign a container-native codec tag. MPEG-4 in AVI needs 'FMP4';
+ * MPEG-4 in MP4/MOV needs 'mp4v'. Otherwise use the muxer's tag list
+ * when the stream has no tag yet. */
+static void mbt_assign_codec_tag(AVFormatContext *ctx, AVStream *st) {
+  unsigned int tag;
+  const char *name;
+  if (ctx == NULL || ctx->oformat == NULL || st == NULL ||
+      st->codecpar == NULL) {
+    return;
+  }
+  name = ctx->oformat->name;
+  if (st->codecpar->codec_id == AV_CODEC_ID_MPEG4 && name != NULL) {
+    if (strcmp(name, "avi") == 0) {
+      st->codecpar->codec_tag = MKTAG('F', 'M', 'P', '4');
+      return;
+    }
+    if (strcmp(name, "mp4") == 0 || strcmp(name, "mov") == 0 ||
+        strcmp(name, "ipod") == 0) {
+      st->codecpar->codec_tag = MKTAG('m', 'p', '4', 'v');
+      return;
+    }
+  }
+  if (st->codecpar->codec_tag != 0) {
+    return;
+  }
+  if (ctx->oformat->codec_tag != NULL) {
+    tag = av_codec_get_tag(ctx->oformat->codec_tag, st->codecpar->codec_id);
+    if (tag != 0) {
+      st->codecpar->codec_tag = tag;
+    }
+  }
 }
 
 static int32_t mbt_frame_plane_size(const AVFrame *f, int32_t index) {
@@ -1428,6 +1502,28 @@ int32_t mbt_wasm_fmt_stream_codec_id(int32_t handle, int32_t index) {
 }
 
 EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_fmt_stream_width(int32_t handle, int32_t index) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FMT_IN);
+  AVStream *st =
+      s == NULL ? NULL : mbt_stream(s->u.fmt_in.ctx, index);
+  if (st == NULL || st->codecpar == NULL) {
+    return 0;
+  }
+  return st->codecpar->width;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_fmt_stream_height(int32_t handle, int32_t index) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FMT_IN);
+  AVStream *st =
+      s == NULL ? NULL : mbt_stream(s->u.fmt_in.ctx, index);
+  if (st == NULL || st->codecpar == NULL) {
+    return 0;
+  }
+  return st->codecpar->height;
+}
+
+EMSCRIPTEN_KEEPALIVE
 int32_t mbt_wasm_fmt_stream_media_type(int32_t handle, int32_t index) {
   mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FMT_IN);
   AVStream *st =
@@ -1586,6 +1682,7 @@ int32_t mbt_wasm_seek_frame(int32_t handle, int32_t stream_index, int32_t ts_lo,
   if (s == NULL || s->u.fmt_in.ctx == NULL) {
     return AVERROR(EINVAL);
   }
+  mbt_wasm_arm_interrupt(s);
   return av_seek_frame(s->u.fmt_in.ctx, stream_index, mbt_join_i64(ts_lo, ts_hi),
                        flags);
 }
@@ -1599,6 +1696,7 @@ int32_t mbt_wasm_read_packet(int32_t handle) {
   if (s == NULL || s->u.fmt_in.ctx == NULL) {
     return AVERROR(EINVAL);
   }
+  mbt_wasm_arm_interrupt(s);
   id = mbt_wasm_packet_new();
   if (id < 0) {
     return id;
@@ -1749,6 +1847,141 @@ int32_t mbt_wasm_set_stream_audio(int32_t handle, int32_t index,
     st->codecpar->block_align = channels * 2;
   }
   return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_set_stream_video(int32_t handle, int32_t index,
+                                  int32_t codec_id, int32_t width,
+                                  int32_t height, int32_t pix_fmt,
+                                  int32_t time_base_num, int32_t time_base_den,
+                                  int32_t bit_rate_lo, int32_t bit_rate_hi) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FMT_OUT);
+  AVStream *st = s == NULL ? NULL : mbt_stream(s->u.fmt_out.ctx, index);
+  int64_t bit_rate = mbt_join_i64(bit_rate_lo, bit_rate_hi);
+  if (st == NULL || st->codecpar == NULL || width <= 0 || height <= 0 ||
+      time_base_num <= 0 || time_base_den <= 0 || bit_rate < 0) {
+    return AVERROR(EINVAL);
+  }
+  if (codec_id > 0) {
+    st->codecpar->codec_id = (enum AVCodecID)codec_id;
+  }
+  st->codecpar->codec_type = AVMEDIA_TYPE_VIDEO;
+  st->codecpar->width = width;
+  st->codecpar->height = height;
+  st->codecpar->format = pix_fmt;
+  if (bit_rate > 0) {
+    st->codecpar->bit_rate = bit_rate;
+  }
+  st->time_base.num = time_base_num;
+  st->time_base.den = time_base_den;
+  st->avg_frame_rate.num = time_base_den;
+  st->avg_frame_rate.den = time_base_num;
+  st->r_frame_rate = st->avg_frame_rate;
+  mbt_assign_codec_tag(s->u.fmt_out.ctx, st);
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_set_stream_extradata(int32_t handle, int32_t index,
+                                      const uint8_t *data, int32_t len) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FMT_OUT);
+  AVStream *st = s == NULL ? NULL : mbt_stream(s->u.fmt_out.ctx, index);
+  uint8_t *buf;
+  if (st == NULL || st->codecpar == NULL || len < 0) {
+    return AVERROR(EINVAL);
+  }
+  av_freep(&st->codecpar->extradata);
+  st->codecpar->extradata_size = 0;
+  if (len == 0) {
+    return 0;
+  }
+  if (data == NULL) {
+    return AVERROR(EINVAL);
+  }
+  buf = (uint8_t *)av_mallocz((size_t)len + AV_INPUT_BUFFER_PADDING_SIZE);
+  if (buf == NULL) {
+    return AVERROR(ENOMEM);
+  }
+  memcpy(buf, data, (size_t)len);
+  st->codecpar->extradata = buf;
+  st->codecpar->extradata_size = len;
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_copy_codec_parameters(int32_t handle, int32_t index,
+                                       int32_t codec_id, int32_t width,
+                                       int32_t height, int32_t format,
+                                       const uint8_t *extra, int32_t extra_len,
+                                       int32_t bit_rate_lo,
+                                       int32_t bit_rate_hi) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FMT_OUT);
+  AVStream *st = s == NULL ? NULL : mbt_stream(s->u.fmt_out.ctx, index);
+  int64_t bit_rate = mbt_join_i64(bit_rate_lo, bit_rate_hi);
+  if (st == NULL || st->codecpar == NULL || extra_len < 0) {
+    return AVERROR(EINVAL);
+  }
+  if (codec_id > 0) {
+    st->codecpar->codec_id = (enum AVCodecID)codec_id;
+    st->codecpar->codec_type = avcodec_get_type((enum AVCodecID)codec_id);
+  }
+  if (width > 0) {
+    st->codecpar->width = width;
+  }
+  if (height > 0) {
+    st->codecpar->height = height;
+  }
+  st->codecpar->format = format;
+  if (bit_rate > 0) {
+    st->codecpar->bit_rate = bit_rate;
+  }
+  if (extra_len > 0 && extra != NULL) {
+    uint8_t *buf =
+        (uint8_t *)av_mallocz((size_t)extra_len + AV_INPUT_BUFFER_PADDING_SIZE);
+    if (buf == NULL) {
+      return AVERROR(ENOMEM);
+    }
+    memcpy(buf, extra, (size_t)extra_len);
+    av_freep(&st->codecpar->extradata);
+    st->codecpar->extradata = buf;
+    st->codecpar->extradata_size = extra_len;
+  }
+  mbt_assign_codec_tag(s->u.fmt_out.ctx, st);
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_fmt_output_stream_width(int32_t handle, int32_t index) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FMT_OUT);
+  AVStream *st = s == NULL ? NULL : mbt_stream(s->u.fmt_out.ctx, index);
+  if (st == NULL || st->codecpar == NULL) {
+    return 0;
+  }
+  return st->codecpar->width;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_fmt_output_stream_height(int32_t handle, int32_t index) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FMT_OUT);
+  AVStream *st = s == NULL ? NULL : mbt_stream(s->u.fmt_out.ctx, index);
+  if (st == NULL || st->codecpar == NULL) {
+    return 0;
+  }
+  return st->codecpar->height;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_fmt_output_stream_time_base_num(int32_t handle, int32_t index) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FMT_OUT);
+  AVStream *st = s == NULL ? NULL : mbt_stream(s->u.fmt_out.ctx, index);
+  return st == NULL ? 0 : st->time_base.num;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_fmt_output_stream_time_base_den(int32_t handle, int32_t index) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FMT_OUT);
+  AVStream *st = s == NULL ? NULL : mbt_stream(s->u.fmt_out.ctx, index);
+  return st == NULL ? 0 : st->time_base.den;
 }
 
 EMSCRIPTEN_KEEPALIVE
@@ -2861,6 +3094,304 @@ const char *mbt_wasm_avdevice_long_name(int32_t kind, int32_t index) {
   (void)index;
   return mbt_store_str("");
 #endif
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_open_input_path(const char *path, int32_t len) {
+  char url[1024];
+  AVFormatContext *ctx = NULL;
+  int rc;
+  int32_t id;
+  if (mbt_copy_cstr(url, sizeof(url), path, len) < 0 || url[0] == '\0') {
+    return AVERROR(EINVAL);
+  }
+  rc = avformat_open_input(&ctx, url, NULL, NULL);
+  if (rc < 0) {
+    return rc;
+  }
+  rc = avformat_find_stream_info(ctx, NULL);
+  if (rc < 0) {
+    avformat_close_input(&ctx);
+    return rc;
+  }
+  id = mbt_ht_alloc(MBT_KIND_FMT_IN);
+  if (id == 0) {
+    avformat_close_input(&ctx);
+    return AVERROR(ENOMEM);
+  }
+  g_slots[id].u.fmt_in.ctx = ctx;
+  g_slots[id].u.fmt_in.avio = NULL;
+  g_slots[id].u.fmt_in.mem = NULL;
+  g_slots[id].u.fmt_in.timeout_us = 0;
+  g_slots[id].u.fmt_in.start_us = 0;
+  return id;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_open_output_path(const char *path, int32_t path_len,
+                                  const char *format_name, int32_t format_len) {
+  char url[1024];
+  char fname[128];
+  const char *fmt = NULL;
+  AVFormatContext *ctx = NULL;
+  int rc;
+  int32_t id;
+  if (mbt_copy_cstr(url, sizeof(url), path, path_len) < 0 || url[0] == '\0') {
+    return AVERROR(EINVAL);
+  }
+  if (format_name != NULL && format_len > 0) {
+    if (mbt_copy_cstr(fname, sizeof(fname), format_name, format_len) < 0) {
+      return AVERROR(EINVAL);
+    }
+    if (fname[0] != '\0') {
+      fmt = fname;
+    }
+  }
+  rc = avformat_alloc_output_context2(&ctx, NULL, fmt, url);
+  if (rc < 0 || ctx == NULL) {
+    return rc < 0 ? rc : AVERROR(ENOMEM);
+  }
+  if (!(ctx->oformat->flags & AVFMT_NOFILE)) {
+    rc = avio_open(&ctx->pb, url, AVIO_FLAG_WRITE);
+    if (rc < 0) {
+      avformat_free_context(ctx);
+      return rc;
+    }
+  }
+  id = mbt_ht_alloc(MBT_KIND_FMT_OUT);
+  if (id == 0) {
+    if (ctx->pb != NULL && ctx->oformat != NULL &&
+        !(ctx->oformat->flags & AVFMT_NOFILE)) {
+      avio_closep(&ctx->pb);
+    }
+    avformat_free_context(ctx);
+    return AVERROR(ENOMEM);
+  }
+  g_slots[id].u.fmt_out.ctx = ctx;
+  g_slots[id].u.fmt_out.is_memory = 0;
+  g_slots[id].u.fmt_out.header_written = 0;
+  g_slots[id].u.fmt_out.trailer_written = 0;
+  return id;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_set_timeout_ms(int32_t handle, int32_t ms_lo, int32_t ms_hi) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FMT_IN);
+  int64_t timeout_ms = mbt_join_i64(ms_lo, ms_hi);
+  if (s == NULL || s->u.fmt_in.ctx == NULL || timeout_ms < 0) {
+    return AVERROR(EINVAL);
+  }
+  s->u.fmt_in.timeout_us = timeout_ms * 1000;
+  s->u.fmt_in.start_us = av_gettime_relative();
+  s->u.fmt_in.ctx->interrupt_callback.callback = mbt_wasm_interrupt_cb;
+  s->u.fmt_in.ctx->interrupt_callback.opaque = (void *)(intptr_t)handle;
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_bsf_exists(const char *name, int32_t len) {
+  char nbuf[128];
+  if (mbt_copy_cstr(nbuf, sizeof(nbuf), name, len) < 0 || nbuf[0] == '\0') {
+    return 0;
+  }
+  return av_bsf_get_by_name(nbuf) != NULL ? 1 : 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_bsf_new(const char *name, int32_t len) {
+  char nbuf[128];
+  const AVBitStreamFilter *filter;
+  AVBSFContext *ctx = NULL;
+  int rc;
+  int32_t id;
+  if (mbt_copy_cstr(nbuf, sizeof(nbuf), name, len) < 0 || nbuf[0] == '\0') {
+    return AVERROR(EINVAL);
+  }
+  filter = av_bsf_get_by_name(nbuf);
+  if (filter == NULL) {
+    return AVERROR_BSF_NOT_FOUND;
+  }
+  rc = av_bsf_alloc(filter, &ctx);
+  if (rc < 0 || ctx == NULL) {
+    return rc < 0 ? rc : AVERROR(ENOMEM);
+  }
+  id = mbt_ht_alloc(MBT_KIND_BSF);
+  if (id == 0) {
+    av_bsf_free(&ctx);
+    return AVERROR(ENOMEM);
+  }
+  g_slots[id].u.bsf.ctx = ctx;
+  return id;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_bsf_set_par_in(int32_t handle, int32_t codec_id, int32_t width,
+                                int32_t height, int32_t format,
+                                const uint8_t *extra, int32_t extra_len) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_BSF);
+  AVCodecParameters *par;
+  if (s == NULL || s->u.bsf.ctx == NULL || s->u.bsf.ctx->par_in == NULL ||
+      extra_len < 0) {
+    return AVERROR(EINVAL);
+  }
+  par = s->u.bsf.ctx->par_in;
+  par->codec_id = (enum AVCodecID)codec_id;
+  par->codec_type = avcodec_get_type((enum AVCodecID)codec_id);
+  par->width = width;
+  par->height = height;
+  par->format = format;
+  av_freep(&par->extradata);
+  par->extradata_size = 0;
+  if (extra_len > 0 && extra != NULL) {
+    uint8_t *buf =
+        (uint8_t *)av_mallocz((size_t)extra_len + AV_INPUT_BUFFER_PADDING_SIZE);
+    if (buf == NULL) {
+      return AVERROR(ENOMEM);
+    }
+    memcpy(buf, extra, (size_t)extra_len);
+    par->extradata = buf;
+    par->extradata_size = extra_len;
+  }
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_bsf_init(int32_t handle) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_BSF);
+  if (s == NULL || s->u.bsf.ctx == NULL) {
+    return AVERROR(EINVAL);
+  }
+  return av_bsf_init(s->u.bsf.ctx);
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_bsf_send_packet(int32_t handle, int32_t pkt_h) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_BSF);
+  mbt_slot *ps;
+  AVPacket *dup;
+  int rc;
+  if (s == NULL || s->u.bsf.ctx == NULL) {
+    return AVERROR(EINVAL);
+  }
+  if (pkt_h == 0) {
+    return av_bsf_send_packet(s->u.bsf.ctx, NULL);
+  }
+  ps = mbt_ht_get(pkt_h, MBT_KIND_PACKET);
+  if (ps == NULL || ps->u.pkt == NULL) {
+    return AVERROR(EINVAL);
+  }
+  dup = av_packet_clone(ps->u.pkt);
+  if (dup == NULL) {
+    return AVERROR(ENOMEM);
+  }
+  rc = av_bsf_send_packet(s->u.bsf.ctx, dup);
+  av_packet_free(&dup);
+  return rc;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_bsf_receive_packet(int32_t handle) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_BSF);
+  int32_t id;
+  int rc;
+  g_last_handle = 0;
+  if (s == NULL || s->u.bsf.ctx == NULL) {
+    return AVERROR(EINVAL);
+  }
+  id = mbt_wasm_packet_new();
+  if (id < 0) {
+    return id;
+  }
+  rc = av_bsf_receive_packet(s->u.bsf.ctx, g_slots[id].u.pkt);
+  if (rc < 0) {
+    mbt_slot_close(&g_slots[id]);
+    return rc;
+  }
+  g_last_handle = id;
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_bsf_flush(int32_t handle) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_BSF);
+  if (s == NULL || s->u.bsf.ctx == NULL) {
+    return AVERROR(EINVAL);
+  }
+  av_bsf_flush(s->u.bsf.ctx);
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_bsf_close(int32_t handle) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_BSF);
+  if (s == NULL) {
+    return 0;
+  }
+  mbt_slot_close(s);
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_hwdevice_find_type_by_name(const char *name, int32_t len) {
+  char nbuf[64];
+  if (mbt_copy_cstr(nbuf, sizeof(nbuf), name, len) < 0 || nbuf[0] == '\0') {
+    return (int32_t)AV_HWDEVICE_TYPE_NONE;
+  }
+  return (int32_t)av_hwdevice_find_type_by_name(nbuf);
+}
+
+EMSCRIPTEN_KEEPALIVE
+const char *mbt_wasm_hwdevice_get_type_name(int32_t type) {
+  const char *name =
+      av_hwdevice_get_type_name((enum AVHWDeviceType)type);
+  return mbt_store_str(name == NULL ? "" : name);
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_hwdevice_iterate_types(int32_t prev) {
+  return (int32_t)av_hwdevice_iterate_types((enum AVHWDeviceType)prev);
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_hwdevice_create(int32_t type, const char *device,
+                                 int32_t device_len) {
+  char dbuf[256];
+  const char *dev = NULL;
+  AVBufferRef *ref = NULL;
+  int rc;
+  int32_t id;
+  if (type <= 0) {
+    return AVERROR(EINVAL);
+  }
+  if (device != NULL && device_len > 0) {
+    if (mbt_copy_cstr(dbuf, sizeof(dbuf), device, device_len) < 0) {
+      return AVERROR(EINVAL);
+    }
+    if (dbuf[0] != '\0') {
+      dev = dbuf;
+    }
+  }
+  rc = av_hwdevice_ctx_create(&ref, (enum AVHWDeviceType)type, dev, NULL, 0);
+  if (rc < 0) {
+    return rc;
+  }
+  id = mbt_ht_alloc(MBT_KIND_HWDEVICE);
+  if (id == 0) {
+    av_buffer_unref(&ref);
+    return AVERROR(ENOMEM);
+  }
+  g_slots[id].u.hwdevice.ref = ref;
+  return id;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_hwdevice_close(int32_t handle) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_HWDEVICE);
+  if (s == NULL) {
+    return 0;
+  }
+  mbt_slot_close(s);
+  return 0;
 }
 
 EMSCRIPTEN_KEEPALIVE

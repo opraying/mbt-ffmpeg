@@ -4,10 +4,11 @@
 // When `globalThis.__mbt_ffmpeg_wasm.ready` is true, demux/mux operations
 // dispatch through the `mbt_wasm_*` handle-table C-ABI (positive int32
 // slots stored on FormatContext / FormatOutputContext). Temporary packet
-// and string buffers are freed before return. Path `open_input` /
-// `open_output_path` are not available on the JS target. When the
-// bridge is not ready, fallible C-backed APIs raise NotInitialized
-// after local validation (empty buffers still raise EINVAL).
+// and string buffers are freed before return. Path `FormatContext::open_path`
+// / `FormatOutputContext::open_path` use Wasm MEMFS when the bridge is
+// ready and raise `Unsupported` otherwise. When the bridge is not ready,
+// fallible C-backed APIs raise NotInitialized after local validation
+// (empty buffers still raise EINVAL).
 
 ///|
 extern "js" fn js_wasm_call3(
@@ -49,6 +50,26 @@ extern "js" fn js_wasm_call5(
   #|   const b = globalThis.__mbt_ffmpeg_wasm;
   #|   if (!b || !b.ready || typeof b.call !== "function") return -1347179086;
   #|   return b.call(name, a0 | 0, a1 | 0, a2 | 0, a3 | 0, a4 | 0) | 0;
+  #| }
+
+///|
+extern "js" fn js_wasm_call10(
+  name : String,
+  a0 : Int32,
+  a1 : Int32,
+  a2 : Int32,
+  a3 : Int32,
+  a4 : Int32,
+  a5 : Int32,
+  a6 : Int32,
+  a7 : Int32,
+  a8 : Int32,
+  a9 : Int32,
+) -> Int32 =
+  #| (name, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9) => {
+  #|   const b = globalThis.__mbt_ffmpeg_wasm;
+  #|   if (!b || !b.ready || typeof b.call !== "function") return -1347179086;
+  #|   return b.call(name, a0 | 0, a1 | 0, a2 | 0, a3 | 0, a4 | 0, a5 | 0, a6 | 0, a7 | 0, a8 | 0, a9 | 0) | 0;
   #| }
 
 ///|
@@ -363,7 +384,16 @@ pub fn FormatContext::stream_width(
   if index < 0 || index >= self.stream_count() {
     None
   } else {
-    None
+    let w = @FfmpegRuntime.wasm_call2(
+      "mbt_wasm_fmt_stream_width",
+      self.handle,
+      index,
+    )
+    if w <= 0 {
+      None
+    } else {
+      Some(w)
+    }
   }
 }
 
@@ -378,7 +408,16 @@ pub fn FormatContext::stream_height(
   if index < 0 || index >= self.stream_count() {
     None
   } else {
-    None
+    let h = @FfmpegRuntime.wasm_call2(
+      "mbt_wasm_fmt_stream_height",
+      self.handle,
+      index,
+    )
+    if h <= 0 {
+      None
+    } else {
+      Some(h)
+    }
   }
 }
 
@@ -851,12 +890,28 @@ pub fn FormatOutputContext::set_stream_video(
   if index < 0 || index >= self.stream_count() || codec_id < 0 {
     @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
   }
-  ignore(pix_fmt)
+  @FfmpegRuntime.check(
+    js_wasm_call10(
+      "mbt_wasm_set_stream_video",
+      self.handle,
+      index,
+      codec_id,
+      width,
+      height,
+      pix_fmt,
+      time_base_num,
+      time_base_den,
+      js_i64_lo(bit_rate),
+      js_i64_hi(bit_rate),
+    ),
+  )
   self.ensure_video_slot(index)
-  let tb_num = time_base_num.to_int64()
-  let tb_den = time_base_den.to_int64()
-  self.video[index.to_int()] = { width, height, tb_num, tb_den, }
-  self.set_stream_time_base(index, @AvUtil.Rational::new(tb_num, tb_den))
+  self.video[index.to_int()] = {
+    width,
+    height,
+    tb_num: time_base_num.to_int64(),
+    tb_den: time_base_den.to_int64(),
+  }
 }
 
 ///|
@@ -873,8 +928,24 @@ pub fn FormatOutputContext::set_stream_extradata(
   if index < 0 || index >= self.stream_count() {
     @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
   }
+  let ptr = if data.length() == 0 {
+    0
+  } else {
+    @FfmpegRuntime.wasm_alloc_bytes(data)
+  }
+  if data.length() > 0 && ptr == 0 {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_enomem())
+  }
+  let rc = js_wasm_call4(
+    "mbt_wasm_set_stream_extradata",
+    self.handle,
+    index,
+    ptr,
+    data.length(),
+  )
+  wasm_free_ptr(ptr)
+  @FfmpegRuntime.check(rc)
   self.ensure_video_slot(index)
-  ignore(data.length())
 }
 
 ///|
@@ -891,6 +962,30 @@ pub fn FormatOutputContext::copy_codec_parameters(
   if index < 0 || index >= self.stream_count() || params.is_closed() {
     @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
   }
+  let extra = params.extradata()
+  let ptr = if extra.length() == 0 {
+    0
+  } else {
+    @FfmpegRuntime.wasm_alloc_bytes(extra)
+  }
+  if extra.length() > 0 && ptr == 0 {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_enomem())
+  }
+  let rc = js_wasm_call10(
+    "mbt_wasm_copy_codec_parameters",
+    self.handle,
+    index,
+    params.codec_id(),
+    params.width(),
+    params.height(),
+    params.format(),
+    ptr,
+    extra.length(),
+    js_i64_lo(params.bit_rate()),
+    js_i64_hi(params.bit_rate()),
+  )
+  wasm_free_ptr(ptr)
+  @FfmpegRuntime.check(rc)
   self.ensure_video_slot(index)
   let prev = self.video[index.to_int()]
   self.video[index.to_int()] = {
@@ -899,10 +994,6 @@ pub fn FormatOutputContext::copy_codec_parameters(
     tb_num: prev.tb_num,
     tb_den: prev.tb_den,
   }
-  ignore(params.codec_id())
-  ignore(params.format())
-  ignore(params.bit_rate())
-  ignore(params.extradata().length())
 }
 
 ///|
@@ -934,6 +1025,16 @@ pub fn FormatOutputContext::stream_width(
   if self.closed || index < 0 {
     return None
   }
+  if wasm_live_handle(self.handle) {
+    let w = @FfmpegRuntime.wasm_call2(
+      "mbt_wasm_fmt_output_stream_width",
+      self.handle,
+      index,
+    )
+    if w > 0 {
+      return Some(w)
+    }
+  }
   let i = index.to_int()
   if i >= self.video.length() {
     None
@@ -954,6 +1055,16 @@ pub fn FormatOutputContext::stream_height(
 ) -> Int32? {
   if self.closed || index < 0 {
     return None
+  }
+  if wasm_live_handle(self.handle) {
+    let h = @FfmpegRuntime.wasm_call2(
+      "mbt_wasm_fmt_output_stream_height",
+      self.handle,
+      index,
+    )
+    if h > 0 {
+      return Some(h)
+    }
   }
   let i = index.to_int()
   if i >= self.video.length() {
@@ -1116,4 +1227,77 @@ pub fn FormatOutputContext::finalize(
   self.video = empty_video_slots()
   @FfmpegRuntime.check(n)
   wasm_take_blob(n)
+}
+
+///|
+/// Open a media file/URL via Wasm MEMFS (`avformat_open_input`).
+/// Raises `Unsupported` when the Wasm bridge is not loaded.
+pub fn FormatContext::open_path(
+  path : String,
+) -> FormatContext raise @FfmpegRuntime.FFmpegError {
+  if path.is_empty() {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  if !wasm_ready() {
+    raise @FfmpegRuntime.FFmpegError::unsupported(
+      "AvFormat::open_path (Wasm MEMFS)",
+    )
+  }
+  let (ptr, len) = wasm_alloc_str(path)
+  if ptr == 0 {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_enomem())
+  }
+  let rc = @FfmpegRuntime.wasm_call2("mbt_wasm_open_input_path", ptr, len)
+  wasm_free_ptr(ptr)
+  { closed: false, handle: wasm_check_handle(rc), }
+}
+
+///|
+/// Open a muxer at `path` via Wasm MEMFS. Empty `format_name` guesses
+/// from the path extension. Raises `Unsupported` without the Wasm bridge.
+pub fn FormatOutputContext::open_path(
+  path : String,
+  format_name~ : String = "",
+) -> FormatOutputContext raise @FfmpegRuntime.FFmpegError {
+  if path.is_empty() {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  if !wasm_ready() {
+    raise @FfmpegRuntime.FFmpegError::unsupported(
+      "AvFormat::open_path (Wasm MEMFS)",
+    )
+  }
+  let (pptr, plen) = wasm_alloc_str(path)
+  if pptr == 0 {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_enomem())
+  }
+  let (fptr, flen) = wasm_alloc_str(format_name)
+  let rc = js_wasm_call4("mbt_wasm_open_output_path", pptr, plen, fptr, flen)
+  wasm_free_ptr(pptr)
+  wasm_free_ptr(fptr)
+  { closed: false, handle: wasm_check_handle(rc), video: empty_video_slots(), }
+}
+
+///|
+/// Install `AVIOInterruptCB` so blocking reads abort after `timeout_ms`.
+/// `0` disables the timer. Raises `EINVAL` when the context is closed.
+pub fn FormatContext::set_timeout_ms(
+  self : FormatContext,
+  timeout_ms : Int64,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  if self.closed || timeout_ms < 0L {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  require_wasm("AvFormat::set_timeout_ms")
+  if !wasm_live_handle(self.handle) {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  @FfmpegRuntime.check(
+    js_wasm_call3(
+      "mbt_wasm_set_timeout_ms",
+      self.handle,
+      js_i64_lo(timeout_ms),
+      js_i64_hi(timeout_ms),
+    ),
+  )
 }

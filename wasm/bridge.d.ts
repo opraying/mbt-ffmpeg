@@ -71,6 +71,27 @@ export interface MbtFfmpegWasmBridge {
   writeTrailer(handle: Handle): AvError;
   finalizeOutput(handle: Handle): Uint8Array | AvError;
   closeOutput(handle: Handle): number;
+  openInputPath(path: string): Handle | AvError;
+  openOutputPath(path: string, formatName?: string): Handle | AvError;
+  setTimeoutMs(handle: Handle, timeoutMs: bigint | number): AvError;
+  setStreamVideo(
+    handle: Handle,
+    index: number,
+    codecId: number,
+    width: number,
+    height: number,
+    pixFmt: number,
+    timeBaseNum: number,
+    timeBaseDen: number,
+    bitRate?: bigint | number,
+  ): AvError;
+  bsfExists(name: string): number;
+  bsfNew(name: string): Handle | AvError;
+  hwdeviceFindTypeByName(name: string): number;
+  hwdeviceGetTypeName(deviceType: number): string;
+  hwdeviceIterateTypes(prev: number): number;
+  hwdeviceCreate(deviceType: number, device?: string): Handle | AvError;
+  hwdeviceClose(handle: Handle): number;
 
   findDecoder(codecId: number): number;
   findEncoder(codecId: number): number;

@@ -16,6 +16,8 @@
 #   android-armv7
 #   android-x86_64
 #   wasm
+#   windows-x86_64
+#   windows-arm64
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -37,6 +39,8 @@ Targets:
   android-armv7    Android armeabi-v7a static LGPL build (NDK API 24+, 16KB pages)
   android-x86_64   Android x86_64 static LGPL build (NDK API 24+, 16KB pages)
   wasm             WebAssembly LGPL build via Emscripten (emcc -> mbt_ffmpeg.mjs/.wasm)
+  windows-x86_64   Windows x86_64 MinGW/Zig-CC static LGPL build
+  windows-arm64    Windows ARM64 MinGW/Zig-CC static LGPL build
 EOF
 }
 
@@ -122,7 +126,7 @@ prefix = Path(sys.argv[1])
 target, ver, flags = sys.argv[2], sys.argv[3], sys.argv[4]
 artifacts = {}
 for p in sorted(prefix.rglob("*")):
-    if p.is_file() and (p.suffix in {".a", ".so", ".dylib", ".wasm", ".mjs"}):
+    if p.is_file() and (p.suffix in {".a", ".so", ".dylib", ".wasm", ".mjs", ".lib", ".dll"}):
         h = hashlib.sha256(p.read_bytes()).hexdigest()
         artifacts[str(p.relative_to(prefix))] = {"sha256": h, "bytes": p.stat().st_size}
 
@@ -264,6 +268,66 @@ build_wasm() {
   write_manifest "${extra[*]}"
 }
 
+# Pick zig cc or MinGW gcc for Windows GNU targets.
+windows_toolchain() {
+  local zig_target="$1"
+  local mingw_cc="$2"
+  local cc ar ranlib
+  if command -v zig >/dev/null 2>&1; then
+    local wrap="${WORK_DIR}/zig-cc.sh"
+    cat > "${wrap}" <<EOF
+#!/bin/sh
+exec zig cc -target ${zig_target} "\$@"
+EOF
+    chmod +x "${wrap}"
+    cc="${wrap}"
+    ar="zig ar"
+    ranlib="zig ranlib"
+  elif command -v "${mingw_cc}" >/dev/null 2>&1; then
+    cc="${mingw_cc}"
+    local prefix="${mingw_cc%-gcc}"
+    ar="${prefix}-ar"
+    ranlib="${prefix}-ranlib"
+    command -v "${ar}" >/dev/null 2>&1 || ar="ar"
+    command -v "${ranlib}" >/dev/null 2>&1 || ranlib="ranlib"
+  else
+    echo "error: Windows cross-compiler not found (install zig, or ${mingw_cc})" >&2
+    exit 1
+  fi
+  printf '%s\n%s\n%s\n' "${cc}" "${ar}" "${ranlib}"
+}
+
+build_windows() {
+  local arch="$1"
+  local zig_target="$2"
+  local mingw_cc="$3"
+  local extra_cflags="$4"
+  local cc ar ranlib
+  local tc
+  tc="$(windows_toolchain "${zig_target}" "${mingw_cc}")"
+  cc="$(printf '%s\n' "${tc}" | sed -n '1p')"
+  ar="$(printf '%s\n' "${tc}" | sed -n '2p')"
+  ranlib="$(printf '%s\n' "${tc}" | sed -n '3p')"
+  local extra=(
+    --prefix="${OUT_PREFIX}"
+    --enable-cross-compile
+    --arch="${arch}"
+    --target-os=mingw32
+    --cc="${cc}"
+    --ar="${ar}"
+    --ranlib="${ranlib}"
+    --disable-x86asm
+    --disable-inline-asm
+    --disable-asm
+    --disable-iconv
+    --extra-cflags="-O2 ${extra_cflags}"
+    --extra-ldflags="-static"
+    --extra-libs="-lws2_32 -lbcrypt -lsecur32 -lole32 -luuid -luser32 -ladvapi32 -lshell32 -lgdi32"
+  )
+  (cd "${WORK_DIR}" && "${FFMPEG_SRC}/configure" "${COMMON_LGPL_FLAGS[@]}" "${extra[@]}" && make -j"${JOBS}" && make install)
+  write_manifest "${extra[*]}"
+}
+
 ensure_ffmpeg_src
 case "${TARGET}" in
   macos-arm64) build_macos_arm64 ;;
@@ -272,6 +336,8 @@ case "${TARGET}" in
   android-arm64) build_android aarch64 aarch64-linux-android "" ;;
   android-armv7) build_android arm armv7a-linux-androideabi "-march=armv7-a -mfloat-abi=softfp -mfpu=neon" ;;
   android-x86_64) build_android x86_64 x86_64-linux-android "" ;;
+  windows-x86_64) build_windows x86_64 x86_64-windows-gnu x86_64-w64-mingw32-gcc "" ;;
+  windows-arm64) build_windows aarch64 aarch64-windows-gnu aarch64-w64-mingw32-gcc "-DWINAPI_FAMILY=WINAPI_FAMILY_DESKTOP_APP" ;;
   wasm) build_wasm ;;
   *) echo "unsupported target: ${TARGET}" >&2; usage; exit 1 ;;
 esac

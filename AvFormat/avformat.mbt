@@ -65,3 +65,11 @@ pub fn version_micro() -> UInt32 {
 pub fn error_message(code : Int32) -> String {
   @FfmpegRuntime.error_message(code)
 }
+
+///|
+/// rust-ffmpeg `format::context::Input` alias for `FormatContext`.
+pub type InputContext = FormatContext
+
+///|
+/// rust-ffmpeg `format::context::Output` alias for `FormatOutputContext`.
+pub type OutputContext = FormatOutputContext

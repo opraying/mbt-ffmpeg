@@ -64,6 +64,7 @@
 #include <string.h>
 
 #include <libavcodec/avcodec.h>
+#include <libavcodec/bsf.h>
 #include <libavcodec/packet.h>
 #include <libavutil/channel_layout.h>
 #include <libavutil/dict.h>
@@ -999,3 +1000,166 @@ int64_t mbt_avcodec_frame_pts(moonbit_value_t frame_obj) {
 int32_t mbt_avcodec_error_eagain(void) { return AVERROR(EAGAIN); }
 
 int32_t mbt_avcodec_error_eof(void) { return AVERROR_EOF; }
+
+/* ------------------------------------------------------------------ */
+/* BitstreamFilter handle: owning AVBSFContext*                        */
+/* ------------------------------------------------------------------ */
+
+typedef struct {
+  AVBSFContext *ctx;
+} mbt_bsf_t;
+
+static void mbt_bsf_finalize(void *p) {
+  mbt_bsf_t *h = (mbt_bsf_t *)p;
+  if (h != NULL && h->ctx != NULL) {
+    av_bsf_free(&h->ctx);
+    h->ctx = NULL;
+  }
+}
+
+static moonbit_value_t mbt_wrap_bsf(AVBSFContext *ctx) {
+  mbt_bsf_t *h = (mbt_bsf_t *)moonbit_make_external_object(mbt_bsf_finalize,
+                                                          sizeof(mbt_bsf_t));
+  h->ctx = ctx;
+  return (moonbit_value_t)h;
+}
+
+static AVBSFContext *mbt_unwrap_bsf(moonbit_value_t obj) {
+  if (obj == NULL) {
+    return NULL;
+  }
+  return ((mbt_bsf_t *)obj)->ctx;
+}
+
+int32_t mbt_avcodec_bsf_exists(moonbit_bytes_t name) {
+  char stack_buf[128];
+  int heap_flag = 0;
+  int32_t errnum = 0;
+  char *n = mbt_ffmpeg_path_to_cstr(name, stack_buf, sizeof(stack_buf),
+                                    &heap_flag, &errnum);
+  int32_t found;
+  if (n == NULL) {
+    return 0;
+  }
+  found = av_bsf_get_by_name(n) != NULL ? 1 : 0;
+  mbt_ffmpeg_free_cstr(n, heap_flag);
+  return found;
+}
+
+void *mbt_avcodec_bsf_alloc(moonbit_bytes_t name, void *errbuf) {
+  char stack_buf[128];
+  int heap_flag = 0;
+  int32_t errnum = 0;
+  char *n;
+  const AVBitStreamFilter *filter;
+  AVBSFContext *ctx = NULL;
+  int rc;
+  if (errbuf != NULL && Moonbit_array_length(errbuf) > 0) {
+    ((int32_t *)errbuf)[0] = 0;
+  }
+  n = mbt_ffmpeg_path_to_cstr(name, stack_buf, sizeof(stack_buf), &heap_flag,
+                              &errnum);
+  if (n == NULL) {
+    if (errbuf != NULL && Moonbit_array_length(errbuf) > 0) {
+      ((int32_t *)errbuf)[0] = errnum == 0 ? AVERROR(EINVAL) : errnum;
+    }
+    return NULL;
+  }
+  filter = av_bsf_get_by_name(n);
+  mbt_ffmpeg_free_cstr(n, heap_flag);
+  if (filter == NULL) {
+    if (errbuf != NULL && Moonbit_array_length(errbuf) > 0) {
+      ((int32_t *)errbuf)[0] = AVERROR_BSF_NOT_FOUND;
+    }
+    return NULL;
+  }
+  rc = av_bsf_alloc(filter, &ctx);
+  if (rc < 0 || ctx == NULL) {
+    if (errbuf != NULL && Moonbit_array_length(errbuf) > 0) {
+      ((int32_t *)errbuf)[0] = rc < 0 ? rc : AVERROR(ENOMEM);
+    }
+    return NULL;
+  }
+  return mbt_wrap_bsf(ctx);
+}
+
+int32_t mbt_ffmpeg_bsf_is_null(void *p) { return p == NULL ? 1 : 0; }
+
+moonbit_value_t mbt_ffmpeg_assume_bsf(void *p) { return (moonbit_value_t)p; }
+
+int32_t mbt_avcodec_bsf_set_input_parameters(moonbit_value_t obj,
+                                             moonbit_value_t par_obj) {
+  AVBSFContext *ctx = mbt_unwrap_bsf(obj);
+  AVCodecParameters *par = mbt_unwrap_parameters(par_obj);
+  if (ctx == NULL || ctx->par_in == NULL || par == NULL) {
+    return AVERROR(EINVAL);
+  }
+  return avcodec_parameters_copy(ctx->par_in, par);
+}
+
+int32_t mbt_avcodec_bsf_init(moonbit_value_t obj) {
+  AVBSFContext *ctx = mbt_unwrap_bsf(obj);
+  if (ctx == NULL) {
+    return AVERROR(EINVAL);
+  }
+  return av_bsf_init(ctx);
+}
+
+int32_t mbt_avcodec_bsf_send_packet(moonbit_value_t obj, moonbit_value_t pkt_obj) {
+  AVBSFContext *ctx = mbt_unwrap_bsf(obj);
+  AVPacket *pkt;
+  AVPacket *dup;
+  int rc;
+  if (ctx == NULL) {
+    return AVERROR(EINVAL);
+  }
+  if (pkt_obj == NULL) {
+    return av_bsf_send_packet(ctx, NULL);
+  }
+  pkt = mbt_unwrap_packet(pkt_obj);
+  if (pkt == NULL) {
+    return AVERROR(EINVAL);
+  }
+  dup = av_packet_clone(pkt);
+  if (dup == NULL) {
+    return AVERROR(ENOMEM);
+  }
+  rc = av_bsf_send_packet(ctx, dup);
+  av_packet_free(&dup);
+  return rc;
+}
+
+int32_t mbt_avcodec_bsf_send_flush(moonbit_value_t obj) {
+  AVBSFContext *ctx = mbt_unwrap_bsf(obj);
+  if (ctx == NULL) {
+    return AVERROR(EINVAL);
+  }
+  return av_bsf_send_packet(ctx, NULL);
+}
+
+int32_t mbt_avcodec_bsf_receive_packet(moonbit_value_t obj,
+                                       moonbit_value_t pkt_obj) {
+  AVBSFContext *ctx = mbt_unwrap_bsf(obj);
+  AVPacket *pkt = mbt_unwrap_packet(pkt_obj);
+  if (ctx == NULL || pkt == NULL) {
+    return AVERROR(EINVAL);
+  }
+  return av_bsf_receive_packet(ctx, pkt);
+}
+
+int32_t mbt_avcodec_bsf_flush(moonbit_value_t obj) {
+  AVBSFContext *ctx = mbt_unwrap_bsf(obj);
+  if (ctx == NULL) {
+    return AVERROR(EINVAL);
+  }
+  av_bsf_flush(ctx);
+  return 0;
+}
+
+void mbt_avcodec_bsf_close(moonbit_value_t obj) {
+  mbt_bsf_t *h = (mbt_bsf_t *)obj;
+  if (h != NULL && h->ctx != NULL) {
+    av_bsf_free(&h->ctx);
+    h->ctx = NULL;
+  }
+}

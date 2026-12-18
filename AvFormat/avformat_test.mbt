@@ -669,3 +669,112 @@ test "AvFormat: in-memory MP4 MPEG-4 mux/demux via set_stream_video" {
   let muxed = mux_synthetic_mpeg4("mp4", false)
   assert_mpeg4_roundtrip("mp4", muxed)
 }
+
+///|
+#borrow(path)
+extern "C" fn mbt_avformat_unlink(path : Bytes) -> Int32 = "mbt_avformat_unlink"
+
+///|
+#borrow(path)
+extern "C" fn mbt_avformat_mkdir(path : Bytes) -> Int32 = "mbt_avformat_mkdir"
+
+///|
+fn unlink_path(path : String) -> Unit {
+  ignore(mbt_avformat_unlink(@utf8.encode(path)))
+}
+
+///|
+fn ensure_dir(path : String) -> Unit {
+  ignore(mbt_avformat_mkdir(@utf8.encode(path)))
+}
+
+///|
+test "AvFormat: open_path file round-trip and set_timeout_ms" {
+  let path = "scratchpad/avformat-path-roundtrip.wav"
+  ensure_dir("scratchpad")
+  unlink_path(path)
+  let src = open_tone()
+  let codec_id = match src.stream_codec_id(0) {
+    Some(id) => id
+    None => abort("fixture stream 0 has no codec id")
+  }
+  src.set_timeout_ms(5_000L)
+  let dst = @AvFormat.OutputContext::open_path(path, format_name="wav")
+  let idx = dst.add_stream(codec_id)
+  dst.copy_parameters_from(idx, src, 0)
+  dst.write_header()
+  let mut packets = 0
+  let mut done = false
+  while !done {
+    match src.read_packet() {
+      Some(pkt) => {
+        dst.write_packet(pkt)
+        packets += 1
+        pkt.close()
+      }
+      None => done = true
+    }
+  }
+  assert_true(packets >= 1)
+  dst.write_trailer()
+  dst.close()
+  src.close()
+
+  let round = @AvFormat.InputContext::open_path(path)
+  round.set_timeout_ms(2_000L)
+  assert_eq(round.stream_count(), 1)
+  assert_eq(round.stream_codec_name(0), Some("pcm_s16le"))
+  let mut back = 0
+  let mut eof = false
+  while !eof {
+    match round.read_packet() {
+      Some(pkt) => {
+        back += 1
+        pkt.close()
+      }
+      None => eof = true
+    }
+  }
+  assert_true(back >= 1)
+  let closed_err : @FfmpegRuntime.FFmpegError? = try {
+    round.set_timeout_ms(-1L)
+    None
+  } catch {
+    e => Some(e)
+  }
+  match closed_err {
+    Some(@FfmpegRuntime.FFmpegError(code~, ..)) => assert_eq(code, -22)
+    None => abort("negative timeout must raise EINVAL")
+  }
+  round.close()
+  let after_close : @FfmpegRuntime.FFmpegError? = try {
+    round.set_timeout_ms(10L)
+    None
+  } catch {
+    e => Some(e)
+  }
+  match after_close {
+    Some(@FfmpegRuntime.FFmpegError(code~, ..)) => assert_eq(code, -22)
+    None => abort("set_timeout_ms after close must raise EINVAL")
+  }
+  unlink_path(path)
+}
+
+///|
+test "AvFormat: open_path missing file raises FFmpegError" {
+  let err : @FfmpegRuntime.FFmpegError? = try {
+    let _ = @AvFormat.InputContext::open_path(
+      "scratchpad/mbt-ffmpeg-missing-path-roundtrip.wav",
+    )
+    None
+  } catch {
+    e => Some(e)
+  }
+  match err {
+    Some(@FfmpegRuntime.FFmpegError(code~, message~)) => {
+      assert_true(code < 0)
+      assert_false(message.is_empty())
+    }
+    None => abort("open_path on a missing file must raise")
+  }
+}

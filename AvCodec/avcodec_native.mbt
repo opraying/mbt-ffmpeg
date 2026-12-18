@@ -6,9 +6,9 @@
 // Borrowed `Codec` handles (never freed), owning `CodecContext`
 // (typestate-lite: allocated with a codec, then explicitly `open`ed;
 // send/receive before open raise EINVAL), owning `Packet`, owning
-// `CodecParameters`, the `avcodec_send_packet` /
-// `avcodec_receive_frame` decode loop, and the `avcodec_send_frame` /
-// `avcodec_receive_packet` encode loop.
+// `CodecParameters`, owning `BitstreamFilter` (`AVBSFContext`), the
+// `avcodec_send_packet` / `avcodec_receive_frame` decode loop, and the
+// `avcodec_send_frame` / `avcodec_receive_packet` encode loop.
 
 ///|
 /// `LIBAVCODEC_VERSION_INT` of the linked libavcodec.
@@ -1442,4 +1442,154 @@ pub fn set_frame_pts(
 /// Read `AVFrame.pts` (`AV_NOPTS_VALUE` when unset/closed).
 pub fn frame_pts(frame : @AvUtil.Frame) -> Int64 {
   mbt_avcodec_frame_pts(frame)
+}
+
+// ------------------------------------------------------------------
+// BitstreamFilter: owning AVBSFContext*
+// ------------------------------------------------------------------
+
+///|
+/// GC-tracked handle owning an `AVBSFContext*`.
+pub type BitstreamFilter
+
+///|
+#external
+priv type NullableBitstreamFilter
+
+///|
+#borrow(name, errbuf)
+extern "C" fn mbt_avcodec_bsf_alloc(
+  name : Bytes,
+  errbuf : FixedArray[Int32],
+) -> NullableBitstreamFilter = "mbt_avcodec_bsf_alloc"
+
+///|
+#borrow(p)
+extern "C" fn mbt_ffmpeg_bsf_is_null(p : NullableBitstreamFilter) -> Int32 = "mbt_ffmpeg_bsf_is_null"
+
+///|
+#borrow(p)
+extern "C" fn mbt_ffmpeg_assume_bsf(
+  p : NullableBitstreamFilter,
+) -> BitstreamFilter = "mbt_ffmpeg_assume_bsf"
+
+///|
+#borrow(name)
+extern "C" fn mbt_avcodec_bsf_exists(name : Bytes) -> Int32 = "mbt_avcodec_bsf_exists"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avcodec_bsf_close(ctx : BitstreamFilter) -> Unit = "mbt_avcodec_bsf_close"
+
+///|
+#borrow(ctx, par)
+extern "C" fn mbt_avcodec_bsf_set_input_parameters(
+  ctx : BitstreamFilter,
+  par : CodecParameters,
+) -> Int32 = "mbt_avcodec_bsf_set_input_parameters"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avcodec_bsf_init(ctx : BitstreamFilter) -> Int32 = "mbt_avcodec_bsf_init"
+
+///|
+#borrow(ctx, pkt)
+extern "C" fn mbt_avcodec_bsf_send_packet(
+  ctx : BitstreamFilter,
+  pkt : Packet,
+) -> Int32 = "mbt_avcodec_bsf_send_packet"
+
+///|
+#borrow(ctx, pkt)
+extern "C" fn mbt_avcodec_bsf_receive_packet(
+  ctx : BitstreamFilter,
+  pkt : Packet,
+) -> Int32 = "mbt_avcodec_bsf_receive_packet"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avcodec_bsf_flush(ctx : BitstreamFilter) -> Int32 = "mbt_avcodec_bsf_flush"
+
+///|
+/// Whether a bitstream filter named `name` is registered
+/// (`av_bsf_get_by_name`).
+pub fn BitstreamFilter::exists(name : String) -> Bool {
+  mbt_avcodec_bsf_exists(@utf8.encode(name)) == 1
+}
+
+///|
+/// Allocate `AVBSFContext` for `name` (`av_bsf_alloc`). Call
+/// `set_input_parameters` then `init` before send/receive.
+pub fn BitstreamFilter::new(
+  name : String,
+) -> BitstreamFilter raise @FfmpegRuntime.FFmpegError {
+  let errbuf : FixedArray[Int32] = FixedArray::make(1, 0)
+  let p = mbt_avcodec_bsf_alloc(@utf8.encode(name), errbuf)
+  if mbt_ffmpeg_bsf_is_null(p) != 0 {
+    let code = errbuf[0]
+    let code = if code == 0 { -2 } else { code }
+    raise @FfmpegRuntime.FFmpegError(code~, message=error_message(code))
+  }
+  mbt_ffmpeg_assume_bsf(p)
+}
+
+///|
+/// Copy `params` onto `AVBSFContext.par_in`.
+pub fn BitstreamFilter::set_input_parameters(
+  self : BitstreamFilter,
+  params : CodecParameters,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(mbt_avcodec_bsf_set_input_parameters(self, params))
+}
+
+///|
+/// `av_bsf_init`.
+pub fn BitstreamFilter::init(
+  self : BitstreamFilter,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(mbt_avcodec_bsf_init(self))
+}
+
+///|
+/// `av_bsf_send_packet`. The packet is borrowed (cloned on the C side).
+pub fn BitstreamFilter::send_packet(
+  self : BitstreamFilter,
+  pkt : Packet,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(mbt_avcodec_bsf_send_packet(self, pkt))
+}
+
+///|
+/// One `av_bsf_receive_packet` attempt. EAGAIN and EOF are values.
+pub fn BitstreamFilter::receive_packet(
+  self : BitstreamFilter,
+) -> ReceivePacketOutcome raise @FfmpegRuntime.FFmpegError {
+  let pkt = Packet::new()
+  let rc = mbt_avcodec_bsf_receive_packet(self, pkt)
+  if rc >= 0 {
+    ReceivePacketOutcome::Packet(pkt)
+  } else {
+    pkt.close()
+    if rc == mbt_avcodec_error_eagain() {
+      ReceivePacketOutcome::Eagain
+    } else if rc == mbt_avcodec_error_eof() {
+      ReceivePacketOutcome::Eof
+    } else {
+      raise @FfmpegRuntime.FFmpegError(code=rc, message=error_message(rc))
+    }
+  }
+}
+
+///|
+/// `av_bsf_flush`.
+pub fn BitstreamFilter::flush(
+  self : BitstreamFilter,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(mbt_avcodec_bsf_flush(self))
+}
+
+///|
+/// Explicit, idempotent close (`av_bsf_free`).
+pub fn BitstreamFilter::close(self : BitstreamFilter) -> Unit {
+  mbt_avcodec_bsf_close(self)
 }

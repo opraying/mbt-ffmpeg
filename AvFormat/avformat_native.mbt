@@ -1139,3 +1139,59 @@ pub fn FormatOutputContext::finalize(
   }
   data
 }
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avformat_set_timeout_ms(
+  ctx : FormatContext,
+  timeout_ms : Int64,
+) -> Int32 = "mbt_avformat_set_timeout_ms"
+
+///|
+#borrow(path, format_name, errbuf)
+extern "C" fn mbt_avformat_open_output_path_fmt(
+  path : Bytes,
+  format_name : Bytes,
+  errbuf : FixedArray[Int32],
+) -> NullableFormatOutputContext = "mbt_avformat_open_output_path_fmt"
+
+///|
+/// Open a media file/URL (`avformat_open_input` + `find_stream_info`).
+/// `path` is a UTF-8 string without an interior NUL.
+pub fn FormatContext::open_path(
+  path : String,
+) -> FormatContext raise @FfmpegRuntime.FFmpegError {
+  open_input(@utf8.encode(path))
+}
+
+///|
+/// Open a muxer at `path`. Empty `format_name` guesses the container from
+/// the path extension (`avformat_alloc_output_context2` + `avio_open`).
+pub fn FormatOutputContext::open_path(
+  path : String,
+  format_name~ : String = "",
+) -> FormatOutputContext raise @FfmpegRuntime.FFmpegError {
+  let errbuf : FixedArray[Int32] = FixedArray::make(1, 0)
+  match
+    adopt_output_context(
+      mbt_avformat_open_output_path_fmt(
+        @utf8.encode(path),
+        @utf8.encode(format_name),
+        errbuf,
+      ),
+    ) {
+    Some(ctx) => ctx
+    None => raise error_from_errbuf(errbuf)
+  }
+}
+
+///|
+/// Install `AVIOInterruptCB` so blocking reads abort after `timeout_ms`
+/// milliseconds. `0` disables the timer. The clock restarts at the
+/// beginning of each `read_packet` / `seek_frame`.
+pub fn FormatContext::set_timeout_ms(
+  self : FormatContext,
+  timeout_ms : Int64,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(mbt_avformat_set_timeout_ms(self, timeout_ms))
+}

@@ -549,6 +549,54 @@ extern "js" fn js_install_avcodec_handle_mock() -> Unit =
   #|         }
   #|         return c.eof ? EOF : EAGAIN;
   #|       }
+  #|       case "mbt_wasm_bsf_exists": {
+  #|         const s = readStr(a[0], a[1]);
+  #|         return s === "null" || s === "h264_mp4toannexb" ? 1 : 0;
+  #|       }
+  #|       case "mbt_wasm_bsf_new": {
+  #|         const s = readStr(a[0], a[1]);
+  #|         if (s !== "null" && s !== "h264_mp4toannexb") return -2;
+  #|         return allocSlot({ kind: "bsf", name: s, inited: false, pending: null, eof: false });
+  #|       }
+  #|       case "mbt_wasm_bsf_set_par_in": {
+  #|         const b = slots.get(a[0] | 0);
+  #|         return b && b.kind === "bsf" ? 0 : EINVAL;
+  #|       }
+  #|       case "mbt_wasm_bsf_init": {
+  #|         const b = slots.get(a[0] | 0);
+  #|         if (!b || b.kind !== "bsf") return EINVAL;
+  #|         b.inited = true; return 0;
+  #|       }
+  #|       case "mbt_wasm_bsf_send_packet": {
+  #|         const b = slots.get(a[0] | 0);
+  #|         if (!b || b.kind !== "bsf" || !b.inited) return EINVAL;
+  #|         const ph = a[1] | 0;
+  #|         if (ph === 0) { b.eof = true; return 0; }
+  #|         const p = pktOf(slots.get(ph));
+  #|         if (!p) return EINVAL;
+  #|         b.pending = { data: p.data.slice(), pts: p.pts, dts: p.dts };
+  #|         return 0;
+  #|       }
+  #|       case "mbt_wasm_bsf_receive_packet": {
+  #|         const b = slots.get(a[0] | 0);
+  #|         if (!b || b.kind !== "bsf") return EINVAL;
+  #|         lastHandle = 0;
+  #|         if (b.pending) {
+  #|           lastHandle = allocSlot({
+  #|             kind: "packet", data: b.pending.data, pts: b.pending.pts,
+  #|             dts: b.pending.dts, streamIndex: 0, flags: 0,
+  #|           });
+  #|           b.pending = null;
+  #|           return 0;
+  #|         }
+  #|         return b.eof ? EOF : EAGAIN;
+  #|       }
+  #|       case "mbt_wasm_bsf_flush": {
+  #|         const b = slots.get(a[0] | 0);
+  #|         if (!b || b.kind !== "bsf") return EINVAL;
+  #|         b.eof = false; return 0;
+  #|       }
+  #|       case "mbt_wasm_bsf_close": slots.delete(a[0] | 0); return 0;
   #|       default: return -1347179086;
   #|     }
   #|   }
@@ -656,6 +704,54 @@ test "AvCodec (js): mock handle-table dispatch, send/receive, zero leaks" {
   }
   dec.close()
   pkt.close()
+  assert_eq(js_avcodec_leak_count(), 0)
+  js_reset_ffmpeg_wasm()
+}
+
+///|
+test "AvCodec (js): BitstreamFilter exists/new report empty without Wasm" {
+  js_reset_ffmpeg_wasm()
+  assert_false(@AvCodec.BitstreamFilter::exists("null"))
+  let err : @FfmpegRuntime.FFmpegError? = try {
+    let _ = @AvCodec.BitstreamFilter::new("null")
+    None
+  } catch {
+    e => Some(e)
+  }
+  match err {
+    Some(e) => assert_eq(e.kind(), @FfmpegRuntime.NotInitialized)
+    None => abort("BitstreamFilter::new without Wasm must raise NotInitialized")
+  }
+}
+
+///|
+test "AvCodec (js): BitstreamFilter null pass-through and h264_mp4toannexb" {
+  js_reset_ffmpeg_wasm()
+  js_install_avcodec_handle_mock()
+  assert_true(@AvCodec.BitstreamFilter::exists("null"))
+  assert_true(@AvCodec.BitstreamFilter::exists("h264_mp4toannexb"))
+  assert_false(@AvCodec.BitstreamFilter::exists("definitely-not-a-bsf-xyz"))
+  let bsf = @AvCodec.BitstreamFilter::new("null")
+  let par = @AvCodec.CodecParameters::new()
+  bsf.set_input_parameters(par)
+  bsf.init()
+  let pkt = @AvCodec.Packet::with_data(b"\x00\x00\x00\x01\x67")
+  pkt.set_pts(42L)
+  pkt.set_dts(40L)
+  bsf.send_packet(pkt)
+  match bsf.receive_packet() {
+    @AvCodec.ReceivePacketOutcome::Packet(out) => {
+      assert_eq(out.data(), b"\x00\x00\x00\x01\x67")
+      assert_eq(out.pts(), 42L)
+      out.close()
+    }
+    @AvCodec.ReceivePacketOutcome::Eagain => abort("null bsf must pass through")
+    @AvCodec.ReceivePacketOutcome::Eof => abort("null bsf must not EOF")
+  }
+  bsf.flush()
+  bsf.close()
+  pkt.close()
+  par.close()
   assert_eq(js_avcodec_leak_count(), 0)
   js_reset_ffmpeg_wasm()
 }

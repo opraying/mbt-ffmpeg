@@ -26,3 +26,69 @@ test "AvUtil (native): configuration mentions libavutil and Frame clone has buff
   cloned.close()
   src.close()
 }
+
+///|
+test "AvUtil (native): HwDeviceContext list, name round-trip, missing device" {
+  assert_eq(@AvUtil.hwdevice_find_type_by_name(""), @AvUtil.HWDEVICE_TYPE_NONE)
+  assert_eq(@AvUtil.hwdevice_get_type_name(@AvUtil.HWDEVICE_TYPE_NONE), "")
+  let types = @AvUtil.list_hw_device_types()
+  for t in types {
+    assert_true(t != @AvUtil.HWDEVICE_TYPE_NONE)
+    let name = @AvUtil.hwdevice_get_type_name(t)
+    assert_false(name.is_empty())
+    assert_eq(@AvUtil.hwdevice_find_type_by_name(name), t)
+  }
+  let names = [
+    "videotoolbox", "mediacodec", "vaapi", "d3d11va", "cuda", "vulkan",
+  ]
+  for name in names {
+    let t = @AvUtil.hwdevice_find_type_by_name(name)
+    if t != @AvUtil.HWDEVICE_TYPE_NONE {
+      assert_eq(@AvUtil.hwdevice_get_type_name(t), name)
+    }
+  }
+  let none_err : @FfmpegRuntime.FFmpegError? = try {
+    let _ = @AvUtil.HwDeviceContext::create(@AvUtil.HWDEVICE_TYPE_NONE)
+    None
+  } catch {
+    e => Some(e)
+  }
+  match none_err {
+    Some(@FfmpegRuntime.FFmpegError(code~, ..)) => assert_true(code < 0)
+    None => abort("create(NONE) must raise")
+  }
+  // Headless CI typically has no CUDA/VAAPI/VideoToolbox device; creating
+  // a compiled-in type must fail gracefully rather than hang or abort.
+  let candidate = @AvUtil.hwdevice_find_type_by_name("cuda")
+  let candidate = if candidate == @AvUtil.HWDEVICE_TYPE_NONE {
+    @AvUtil.hwdevice_find_type_by_name("vaapi")
+  } else {
+    candidate
+  }
+  let candidate = if candidate == @AvUtil.HWDEVICE_TYPE_NONE {
+    @AvUtil.hwdevice_find_type_by_name("videotoolbox")
+  } else {
+    candidate
+  }
+  let candidate = if candidate == @AvUtil.HWDEVICE_TYPE_NONE &&
+    types.length() > 0 {
+    types[0]
+  } else {
+    candidate
+  }
+  if candidate != @AvUtil.HWDEVICE_TYPE_NONE {
+    try {
+      let ctx = @AvUtil.HwDeviceContext::create(candidate)
+      ctx.close()
+      ctx.close()
+    } catch {
+      e =>
+        match e {
+          @FfmpegRuntime.FFmpegError(code~, message~) => {
+            assert_true(code < 0)
+            assert_false(message.is_empty())
+          }
+        }
+    }
+  }
+}

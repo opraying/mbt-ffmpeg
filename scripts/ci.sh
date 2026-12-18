@@ -29,4 +29,7 @@ cc -Wall -Wextra -Werror -c wasm/mbt_ffmpeg_wasm.c \
   -o scratchpad/mbt_ffmpeg_wasm.o
 node wasm/test-bridge.mjs
 
+echo "ci: AddressSanitizer C-ABI + pipeline"
+./scripts/check-asan.sh
+
 echo "ci: ok"

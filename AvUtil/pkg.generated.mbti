@@ -141,6 +141,8 @@ pub const AV_TIME_BASE_Q_DEN : Int64 = 1_000_000
 
 pub const AV_TIME_BASE_Q_NUM : Int64 = 1
 
+pub const HWDEVICE_TYPE_NONE : Int32 = 0
+
 pub const PIX_FMT_GRAY8 : Int32 = 8
 
 pub const PIX_FMT_NONE : Int32 = -1
@@ -159,9 +161,17 @@ pub fn error_message(Int32) -> String
 
 pub fn get_level() -> Int32
 
+pub fn hwdevice_find_type_by_name(String) -> Int32
+
+pub fn hwdevice_get_type_name(Int32) -> String
+
+pub fn hwdevice_iterate_types(Int32) -> Int32
+
 pub fn license() -> Bytes
 
 pub fn license_string() -> String
+
+pub fn list_hw_device_types() -> Array[Int32]
 
 pub fn media_type_string(Int32) -> String
 
@@ -282,6 +292,10 @@ pub fn Frame::set_width(Self, Int32) -> Unit
 pub fn Frame::time_base(Self) -> Rational
 pub fn Frame::unref(Self) -> Unit
 pub fn Frame::width(Self) -> Int32
+
+pub type HwDeviceContext
+pub fn HwDeviceContext::close(Self) -> Unit
+pub fn HwDeviceContext::create(Int32, device? : String) -> Self raise @FfmpegRuntime.FFmpegError
 
 #derive(Eq, @debug.Debug)
 pub struct MediaType {

@@ -550,3 +550,33 @@ test "AvCodec: send_frame before open raises EINVAL; flush_buffers after open" {
   }
   dec.close()
 }
+
+///|
+test "AvCodec: BitstreamFilter exists, null pass-through, h264_mp4toannexb" {
+  assert_true(@AvCodec.BitstreamFilter::exists("null"))
+  assert_true(@AvCodec.BitstreamFilter::exists("h264_mp4toannexb"))
+  assert_false(@AvCodec.BitstreamFilter::exists("definitely-not-a-bsf-xyz"))
+  let bsf = @AvCodec.BitstreamFilter::new("null")
+  let par = @AvCodec.CodecParameters::new()
+  bsf.set_input_parameters(par)
+  bsf.init()
+  let pkt = @AvCodec.Packet::with_data(b"\x00\x00\x00\x01\x67")
+  pkt.set_pts(42L)
+  pkt.set_dts(40L)
+  bsf.send_packet(pkt)
+  match bsf.receive_packet() {
+    @AvCodec.ReceivePacketOutcome::Packet(out) => {
+      assert_eq(out.data(), b"\x00\x00\x00\x01\x67")
+      assert_eq(out.pts(), 42L)
+      assert_eq(out.dts(), 40L)
+      out.close()
+    }
+    @AvCodec.ReceivePacketOutcome::Eagain => abort("null bsf must pass through")
+    @AvCodec.ReceivePacketOutcome::Eof => abort("null bsf must not EOF")
+  }
+  bsf.flush()
+  bsf.close()
+  bsf.close()
+  pkt.close()
+  par.close()
+}
