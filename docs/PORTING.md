@@ -15,7 +15,7 @@ now that Phase 1 infrastructure (`native+js`, `FFMPEG_TARGET`, `wasm/` bridge,
 | 3 | `AvFormat` | `libavformat` | AvCodec, AvUtil | **accepted** (`native+js`) | Mux + `open_input_bytes` / `open_output_bytes` landed |
 | 4 | `SwScale` | `libswscale` | AvUtil | **accepted** (`native+js`) | Pixel-accurate scale + opaque-`SwsContext` geometry landed |
 | 5 | `SwResample` | `libswresample` | AvUtil | **accepted** (`native+js`) | `swr_alloc_set_opts2`; version floor is **major ≥ 4** (Ubuntu 24.04 / FFmpeg 6.1 ships libswresample 4.x; API exists since 4.5) |
-| 6 | `AvFilter` | `libavfilter` | AvFormat, AvCodec, AvUtil | not started | **YES — dispatch now** (#2 and #3 are accepted) |
+| 6 | `AvFilter` | `libavfilter` | AvFormat, AvCodec, AvUtil | **accepted** (`native+js`) | Graph + buffersrc/sink + `video_pipeline` / `audio_pipeline` landed |
 | 7 | `AvDevice` | `libavdevice` | AvFormat, AvCodec | not started (optional, native-only device capture) | **YES — dispatch now** (#3 is accepted) |
 
 ## Per-package checklist (both native and JS/Wasm backends)
@@ -52,18 +52,20 @@ moon fmt && moon info --target native
 
 ## Coordinator close-out (Phase 2 wave 1)
 
-With packages 0–5 **accepted**, the coordinator (not a package agent) owns:
+With packages 0–6 **accepted**, the coordinator (not a package agent) owns:
 
 - `examples/pipeline` — native+js end-to-end video + audio path using every
-  accepted module together (`moon test` + `moon run` on both targets).
+  accepted module together (`AvFilter` `hflip` → `SwScale` → MPEG-4 mux
+  plus `SwResample` WAV; `moon test` + `moon run` on both targets).
 - `.github/workflows/ci.yml` — Ubuntu 24.04 **and** macOS; native + js
-  `--deny-warn` check/test; `examples/probe`; `examples/pipeline`;
-  `./scripts/check-tree.sh`.
+  `--deny-warn` check/test for all six libav\* packages; `examples/probe`;
+  `examples/pipeline`; host `cc -Werror` of `wasm/mbt_ffmpeg_wasm.c`;
+  `node wasm/test-bridge.mjs`; `./scripts/check-tree.sh`.
 - Docs (`README.md`, this file, `ARCHITECTURE.md`) — maturity table and
   the cross-platform matrix (macOS, iOS, Android, Linux, Web/Wasm).
-- Remaining Wasm live-handle exports in `wasm/mbt_ffmpeg_wasm.c`
-  (`open_output_bytes` / `sws_scale` / `swr_convert` / …) — still
-  coordinator-owned, out of package-agent file boundaries.
+- Wasm live-handle exports in `wasm/mbt_ffmpeg_wasm.c` covering AvUtil,
+  AvCodec, AvFormat, SwScale, SwResample, **and AvFilter** — coordinator-
+  owned, out of package-agent file boundaries.
 
 Do **not** assert `SwResample.version_major() >= 5`: Ubuntu 24.04 CI
 links libswresample **4.12** (FFmpeg 6.1), which already has

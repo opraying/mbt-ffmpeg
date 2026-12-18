@@ -49,6 +49,8 @@ libav* (system)        discovered by pkg-config, linked via prebuild
 | `AVPacket*` | `Packet` | `av_packet_free` |
 | `SwsContext*` | `SwsContext` | `sws_freeContext` |
 | `SwrContext*` | `SwResample.Context` | `swr_free` |
+| `AVFilterGraph*` | `AvFilter.FilterGraph` | `avfilter_graph_free` |
+| `AVFilterContext*` | borrowed `FilterContext` view (graph-owned) | never freed on its own |
 | `AVBufferRef*`, `AVDictionary*` | `Dictionary` | refcount unref / `av_dict_free` |
 | `const AVCodec*`, `const char*` | borrowed; never freed, copied out if stringified | — |
 
@@ -233,18 +235,21 @@ graphs) whose MoonBit closures need the usual upcall discipline.
 | macOS native | Homebrew `ffmpeg` `.pc` | GitHub `macos-latest` CI |
 | `macos-arm64`, `ios-arm64`, `ios-sim-arm64` | `FFMPEG_TARGET` LGPL static + Apple frameworks | `scripts/build-ffmpeg.sh` |
 | `android-arm64`, `android-armv7`, `android-x86_64` | `FFMPEG_TARGET` LGPL static + `-lz -lm`, 16 KB ELF | `scripts/build-ffmpeg.sh` |
-| Web / Wasm | Emscripten LGPL + `wasm/mbt_ffmpeg_wasm.c` | `--target js`; live mux/scale/resample handles still coordinator follow-up |
+| Web / Wasm | Emscripten LGPL + `wasm/mbt_ffmpeg_wasm.c` | `--target js`; live handle tables for AvUtil/AvCodec/AvFormat/SwScale/SwResample/AvFilter |
 
 CI (`.github/workflows/ci.yml`) on Ubuntu 24.04 and macOS runs
-`moon check --deny-warn` + `moon test` for **native and js**,
-`examples/probe`, `examples/pipeline`, and `./scripts/check-tree.sh`.
+`moon check --deny-warn` + `moon test` for **native and js** (all six
+libav\* packages), `examples/probe`, `examples/pipeline`, host
+`cc -Werror` of `wasm/mbt_ffmpeg_wasm.c`, `node wasm/test-bridge.mjs`,
+and `./scripts/check-tree.sh`.
 
 ## End-to-end pipeline example
 
 `examples/pipeline` (`supported_targets = "native+js"`) is the
 cross-module acceptance program:
 
-1. **Video** — synthetic YUV420P `AvUtil.Frame` → `SwScale` 80×60→160×120
+1. **Video** — synthetic YUV420P `AvUtil.Frame` → `AvFilter`
+   `FilterGraph::video_pipeline(..., "hflip")` → `SwScale` 80×60→160×120
    → `AvCodec` MPEG-4 encode → `AvFormat.open_output_bytes("mpegts")` →
    `open_input_bytes` → decode → width/height + mean-luma checks.
    (`FormatOutputContext` has `set_stream_audio` but no video-parameter

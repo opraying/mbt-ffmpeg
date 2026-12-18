@@ -1,7 +1,7 @@
 /**
  * Exact `globalThis.__mbt_ffmpeg_wasm` contract consumed by
  * FfmpegRuntime/runtime_js.mbt and the AvUtil / AvCodec / AvFormat /
- * SwScale / SwResample `*_js.mbt` backends.
+ * SwScale / SwResample / AvFilter `*_js.mbt` backends.
  *
  * MoonBit looks up these object methods (never the raw Wasm exports):
  *   ready, allocBytes, readBytes, free, errorMessage, call, callString
@@ -111,6 +111,36 @@ export interface MbtFfmpegWasmBridge {
   swrGetDelay(ctx: Handle, base: bigint | number): bigint;
   swrGetOutSamples(ctx: Handle, inSamples: number): number;
   swrFree(handle: Handle): number;
+
+  avfilterVersion(): number;
+  avfilterFindByName(name: string): number;
+  avfilterGraphNew(): Handle | AvError;
+  avfilterGraphClose(handle: Handle): number;
+  avfilterGraphCreateFilter(
+    handle: Handle,
+    filterName: string,
+    instName: string,
+    args?: string,
+  ): AvError;
+  avfilterGraphParsePtr(
+    handle: Handle,
+    filters: string,
+    srcName: string,
+    sinkName: string,
+  ): AvError;
+  avfilterGraphConfig(handle: Handle): AvError;
+  avfilterGraphDump(handle: Handle): string;
+  avfilterBuffersrcAddFrame(
+    handle: Handle,
+    name: string,
+    frame: Handle,
+    flags: number,
+  ): AvError;
+  avfilterBuffersinkGetFrame(
+    handle: Handle,
+    name: string,
+    frame: Handle,
+  ): AvError;
 }
 
 export const WASM_C_EXPORTS: readonly string[];

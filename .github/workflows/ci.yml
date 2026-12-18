@@ -45,12 +45,26 @@ jobs:
       - name: Native check & test (0 warnings)
         run: |
           moon check --deny-warn --target native
-          moon test --target native
+          moon test --target native \
+            -p opraying/ffmpeg/FfmpegRuntime \
+            -p opraying/ffmpeg/AvUtil \
+            -p opraying/ffmpeg/AvCodec \
+            -p opraying/ffmpeg/AvFormat \
+            -p opraying/ffmpeg/SwScale \
+            -p opraying/ffmpeg/SwResample \
+            -p opraying/ffmpeg/AvFilter
 
       - name: JS target check & test (0 warnings)
         run: |
           moon check --deny-warn --target js
-          moon test --target js
+          moon test --target js \
+            -p opraying/ffmpeg/FfmpegRuntime \
+            -p opraying/ffmpeg/AvUtil \
+            -p opraying/ffmpeg/AvCodec \
+            -p opraying/ffmpeg/AvFormat \
+            -p opraying/ffmpeg/SwScale \
+            -p opraying/ffmpeg/SwResample \
+            -p opraying/ffmpeg/AvFilter
 
       - name: examples/probe
         run: moon run examples/probe --target native -- AvFormat/testdata/tone.wav
@@ -60,6 +74,14 @@ jobs:
           moon test --target native -p opraying/ffmpeg/examples/pipeline
           moon test --target js -p opraying/ffmpeg/examples/pipeline
           moon run examples/pipeline --target native
+
+      - name: Wasm C-ABI compile (-Werror) + JS bridge drift
+        run: |
+          mkdir -p scratchpad
+          cc -Wall -Wextra -Werror -c wasm/mbt_ffmpeg_wasm.c \
+            $(pkg-config --cflags libavfilter libavformat libavcodec libavutil libswscale libswresample) \
+            -o scratchpad/mbt_ffmpeg_wasm.o
+          node wasm/test-bridge.mjs
 
       - name: Shell script syntax check
         run: |

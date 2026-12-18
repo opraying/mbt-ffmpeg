@@ -1,13 +1,17 @@
 ///|
 /// End-to-end cross-module pipeline (native + js).
 ///
-/// Video: synthetic YUV420P `AvUtil.Frame` → `SwScale` resize → MPEG-4
-/// encode → in-memory mux (`open_output_bytes`) → demux
-/// (`open_input_bytes`) → decode → dimension / luma checks.
+/// Video: synthetic YUV420P `AvUtil.Frame` → `AvFilter` `hflip` (via
+/// `FilterGraph::video_pipeline`) → `SwScale` resize → MPEG-4 encode →
+/// in-memory mux (`open_output_bytes`) → demux (`open_input_bytes`) →
+/// decode → dimension / luma checks.
 ///
 /// Audio: synthetic PCM S16 → `SwResample` 44.1 kHz mono → 48 kHz stereo
 /// → `pcm_s16le` encode → WAV in-memory mux → demux → decode → energy
 /// check.
+///
+/// Together this exercises all six FFmpeg libraries: `AvUtil`, `AvCodec`,
+/// `AvFormat`, `SwScale`, `SwResample`, `AvFilter`.
 ///
 /// On the JS target without `wasm/bridge.mjs`, C-backed steps raise
 /// `FFmpegError::not_initialized`; `main` and the tests treat that as
@@ -17,6 +21,9 @@
 pub(all) struct VideoReport {
   src_width : Int32
   src_height : Int32
+  filter_desc : String
+  filtered_width : Int32
+  filtered_height : Int32
   scaled_width : Int32
   scaled_height : Int32
   decoded_width : Int32
@@ -167,18 +174,61 @@ fn open_mpeg4_mux() -> @AvFormat.FormatOutputContext raise @FfmpegRuntime.FFmpeg
 }
 
 ///|
+/// `buffer` → `hflip` → `buffersink` via `AvFilter::FilterGraph::video_pipeline`.
+fn hflip_frame(
+  src : @AvUtil.Frame,
+) -> @AvUtil.Frame raise @FfmpegRuntime.FFmpegError {
+  let w = src.width()
+  let h = src.height()
+  let pipe = @AvFilter.FilterGraph::video_pipeline(
+    w,
+    h,
+    @AvFilter.PIX_FMT_YUV420P,
+    @AvUtil.Rational::new(1L, 25L),
+    "hflip",
+  )
+  pipe.add_frame(src)
+  let dst = @AvUtil.Frame::new()
+  match pipe.get_frame(dst) {
+    @AvFilter.ReceiveFrameOutcome::Ready => {
+      pipe.flush()
+      pipe.close()
+      dst
+    }
+    @AvFilter.ReceiveFrameOutcome::Eagain => {
+      pipe.close()
+      dst.close()
+      abort("AvFilter hflip returned EAGAIN")
+    }
+    @AvFilter.ReceiveFrameOutcome::Eof => {
+      pipe.close()
+      dst.close()
+      abort("AvFilter hflip returned EOF")
+    }
+  }
+}
+
+///|
 /// Full video path used by `main` and `moon test`.
 pub fn run_video_pipeline() -> VideoReport raise @FfmpegRuntime.FFmpegError {
   let src_w : Int32 = 80
   let src_h : Int32 = 60
   let dst_w : Int32 = 160
   let dst_h : Int32 = 120
+  let filter_desc = "hflip"
   let src = @AvUtil.Frame::new()
   src.set_width(src_w)
   src.set_height(src_h)
   src.set_format(@AvUtil.PIX_FMT_YUV420P)
   src.get_buffer(0)
   fill_yuv420p(src, b'\xC8', b'\x80', b'\x80')
+
+  let filtered = hflip_frame(src)
+  if filtered.width() != src_w || filtered.height() != src_h {
+    abort(
+      "AvFilter \{filter_desc} output \{filtered.width()}x\{filtered.height()} != \{src_w}x\{src_h}",
+    )
+  }
 
   let sws = @SwScale.get_context(
     src_w,
@@ -194,7 +244,7 @@ pub fn run_video_pipeline() -> VideoReport raise @FfmpegRuntime.FFmpegError {
   scaled.set_height(dst_h)
   scaled.set_format(@AvUtil.PIX_FMT_YUV420P)
   scaled.get_buffer(0)
-  sws.scale(src, scaled)
+  sws.scale(filtered, scaled)
   if scaled.width() != dst_w || scaled.height() != dst_h {
     abort(
       "SwScale output \{scaled.width()}x\{scaled.height()} != \{dst_w}x\{dst_h}",
@@ -291,6 +341,7 @@ pub fn run_video_pipeline() -> VideoReport raise @FfmpegRuntime.FFmpegError {
   }
 
   src.close()
+  filtered.close()
   scaled.close()
   sws.close()
   enc.close()
@@ -300,6 +351,9 @@ pub fn run_video_pipeline() -> VideoReport raise @FfmpegRuntime.FFmpegError {
   {
     src_width: src_w,
     src_height: src_h,
+    filter_desc,
+    filtered_width: src_w,
+    filtered_height: src_h,
     scaled_width: dst_w,
     scaled_height: dst_h,
     decoded_width: decoded_w,
@@ -548,11 +602,13 @@ test "pipeline: linked versions are advertised" {
     assert_true(@SwScale.version_major() >= 5U)
     // Ubuntu 24.04 / FFmpeg 6.1 ships libswresample 4.x.
     assert_true(@SwResample.version_major() >= 4U)
+    // libavfilter majors: 9 (FFmpeg 6.1) … 12+ (FFmpeg 9.x).
+    assert_true(@AvFilter.version_major() >= 8U)
   }
 }
 
 ///|
-test "pipeline: video YUV420P -> SwScale -> MPEG-4 mux/demux" {
+test "pipeline: video YUV420P -> AvFilter hflip -> SwScale -> MPEG-4 mux/demux" {
   let r : VideoReport? = Some(run_video_pipeline()) catch {
     e => {
       expect_skip_or(e, "video pipeline")
@@ -564,6 +620,9 @@ test "pipeline: video YUV420P -> SwScale -> MPEG-4 mux/demux" {
     Some(r) => {
       assert_eq(r.src_width, 80)
       assert_eq(r.src_height, 60)
+      assert_eq(r.filter_desc, "hflip")
+      assert_eq(r.filtered_width, 80)
+      assert_eq(r.filtered_height, 60)
       assert_eq(r.scaled_width, 160)
       assert_eq(r.scaled_height, 120)
       assert_eq(r.decoded_width, 160)

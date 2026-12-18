@@ -41,10 +41,10 @@ moon run examples/probe --target native -- AvFormat/testdata/tone.wav
 ```
 
 `examples/pipeline` walks every accepted package together: synthetic
-YUV420P → `SwScale` resize → MPEG-4 encode → MPEG-TS in-memory mux/demux
-→ decode (luma/dimension checks), plus PCM S16 44.1 kHz mono →
-`SwResample` 48 kHz stereo → `pcm_s16le` WAV mux/demux. On `--target js`
-without the Wasm bridge, C-backed steps raise
+YUV420P → `AvFilter` `hflip` → `SwScale` resize → MPEG-4 encode → MPEG-TS
+in-memory mux/demux → decode (luma/dimension checks), plus PCM S16
+44.1 kHz mono → `SwResample` 48 kHz stereo → `pcm_s16le` WAV mux/demux.
+On `--target js` without the Wasm bridge, C-backed steps raise
 `FFmpegError::not_initialized`; the PCM passthrough still runs.
 
 ## Packages
@@ -57,14 +57,14 @@ without the Wasm bridge, C-backed steps raise
 | `opraying/ffmpeg/AvFormat` | `libavformat` (`FormatContext`, `open_input` / `open_input_bytes`, mux via `open_output_bytes`, `read_packet`) | `native+js` | accepted |
 | `opraying/ffmpeg/SwScale` | `libswscale` (`SwsContext`, whole-frame / slice / packed scaling and pixel conversion) | `native+js` | accepted |
 | `opraying/ffmpeg/SwResample` | `libswresample` (`Context`, `swr_alloc_set_opts2` convert/flush, 4.5+ / FFmpeg 6.1 on Ubuntu 24.04) | `native+js` | accepted |
-| `opraying/ffmpeg/AvFilter` | `libavfilter` (planned Phase 2) | `native+js` | not started |
+| `opraying/ffmpeg/AvFilter` | `libavfilter` (`FilterGraph`, `buffersrc`/`buffersink`, `video_pipeline` / `audio_pipeline`) | `native+js` | accepted |
 | `opraying/ffmpeg/AvDevice` | `libavdevice` (optional Phase 2) | `native+js` | not started |
 
 `accepted` means native **and** JS public signatures match, both
 `--deny-warn` checks are clean, and the package tests pass on each target.
 JS C-backed ops still raise `NotInitialized` until `wasm/bridge.mjs` is
-loaded (and until coordinator-owned `wasm/mbt_ffmpeg_wasm.c` grows live
-handles for mux/scale/resample).
+loaded. All six libav\* packages have live handle-table exports in
+`wasm/mbt_ffmpeg_wasm.c`.
 
 ## Cross-platform build matrix
 
@@ -76,8 +76,10 @@ handles for mux/scale/resample).
 | Web / Wasm (`--target js`) | Emscripten LGPL module + `wasm/bridge.mjs` | `moon check --deny-warn --target js` + `moon test --target js` |
 
 CI (`.github/workflows/ci.yml`) runs Ubuntu 24.04 **and** macOS: tree
-invariants, native + JS 0-warning check/test, `examples/probe`, and
-`examples/pipeline`.
+invariants, native + JS 0-warning check/test for all six libav\*
+packages, `examples/probe`, `examples/pipeline`, host `cc -Werror` of
+`wasm/mbt_ffmpeg_wasm.c` (including `libavfilter`), and
+`node wasm/test-bridge.mjs`.
 
 ## Licensing
 

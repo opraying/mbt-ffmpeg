@@ -154,6 +154,33 @@ export const WASM_C_EXPORTS = Object.freeze([
   "mbt_wasm_swresample_get_out_samples",
   "mbt_wasm_swresample_prepare_audio_frame",
   "mbt_wasm_swresample_free",
+  "mbt_wasm_avfilter_version",
+  "mbt_wasm_avfilter_configuration",
+  "mbt_wasm_avfilter_license",
+  "mbt_wasm_avfilter_find_by_name",
+  "mbt_wasm_avfilter_graph_new",
+  "mbt_wasm_avfilter_graph_close",
+  "mbt_wasm_avfilter_graph_create_filter",
+  "mbt_wasm_avfilter_graph_create_abuffer",
+  "mbt_wasm_avfilter_graph_has_filter",
+  "mbt_wasm_avfilter_graph_parse_ptr",
+  "mbt_wasm_avfilter_graph_parse_ptr_complete",
+  "mbt_wasm_avfilter_graph_parse2",
+  "mbt_wasm_avfilter_graph_config",
+  "mbt_wasm_avfilter_graph_dump",
+  "mbt_wasm_avfilter_graph_nb_filters",
+  "mbt_wasm_avfilter_link",
+  "mbt_wasm_avfilter_buffersrc_add_frame",
+  "mbt_wasm_avfilter_buffersrc_close",
+  "mbt_wasm_avfilter_buffersink_get_frame",
+  "mbt_wasm_avfilter_buffersink_set_frame_size",
+  "mbt_wasm_avfilter_buffersink_time_base",
+  "mbt_wasm_avfilter_buffersink_w",
+  "mbt_wasm_avfilter_buffersink_h",
+  "mbt_wasm_avfilter_buffersink_format",
+  "mbt_wasm_avfilter_buffersink_sample_rate",
+  "mbt_wasm_avfilter_buffersink_channels",
+  "mbt_wasm_avfilter_prepare_audio_frame",
   "mbt_wasm_handles_reset",
 ]);
 
@@ -186,6 +213,9 @@ const STRING_EXPORTS = new Set([
   "mbt_wasm_swscale_license",
   "mbt_wasm_swresample_configuration",
   "mbt_wasm_swresample_license",
+  "mbt_wasm_avfilter_configuration",
+  "mbt_wasm_avfilter_license",
+  "mbt_wasm_avfilter_graph_dump",
 ]);
 
 const utf8 = new TextEncoder();
@@ -462,6 +492,71 @@ export function createMbtFfmpegWasmBridge(wasmModule) {
     swrGetOutSamples: (ctx, inSamples) =>
       call("mbt_wasm_swresample_get_out_samples", ctx | 0, inSamples | 0),
     swrFree: (h) => call("mbt_wasm_swresample_free", h | 0),
+
+    avfilterVersion: () => call("mbt_wasm_avfilter_version") >>> 0,
+    avfilterFindByName: (name) =>
+      withUtf8(name, (ptr, len) =>
+        call("mbt_wasm_avfilter_find_by_name", ptr, len),
+      ),
+    avfilterGraphNew: () => call("mbt_wasm_avfilter_graph_new"),
+    avfilterGraphClose: (h) => call("mbt_wasm_avfilter_graph_close", h | 0),
+    avfilterGraphCreateFilter: (h, filterName, instName, args = "") =>
+      withUtf8(filterName, (fptr, flen) =>
+        withUtf8(instName, (iptr, ilen) =>
+          withUtf8(args, (aptr, alen) =>
+            call(
+              "mbt_wasm_avfilter_graph_create_filter",
+              h | 0,
+              fptr,
+              flen,
+              iptr,
+              ilen,
+              aptr,
+              alen,
+            ),
+          ),
+        ),
+      ),
+    avfilterGraphParsePtr: (h, filters, srcName, sinkName) =>
+      withUtf8(filters, (fptr, flen) =>
+        withUtf8(srcName, (sptr, slen) =>
+          withUtf8(sinkName, (kptr, klen) =>
+            call(
+              "mbt_wasm_avfilter_graph_parse_ptr",
+              h | 0,
+              fptr,
+              flen,
+              sptr,
+              slen,
+              kptr,
+              klen,
+            ),
+          ),
+        ),
+      ),
+    avfilterGraphConfig: (h) => call("mbt_wasm_avfilter_graph_config", h | 0),
+    avfilterGraphDump: (h) => callString("mbt_wasm_avfilter_graph_dump", h | 0),
+    avfilterBuffersrcAddFrame: (h, name, frame, flags) =>
+      withUtf8(name, (ptr, len) =>
+        call(
+          "mbt_wasm_avfilter_buffersrc_add_frame",
+          h | 0,
+          ptr,
+          len,
+          frame | 0,
+          flags | 0,
+        ),
+      ),
+    avfilterBuffersinkGetFrame: (h, name, frame) =>
+      withUtf8(name, (ptr, len) =>
+        call(
+          "mbt_wasm_avfilter_buffersink_get_frame",
+          h | 0,
+          ptr,
+          len,
+          frame | 0,
+        ),
+      ),
   };
 
   globalThis.__mbt_ffmpeg_wasm = bridge;

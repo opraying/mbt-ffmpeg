@@ -35,6 +35,9 @@
 
 #include <libavcodec/avcodec.h>
 #include <libavcodec/packet.h>
+#include <libavfilter/avfilter.h>
+#include <libavfilter/buffersink.h>
+#include <libavfilter/buffersrc.h>
 #include <libavformat/avformat.h>
 #include <libavformat/avio.h>
 #include <libavutil/avutil.h>
@@ -70,7 +73,8 @@ typedef enum {
   MBT_KIND_FMT_IN,
   MBT_KIND_FMT_OUT,
   MBT_KIND_SWS,
-  MBT_KIND_SWR
+  MBT_KIND_SWR,
+  MBT_KIND_FILTER
 } mbt_kind;
 
 typedef struct {
@@ -120,6 +124,9 @@ typedef struct {
       int32_t in_rate;
       int32_t out_rate;
     } swr;
+    struct {
+      AVFilterGraph *graph;
+    } filter;
   } u;
 } mbt_slot;
 
@@ -305,6 +312,12 @@ static void mbt_slot_close(mbt_slot *s) {
   case MBT_KIND_SWR:
     if (s->u.swr.ctx != NULL) {
       swr_free(&s->u.swr.ctx);
+    }
+    break;
+  case MBT_KIND_FILTER:
+    if (s->u.filter.graph != NULL) {
+      avfilter_graph_free(&s->u.filter.graph);
+      s->u.filter.graph = NULL;
     }
     break;
   case MBT_KIND_NONE:
@@ -2131,6 +2144,515 @@ int32_t mbt_wasm_swresample_free(int32_t handle) {
     return 0;
   }
   mbt_slot_close(s);
+  return 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* AvFilter                                                            */
+/* ------------------------------------------------------------------ */
+
+static AVFilterGraph *mbt_filter_graph_ptr(int32_t handle) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FILTER);
+  if (s == NULL) {
+    return NULL;
+  }
+  return s->u.filter.graph;
+}
+
+static AVFilterContext *mbt_filter_lookup(int32_t handle, const char *name,
+                                          int32_t len) {
+  AVFilterGraph *g = mbt_filter_graph_ptr(handle);
+  char buf[256];
+  if (g == NULL) {
+    return NULL;
+  }
+  if (mbt_copy_cstr(buf, sizeof(buf), name, len) < 0) {
+    return NULL;
+  }
+  return avfilter_graph_get_filter(g, buf);
+}
+
+EMSCRIPTEN_KEEPALIVE
+uint32_t mbt_wasm_avfilter_version(void) { return avfilter_version(); }
+
+EMSCRIPTEN_KEEPALIVE
+const char *mbt_wasm_avfilter_configuration(void) {
+  return avfilter_configuration();
+}
+
+EMSCRIPTEN_KEEPALIVE
+const char *mbt_wasm_avfilter_license(void) { return avfilter_license(); }
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avfilter_find_by_name(const char *name, int32_t len) {
+  char buf[256];
+  if (mbt_copy_cstr(buf, sizeof(buf), name, len) < 0) {
+    return 0;
+  }
+  return avfilter_get_by_name(buf) != NULL ? 1 : 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avfilter_graph_new(void) {
+  AVFilterGraph *g = avfilter_graph_alloc();
+  int32_t id;
+  if (g == NULL) {
+    return AVERROR(ENOMEM);
+  }
+  id = mbt_ht_alloc(MBT_KIND_FILTER);
+  if (id == 0) {
+    avfilter_graph_free(&g);
+    return AVERROR(ENOMEM);
+  }
+  g_slots[id].u.filter.graph = g;
+  return id;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avfilter_graph_close(int32_t handle) {
+  mbt_slot *s = mbt_ht_get(handle, MBT_KIND_FILTER);
+  if (s == NULL) {
+    return 0;
+  }
+  mbt_slot_close(s);
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avfilter_graph_create_filter(int32_t graph_h,
+                                              const char *filter_name,
+                                              int32_t filter_len,
+                                              const char *inst_name,
+                                              int32_t inst_len,
+                                              const char *args,
+                                              int32_t args_len) {
+  AVFilterGraph *graph = mbt_filter_graph_ptr(graph_h);
+  char fname[256];
+  char iname[256];
+  char astr[1024];
+  const AVFilter *filt;
+  AVFilterContext *ctx;
+  const char *init_args = NULL;
+  int ret;
+  if (graph == NULL) {
+    return AVERROR(EINVAL);
+  }
+  if (mbt_copy_cstr(fname, sizeof(fname), filter_name, filter_len) < 0 ||
+      mbt_copy_cstr(iname, sizeof(iname), inst_name, inst_len) < 0) {
+    return AVERROR(EINVAL);
+  }
+  if (args != NULL && args_len > 0) {
+    if (mbt_copy_cstr(astr, sizeof(astr), args, args_len) < 0) {
+      return AVERROR(EINVAL);
+    }
+    init_args = astr;
+  }
+  filt = avfilter_get_by_name(fname);
+  if (filt == NULL) {
+    return AVERROR(ENOENT);
+  }
+  ctx = avfilter_graph_alloc_filter(graph, filt, iname);
+  if (ctx == NULL) {
+    return AVERROR(ENOMEM);
+  }
+  ret = avfilter_init_str(ctx, init_args);
+  if (ret < 0) {
+    avfilter_free(ctx);
+    return (int32_t)ret;
+  }
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avfilter_graph_create_abuffer(int32_t graph_h,
+                                               const char *inst_name,
+                                               int32_t inst_len,
+                                               int32_t sample_rate,
+                                               int32_t sample_fmt,
+                                               int32_t layout_lo,
+                                               int32_t layout_hi,
+                                               int32_t tb_num, int32_t tb_den) {
+  AVFilterGraph *graph = mbt_filter_graph_ptr(graph_h);
+  uint64_t layout_mask = (uint64_t)mbt_join_i64(layout_lo, layout_hi);
+  char iname[256];
+  AVChannelLayout ch;
+  char layout[64];
+  const AVFilter *filt;
+  const char *fmt_name;
+  char args_new[256];
+  char args_old[256];
+  const char *attempts[2];
+  int nch;
+  int ret;
+  int last = AVERROR(EINVAL);
+  int i;
+  if (graph == NULL || sample_rate <= 0 || sample_fmt < 0 || layout_mask == 0 ||
+      tb_den == 0) {
+    return AVERROR(EINVAL);
+  }
+  if (mbt_copy_cstr(iname, sizeof(iname), inst_name, inst_len) < 0) {
+    return AVERROR(EINVAL);
+  }
+  filt = avfilter_get_by_name("abuffer");
+  if (filt == NULL) {
+    return AVERROR(ENOENT);
+  }
+  memset(&ch, 0, sizeof(ch));
+  ret = av_channel_layout_from_mask(&ch, layout_mask);
+  if (ret < 0) {
+    return (int32_t)ret;
+  }
+  ret = av_channel_layout_describe(&ch, layout, sizeof(layout));
+  nch = ch.nb_channels;
+  av_channel_layout_uninit(&ch);
+  if (ret < 0) {
+    return (int32_t)ret;
+  }
+  fmt_name = av_get_sample_fmt_name((enum AVSampleFormat)sample_fmt);
+  if (fmt_name == NULL) {
+    return AVERROR(EINVAL);
+  }
+  snprintf(args_new, sizeof(args_new),
+           "time_base=%d/%d:sample_rate=%d:sample_fmt=%s:ch_layout=%s",
+           (int)tb_num, (int)tb_den, (int)sample_rate, fmt_name, layout);
+  snprintf(args_old, sizeof(args_old),
+           "time_base=%d/%d:sample_rate=%d:sample_fmt=%s:channel_layout=%s:"
+           "channels=%d",
+           (int)tb_num, (int)tb_den, (int)sample_rate, fmt_name, layout, nch);
+  /* 6.1 accepts `channel_layout` and ignores unknown `ch_layout`. */
+  attempts[0] = args_old;
+  attempts[1] = args_new;
+  for (i = 0; i < 2; i++) {
+    AVFilterContext *ctx = avfilter_graph_alloc_filter(graph, filt, iname);
+    if (ctx == NULL) {
+      last = AVERROR(ENOMEM);
+      break;
+    }
+    last = avfilter_init_str(ctx, attempts[i]);
+    if (last >= 0) {
+      return 0;
+    }
+    avfilter_free(ctx);
+  }
+  return (int32_t)last;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avfilter_graph_has_filter(int32_t graph_h, const char *name,
+                                           int32_t len) {
+  return mbt_filter_lookup(graph_h, name, len) != NULL ? 1 : 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avfilter_graph_parse_ptr(int32_t graph_h, const char *filters,
+                                          int32_t filters_len,
+                                          const char *src_name, int32_t src_len,
+                                          const char *sink_name,
+                                          int32_t sink_len) {
+  AVFilterGraph *graph = mbt_filter_graph_ptr(graph_h);
+  AVFilterContext *src;
+  AVFilterContext *sink;
+  char desc[2048];
+  AVFilterInOut *outputs;
+  AVFilterInOut *inputs;
+  int ret;
+  if (graph == NULL) {
+    return AVERROR(EINVAL);
+  }
+  src = mbt_filter_lookup(graph_h, src_name, src_len);
+  sink = mbt_filter_lookup(graph_h, sink_name, sink_len);
+  if (src == NULL || sink == NULL) {
+    return AVERROR(ENOENT);
+  }
+  if (mbt_copy_cstr(desc, sizeof(desc), filters, filters_len) < 0) {
+    return AVERROR(EINVAL);
+  }
+  outputs = avfilter_inout_alloc();
+  inputs = avfilter_inout_alloc();
+  if (outputs == NULL || inputs == NULL) {
+    avfilter_inout_free(&outputs);
+    avfilter_inout_free(&inputs);
+    return AVERROR(ENOMEM);
+  }
+  outputs->name = av_strdup(src->name);
+  outputs->filter_ctx = src;
+  outputs->pad_idx = 0;
+  outputs->next = NULL;
+  inputs->name = av_strdup(sink->name);
+  inputs->filter_ctx = sink;
+  inputs->pad_idx = 0;
+  inputs->next = NULL;
+  if (outputs->name == NULL || inputs->name == NULL) {
+    avfilter_inout_free(&inputs);
+    avfilter_inout_free(&outputs);
+    return AVERROR(ENOMEM);
+  }
+  ret = avfilter_graph_parse_ptr(graph, desc, &inputs, &outputs, NULL);
+  avfilter_inout_free(&inputs);
+  avfilter_inout_free(&outputs);
+  return (int32_t)ret;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avfilter_graph_parse_ptr_complete(int32_t graph_h,
+                                                   const char *filters,
+                                                   int32_t len) {
+  AVFilterGraph *graph = mbt_filter_graph_ptr(graph_h);
+  char desc[2048];
+  int ret;
+  if (graph == NULL) {
+    return AVERROR(EINVAL);
+  }
+  if (mbt_copy_cstr(desc, sizeof(desc), filters, len) < 0) {
+    return AVERROR(EINVAL);
+  }
+  ret = avfilter_graph_parse_ptr(graph, desc, NULL, NULL, NULL);
+  return (int32_t)ret;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avfilter_graph_parse2(int32_t graph_h, const char *filters,
+                                       int32_t len) {
+  AVFilterGraph *graph = mbt_filter_graph_ptr(graph_h);
+  char desc[2048];
+  AVFilterInOut *inputs = NULL;
+  AVFilterInOut *outputs = NULL;
+  int ret;
+  if (graph == NULL) {
+    return AVERROR(EINVAL);
+  }
+  if (mbt_copy_cstr(desc, sizeof(desc), filters, len) < 0) {
+    return AVERROR(EINVAL);
+  }
+  ret = avfilter_graph_parse2(graph, desc, &inputs, &outputs);
+  avfilter_inout_free(&inputs);
+  avfilter_inout_free(&outputs);
+  return (int32_t)ret;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avfilter_graph_config(int32_t graph_h) {
+  AVFilterGraph *graph = mbt_filter_graph_ptr(graph_h);
+  if (graph == NULL) {
+    return AVERROR(EINVAL);
+  }
+  return (int32_t)avfilter_graph_config(graph, NULL);
+}
+
+EMSCRIPTEN_KEEPALIVE
+const char *mbt_wasm_avfilter_graph_dump(int32_t graph_h) {
+  AVFilterGraph *graph = mbt_filter_graph_ptr(graph_h);
+  char *s;
+  const char *out;
+  if (graph == NULL) {
+    return mbt_store_str("");
+  }
+  s = avfilter_graph_dump(graph, NULL);
+  out = mbt_store_str(s);
+  av_free(s);
+  return out;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avfilter_graph_nb_filters(int32_t graph_h) {
+  AVFilterGraph *graph = mbt_filter_graph_ptr(graph_h);
+  if (graph == NULL) {
+    return 0;
+  }
+  return (int32_t)graph->nb_filters;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avfilter_link(int32_t src_graph_h, const char *src_name,
+                               int32_t src_len, int32_t src_pad,
+                               int32_t dst_graph_h, const char *dst_name,
+                               int32_t dst_len, int32_t dst_pad) {
+  AVFilterGraph *sg = mbt_filter_graph_ptr(src_graph_h);
+  AVFilterGraph *dg = mbt_filter_graph_ptr(dst_graph_h);
+  AVFilterContext *src;
+  AVFilterContext *dst;
+  if (sg == NULL || dg == NULL || sg != dg) {
+    return AVERROR(EINVAL);
+  }
+  if (src_pad < 0 || dst_pad < 0) {
+    return AVERROR(EINVAL);
+  }
+  src = mbt_filter_lookup(src_graph_h, src_name, src_len);
+  dst = mbt_filter_lookup(dst_graph_h, dst_name, dst_len);
+  if (src == NULL || dst == NULL) {
+    return AVERROR(ENOENT);
+  }
+  return (int32_t)avfilter_link(src, (unsigned)src_pad, dst, (unsigned)dst_pad);
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avfilter_buffersrc_add_frame(int32_t graph_h, const char *name,
+                                              int32_t len, int32_t frame_h,
+                                              int32_t flags) {
+  AVFilterContext *ctx = mbt_filter_lookup(graph_h, name, len);
+  mbt_slot *fs = mbt_ht_get(frame_h, MBT_KIND_FRAME);
+  if (ctx == NULL || fs == NULL || fs->u.frame == NULL) {
+    return AVERROR(EINVAL);
+  }
+  return (int32_t)av_buffersrc_add_frame_flags(ctx, fs->u.frame, (int)flags);
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avfilter_buffersrc_close(int32_t graph_h, const char *name,
+                                          int32_t len) {
+  AVFilterContext *ctx = mbt_filter_lookup(graph_h, name, len);
+  if (ctx == NULL) {
+    return AVERROR(EINVAL);
+  }
+  return (int32_t)av_buffersrc_close(ctx, AV_NOPTS_VALUE, 0);
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avfilter_buffersink_get_frame(int32_t graph_h, const char *name,
+                                               int32_t len, int32_t frame_h) {
+  AVFilterContext *ctx = mbt_filter_lookup(graph_h, name, len);
+  mbt_slot *fs = mbt_ht_get(frame_h, MBT_KIND_FRAME);
+  if (ctx == NULL || fs == NULL || fs->u.frame == NULL) {
+    return AVERROR(EINVAL);
+  }
+  return (int32_t)av_buffersink_get_frame(ctx, fs->u.frame);
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avfilter_buffersink_set_frame_size(int32_t graph_h,
+                                                    const char *name,
+                                                    int32_t len, int32_t size) {
+  AVFilterContext *ctx = mbt_filter_lookup(graph_h, name, len);
+  if (ctx == NULL) {
+    return AVERROR(EINVAL);
+  }
+  if (size <= 0) {
+    return AVERROR(EINVAL);
+  }
+  av_buffersink_set_frame_size(ctx, (unsigned)size);
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avfilter_buffersink_time_base(int32_t graph_h, const char *name,
+                                               int32_t len) {
+  AVFilterContext *ctx = mbt_filter_lookup(graph_h, name, len);
+  AVRational tb;
+  if (ctx == NULL) {
+    mbt_store_i64(0);
+    return AVERROR(EINVAL);
+  }
+  tb = av_buffersink_get_time_base(ctx);
+  mbt_store_i64(mbt_join_i64(tb.num, tb.den));
+  return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avfilter_buffersink_w(int32_t graph_h, const char *name,
+                                       int32_t len) {
+  AVFilterContext *ctx = mbt_filter_lookup(graph_h, name, len);
+  if (ctx == NULL) {
+    return 0;
+  }
+  return (int32_t)av_buffersink_get_w(ctx);
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avfilter_buffersink_h(int32_t graph_h, const char *name,
+                                       int32_t len) {
+  AVFilterContext *ctx = mbt_filter_lookup(graph_h, name, len);
+  if (ctx == NULL) {
+    return 0;
+  }
+  return (int32_t)av_buffersink_get_h(ctx);
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avfilter_buffersink_format(int32_t graph_h, const char *name,
+                                            int32_t len) {
+  AVFilterContext *ctx = mbt_filter_lookup(graph_h, name, len);
+  if (ctx == NULL) {
+    return -1;
+  }
+  return (int32_t)av_buffersink_get_format(ctx);
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avfilter_buffersink_sample_rate(int32_t graph_h,
+                                                 const char *name,
+                                                 int32_t len) {
+  AVFilterContext *ctx = mbt_filter_lookup(graph_h, name, len);
+  if (ctx == NULL) {
+    return 0;
+  }
+  return (int32_t)av_buffersink_get_sample_rate(ctx);
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avfilter_buffersink_channels(int32_t graph_h, const char *name,
+                                              int32_t len) {
+  AVFilterContext *ctx = mbt_filter_lookup(graph_h, name, len);
+  if (ctx == NULL) {
+    return 0;
+  }
+#if LIBAVFILTER_VERSION_INT < AV_VERSION_INT(12, 0, 0)
+  {
+    int32_t nch = (int32_t)av_buffersink_get_channels(ctx);
+    AVChannelLayout ch;
+    memset(&ch, 0, sizeof(ch));
+    if (av_buffersink_get_ch_layout(ctx, &ch) >= 0) {
+      nch = (int32_t)ch.nb_channels;
+      av_channel_layout_uninit(&ch);
+    }
+    return nch;
+  }
+#else
+  {
+    AVChannelLayout ch;
+    memset(&ch, 0, sizeof(ch));
+    if (av_buffersink_get_ch_layout(ctx, &ch) < 0) {
+      return 0;
+    }
+    {
+      int32_t n = (int32_t)ch.nb_channels;
+      av_channel_layout_uninit(&ch);
+      return n;
+    }
+  }
+#endif
+}
+
+EMSCRIPTEN_KEEPALIVE
+int32_t mbt_wasm_avfilter_prepare_audio_frame(int32_t frame_h,
+                                              int32_t layout_lo,
+                                              int32_t layout_hi) {
+  mbt_slot *fs = mbt_ht_get(frame_h, MBT_KIND_FRAME);
+  uint64_t mask;
+  int ret;
+  if (fs == NULL || fs->u.frame == NULL) {
+    return AVERROR(EINVAL);
+  }
+  if (fs->u.frame->buf[0] != NULL) {
+    av_frame_unref(fs->u.frame);
+  }
+  av_channel_layout_uninit(&fs->u.frame->ch_layout);
+  mask = (uint64_t)mbt_join_i64(layout_lo, layout_hi);
+  if (mask == 0) {
+    return AVERROR(EINVAL);
+  }
+  ret = av_channel_layout_from_mask(&fs->u.frame->ch_layout, mask);
+  if (ret < 0) {
+    return ret;
+  }
+  ret = av_frame_get_buffer(fs->u.frame, 0);
+  if (ret < 0) {
+    return ret;
+  }
+  if (fs->u.frame->nb_samples > 0) {
+    av_samples_set_silence(fs->u.frame->data, 0, fs->u.frame->nb_samples,
+                           fs->u.frame->ch_layout.nb_channels,
+                           (enum AVSampleFormat)fs->u.frame->format);
+  }
   return 0;
 }
 
