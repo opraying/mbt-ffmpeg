@@ -1,0 +1,22 @@
+// libavfilter facade (native + js). Link flags come from scripts/prebuild.mbtx
+// (generated/AvFilter/link.json); include flags from ${build.FFMPEG_STUB_CC_FLAGS}.
+import {
+  "opraying/ffmpeg/AvUtil",
+  "opraying/ffmpeg/FfmpegRuntime",
+  "moonbitlang/core/encoding/utf8",
+}
+
+pkgtype(kind: "library")
+
+supported_targets = "native+js"
+
+options(
+  "native-stub": [ "glue.c" ],
+  link: { "native": { "stub-cc-flags": "${build.FFMPEG_STUB_CC_FLAGS}" } },
+  targets: {
+    "avfilter_native.mbt": [ "native" ],
+    "avfilter_js.mbt": [ "js" ],
+    "avfilter_test.mbt": [ "native" ],
+    "avfilter_js_test.mbt": [ "js" ],
+  },
+)
