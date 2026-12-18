@@ -29,6 +29,7 @@ cc -Wall -Wextra -Werror -c wasm/mbt_ffmpeg_wasm.c \
   $(pkg-config --cflags libavdevice libavfilter libavformat libavcodec libavutil libswscale libswresample) \
   -o scratchpad/mbt_ffmpeg_wasm.o
 node wasm/test-bridge.mjs
+node wasm/test-worker.mjs
 
 echo "ci: AddressSanitizer C-ABI + pipeline"
 ./scripts/check-asan.sh

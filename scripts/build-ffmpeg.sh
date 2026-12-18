@@ -41,6 +41,9 @@ FFMPEG_VERSION="${FFMPEG_VERSION:-7.1.1}"
 FFMPEG_SRC=""
 TARGET=""
 FFMPEG_PROFILE="${FFMPEG_PROFILE:-full}"
+FFMPEG_WASM_SIMD="${FFMPEG_WASM_SIMD:-0}"
+FFMPEG_WASM_THREADS="${FFMPEG_WASM_THREADS:-0}"
+FFMPEG_WASM_PTHREAD_POOL="${FFMPEG_WASM_PTHREAD_POOL:-4}"
 
 usage() {
   cat <<'EOF'
@@ -322,6 +325,20 @@ build_wasm() {
   if [[ -n "${PROFILE_OPT}" ]]; then
     wasm_opt="${PROFILE_OPT}"
   fi
+  local wasm_cflags="${wasm_opt} -sUSE_ZLIB=1"
+  local wasm_ldflags=""
+  local wasm_link_extra=()
+  local pthread_flag="--disable-pthreads"
+  if [[ "${FFMPEG_WASM_SIMD}" == "1" ]]; then
+    wasm_cflags="${wasm_cflags} -msimd128"
+    wasm_link_extra+=(-msimd128)
+  fi
+  if [[ "${FFMPEG_WASM_THREADS}" == "1" ]]; then
+    pthread_flag="--enable-pthreads"
+    wasm_cflags="${wasm_cflags} -pthread"
+    wasm_ldflags="${wasm_ldflags} -pthread"
+    wasm_link_extra+=(-pthread "-sPTHREAD_POOL_SIZE=${FFMPEG_WASM_PTHREAD_POOL}")
+  fi
   local extra=(
     --prefix="${OUT_PREFIX}"
     --enable-cross-compile
@@ -335,12 +352,15 @@ build_wasm() {
     --disable-x86asm
     --disable-inline-asm
     --disable-asm
-    --disable-pthreads
+    "${pthread_flag}"
     --disable-network
     --disable-sdl2
     --disable-stripping
-    --extra-cflags="${wasm_opt} -sUSE_ZLIB=1"
+    --extra-cflags="${wasm_cflags}"
   )
+  if [[ -n "${wasm_ldflags}" ]]; then
+    extra+=(--extra-ldflags="${wasm_ldflags}")
+  fi
   with_profile "${extra[@]}"
   (cd "${WORK_DIR}" && emconfigure "${FFMPEG_SRC}/configure" "${COMMON_LGPL_FLAGS[@]}" "${EXTRA_FLAGS[@]}" && emmake make -j"${JOBS}" && emmake make install)
 
@@ -356,7 +376,7 @@ print(json.dumps(names))
 PY
 )"
   echo "Linking wasm/mbt_ffmpeg_wasm.c -> ${OUT_PREFIX}/mbt_ffmpeg.mjs + mbt_ffmpeg.wasm..."
-  emcc "${wasm_opt}" \
+  emcc "${wasm_opt}" "${wasm_link_extra[@]}" \
     -I"${OUT_PREFIX}/include" \
     "${REPO_ROOT}/wasm/mbt_ffmpeg_wasm.c" \
     "${OUT_PREFIX}/lib/libavdevice.a" \

@@ -177,6 +177,23 @@ packages, `examples/pipeline`, host `cc -Werror` of
 `wasm/mbt_ffmpeg_wasm.c` (including `libavdevice` and `libavfilter`), and
 `node wasm/test-bridge.mjs`.
 
+## Web Worker, Wasm SIMD & Multi-Threading
+
+- **Off-main-thread Web Worker** (`wasm/worker.mjs` + `wasm/worker-client.mjs`):
+  ```js
+  import { createFfmpegWorkerClient } from "./wasm/worker-client.mjs";
+  const client = createFfmpegWorkerClient(new URL("./wasm/worker.mjs", import.meta.url));
+  await client.init({ moduleUrl: "./vendor/wasm/mbt_ffmpeg.mjs" });
+  const info = await client.probe(mediaArrayBuffer); // zero-copy Transferable
+  client.terminate();
+  ```
+- **Optional Wasm SIMD & Pthreads** (`scripts/build-ffmpeg.sh`):
+  - `FFMPEG_WASM_SIMD=1 ./scripts/build-ffmpeg.sh wasm` adds `-msimd128` for 128-bit WebAssembly SIMD in FFmpeg C loops.
+  - `FFMPEG_WASM_THREADS=1 ./scripts/build-ffmpeg.sh wasm` enables `--enable-pthreads` and `-sPTHREAD_POOL_SIZE=${FFMPEG_WASM_PTHREAD_POOL:-4}` (browsers require COOP/COEP headers for `SharedArrayBuffer`).
+- **MoonBit-side SIMD post-processing (`mizchi/simd`)**: Core `opraying/ffmpeg` keeps zero external runtime dependencies. For high-throughput MoonBit-side pixel/audio kernels (`rgb_to_rgba`, grayscale, alpha blend, PCM batch ops), users can pair [`mizchi/simd`](https://github.com/mizchi/simd) (`@simdimage` / `@simd_buffer`) directly on `Bytes` / `FixedArray[Byte]` returned by `Frame::read_plane_into`.
+- **ABI & Public API Surface Verification**: Run `python3 scripts/check-abi.py` (enforced in CI) to verify every Native C FFI signature, every Wasm C-ABI export & JS call-site arity, strict FFmpeg header prototypes (`-Werror`), and deterministic snapshot parity against `abi-manifest.json` (`--update` after intentional API changes).
+- **Prebuilt Artifacts**: Tagging `v*` (or manual `workflow_dispatch`) runs `.github/workflows/release.yml` to publish Wasm (`web-core`, `minimal`, `full`) and macOS arm64 static archives with `SHA256SUMS.txt` and `abi-manifest.json` to GitHub Releases.
+
 ## Licensing
 
 Bindings are Apache-2.0. FFmpeg itself is LGPL-2.1-or-later when built via
