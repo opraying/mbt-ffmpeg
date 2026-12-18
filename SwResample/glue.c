@@ -32,6 +32,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <libavutil/samplefmt.h>
 #include <libswresample/swresample.h>
 #include <libavutil/frame.h>
 #include <moonbit.h>
@@ -297,11 +298,9 @@ int32_t mbt_swresample_prepare_audio_frame(moonbit_value_t frame_obj,
   if (ret < 0) {
     return ret;
   }
-  for (int i = 0; i < 8; i++) {
-    if (f->data[i] != NULL && f->linesize[i] > 0 && f->nb_samples > 0) {
-      memset(f->data[i], 0,
-             (size_t)f->linesize[i] * (size_t)f->nb_samples);
-    }
+  if (f->nb_samples > 0) {
+    av_samples_set_silence(f->data, 0, f->nb_samples, f->ch_layout.nb_channels,
+                           (enum AVSampleFormat)f->format);
   }
   return 0;
 }
