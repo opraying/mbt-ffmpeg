@@ -34,6 +34,9 @@ pub(all) struct PcmReport {
 pub(all) struct VideoReport {
   src_width : Int32
   src_height : Int32
+  filter_desc : String
+  filtered_width : Int32
+  filtered_height : Int32
   scaled_width : Int32
   scaled_height : Int32
   decoded_width : Int32

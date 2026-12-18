@@ -46,6 +46,7 @@ function listJsMbt() {
     "AvFormat",
     "SwScale",
     "SwResample",
+    "AvFilter",
   ];
   const files = [];
   for (const d of dirs) {
@@ -243,6 +244,36 @@ mockExports._mbt_wasm_swresample_configuration = stub(
   "mbt_wasm_swresample_configuration",
   () => writeCstr("mock-swr"),
 );
+mockExports._mbt_wasm_avfilter_version = stub(
+  "mbt_wasm_avfilter_version",
+  () => (9 << 16) | (12 << 8) | 100,
+);
+mockExports._mbt_wasm_avfilter_configuration = stub(
+  "mbt_wasm_avfilter_configuration",
+  () => writeCstr("mock-avfilter --enable-avfilter"),
+);
+mockExports._mbt_wasm_avfilter_license = stub(
+  "mbt_wasm_avfilter_license",
+  () => writeCstr("LGPL version 2.1 or later"),
+);
+mockExports._mbt_wasm_avfilter_find_by_name = stub(
+  "mbt_wasm_avfilter_find_by_name",
+  (ptr, len) => {
+    const s = Buffer.from(memory.subarray(ptr, ptr + len)).toString("utf8");
+    return s === "scale" || s === "hflip" || s === "buffer" ||
+      s === "buffersink"
+      ? 1
+      : 0;
+  },
+);
+mockExports._mbt_wasm_avfilter_graph_new = stub(
+  "mbt_wasm_avfilter_graph_new",
+  () => 11,
+);
+mockExports._mbt_wasm_avfilter_graph_dump = stub(
+  "mbt_wasm_avfilter_graph_dump",
+  () => writeCstr("mock-graph"),
+);
 mockExports._mbt_wasm_open_input_bytes = stub(
   "mbt_wasm_open_input_bytes",
   (_p, len) => (len > 0 ? 7 : -22),
@@ -331,6 +362,25 @@ ok(
   bridge.call("mbt_wasm_sws_is_supported_endianness_conversion", 0) === 0,
   "sws endianness",
 );
+ok(
+  bridge.call("mbt_wasm_avfilter_version") === ((9 << 16) | (12 << 8) | 100),
+  "avfilter_version",
+);
+ok(
+  bridge.callString("mbt_wasm_avfilter_configuration").includes("avfilter"),
+  "avfilter_configuration",
+);
+const fname = Buffer.from("hflip");
+const fp = bridge.allocBytes(fname);
+ok(bridge.call("mbt_wasm_avfilter_find_by_name", fp, fname.length) === 1, "find hflip");
+bridge.free(fp);
+const miss = Buffer.from("not_a_filter");
+const mp = bridge.allocBytes(miss);
+ok(bridge.call("mbt_wasm_avfilter_find_by_name", mp, miss.length) === 0, "find miss");
+bridge.free(mp);
+ok(bridge.avfilterGraphNew() === 11, "avfilterGraphNew");
+ok(bridge.avfilterFindByName("scale") === 1, "avfilterFindByName scale");
+ok(bridge.avfilterVersion() === ((9 << 16) | (12 << 8) | 100), "avfilterVersion helper");
 
 const hin = bridge.openInputBytes(new Uint8Array([0x52, 0x49, 0x46, 0x46]), "wav");
 ok(hin === 7, `openInputBytes handle ${hin}`);

@@ -24,7 +24,7 @@ if [[ -z "${FFMPEG_PKG_CONFIG_PATH:-}" && -z "${FFMPEG_PREFIX:-}" ]]; then
   fi
 fi
 
-ALL_PACKAGES="FfmpegRuntime AvUtil AvCodec AvFormat SwScale SwResample"
+ALL_PACKAGES="FfmpegRuntime AvUtil AvCodec AvFormat SwScale SwResample AvFilter"
 
 usage() {
   cat <<'EOF'
