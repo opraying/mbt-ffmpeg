@@ -1,0 +1,154 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "opraying/ffmpeg/AvFilter"
+
+import {
+  "opraying/ffmpeg/AvUtil",
+  "opraying/ffmpeg/FfmpegRuntime",
+}
+
+// Values
+pub const BUFFERSRC_FLAG_KEEP_REF : Int32 = 8
+
+pub const BUFFERSRC_FLAG_NO_CHECK_FORMAT : Int32 = 1
+
+pub const BUFFERSRC_FLAG_PUSH : Int32 = 4
+
+pub const CHANNEL_LAYOUT_MONO : UInt64 = 4
+
+pub const CHANNEL_LAYOUT_STEREO : UInt64 = 3
+
+pub const FLAG_DYNAMIC_INPUTS : Int32 = 1
+
+pub const FLAG_DYNAMIC_OUTPUTS : Int32 = 2
+
+pub const FLAG_HWDEVICE : Int32 = 16
+
+pub const FLAG_METADATA_ONLY : Int32 = 8
+
+pub const FLAG_SLICE_THREADS : Int32 = 4
+
+pub const FLAG_SUPPORT_TIMELINE : Int32 = 196608
+
+pub const FLAG_SUPPORT_TIMELINE_GENERIC : Int32 = 65536
+
+pub const FLAG_SUPPORT_TIMELINE_INTERNAL : Int32 = 131072
+
+pub const PIX_FMT_RGB24 : Int32 = 2
+
+pub const PIX_FMT_YUV420P : Int32 = 0
+
+pub const SAMPLE_FMT_FLT : Int32 = 3
+
+pub const SAMPLE_FMT_FLTP : Int32 = 8
+
+pub const SAMPLE_FMT_S16 : Int32 = 1
+
+pub fn audio_pipeline(Int32, Int32, UInt64, @AvUtil.Rational, String) -> AudioFilterGraph raise @FfmpegRuntime.FFmpegError
+
+pub fn configuration() -> Bytes
+
+pub fn configuration_string() -> String
+
+pub fn error_message(Int32) -> String
+
+pub fn license() -> Bytes
+
+pub fn license_string() -> String
+
+pub fn prepare_audio_frame(@AvUtil.Frame, UInt64) -> Unit raise @FfmpegRuntime.FFmpegError
+
+pub fn version() -> UInt32
+
+pub fn version_major() -> UInt32
+
+pub fn version_micro() -> UInt32
+
+pub fn version_minor() -> UInt32
+
+pub fn video_pipeline(Int32, Int32, Int32, @AvUtil.Rational, String) -> VideoFilterGraph raise @FfmpegRuntime.FFmpegError
+
+// Errors
+
+// Types and methods
+pub struct AudioFilterGraph {
+  // private fields
+}
+pub fn AudioFilterGraph::add_frame(Self, @AvUtil.Frame) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn AudioFilterGraph::add_frame_flags(Self, @AvUtil.Frame, Int32) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn AudioFilterGraph::channels(Self) -> Int32
+pub fn AudioFilterGraph::close(Self) -> Unit
+pub fn AudioFilterGraph::flush(Self) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn AudioFilterGraph::format(Self) -> Int32
+pub fn AudioFilterGraph::get_frame(Self, @AvUtil.Frame) -> ReceiveFrameOutcome raise @FfmpegRuntime.FFmpegError
+pub fn AudioFilterGraph::graph(Self) -> FilterGraph
+pub fn AudioFilterGraph::sample_rate(Self) -> Int32
+pub fn AudioFilterGraph::sink(Self) -> FilterContext
+pub fn AudioFilterGraph::src(Self) -> FilterContext
+
+pub struct Filter {
+  // private fields
+}
+pub fn Filter::description(Self) -> String
+pub fn Filter::find_by_name(String) -> Self?
+pub fn Filter::flags(Self) -> Int32
+pub fn Filter::name(Self) -> String
+pub fn Filter::num_inputs(Self) -> Int32
+pub fn Filter::num_outputs(Self) -> Int32
+
+pub struct FilterContext {
+  // private fields
+}
+pub fn FilterContext::buffersink_get_channels(Self) -> Int32
+pub fn FilterContext::buffersink_get_format(Self) -> Int32
+pub fn FilterContext::buffersink_get_frame(Self, @AvUtil.Frame) -> ReceiveFrameOutcome raise @FfmpegRuntime.FFmpegError
+pub fn FilterContext::buffersink_get_h(Self) -> Int32
+pub fn FilterContext::buffersink_get_sample_rate(Self) -> Int32
+pub fn FilterContext::buffersink_get_time_base(Self) -> @AvUtil.Rational
+pub fn FilterContext::buffersink_get_w(Self) -> Int32
+pub fn FilterContext::buffersink_set_frame_size(Self, Int32) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn FilterContext::buffersrc_add_frame(Self, @AvUtil.Frame) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn FilterContext::buffersrc_add_frame_flags(Self, @AvUtil.Frame, Int32) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn FilterContext::buffersrc_close(Self) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn FilterContext::graph(Self) -> FilterGraph
+pub fn FilterContext::link(Self, Int32, Self, Int32) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn FilterContext::name(Self) -> String
+
+pub type FilterGraph
+pub fn FilterGraph::audio_pipeline(Int32, Int32, UInt64, @AvUtil.Rational, String) -> AudioFilterGraph raise @FfmpegRuntime.FFmpegError
+pub fn FilterGraph::close(Self) -> Unit
+pub fn FilterGraph::config(Self) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn FilterGraph::create_abuffer(Self, String, Int32, Int32, UInt64, @AvUtil.Rational) -> FilterContext raise @FfmpegRuntime.FFmpegError
+pub fn FilterGraph::create_filter(Self, Filter, String, String) -> FilterContext raise @FfmpegRuntime.FFmpegError
+pub fn FilterGraph::dump(Self) -> String
+pub fn FilterGraph::get_filter(Self, String) -> FilterContext?
+pub fn FilterGraph::nb_filters(Self) -> Int32
+pub fn FilterGraph::new() -> Self raise @FfmpegRuntime.FFmpegError
+pub fn FilterGraph::parse2(Self, String) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn FilterGraph::parse_ptr(Self, String, FilterContext, FilterContext) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn FilterGraph::parse_ptr_complete(Self, String) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn FilterGraph::video_pipeline(Int32, Int32, Int32, @AvUtil.Rational, String) -> VideoFilterGraph raise @FfmpegRuntime.FFmpegError
+
+pub(all) enum ReceiveFrameOutcome {
+  Ready
+  Eagain
+  Eof
+}
+
+pub struct VideoFilterGraph {
+  // private fields
+}
+pub fn VideoFilterGraph::add_frame(Self, @AvUtil.Frame) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn VideoFilterGraph::add_frame_flags(Self, @AvUtil.Frame, Int32) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn VideoFilterGraph::close(Self) -> Unit
+pub fn VideoFilterGraph::flush(Self) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn VideoFilterGraph::format(Self) -> Int32
+pub fn VideoFilterGraph::get_frame(Self, @AvUtil.Frame) -> ReceiveFrameOutcome raise @FfmpegRuntime.FFmpegError
+pub fn VideoFilterGraph::graph(Self) -> FilterGraph
+pub fn VideoFilterGraph::height(Self) -> Int32
+pub fn VideoFilterGraph::sink(Self) -> FilterContext
+pub fn VideoFilterGraph::src(Self) -> FilterContext
+pub fn VideoFilterGraph::width(Self) -> Int32
+
+// Type aliases
+
+// Traits

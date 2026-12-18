@@ -1,0 +1,32 @@
+{
+  "package": "AvFilter",
+  "pkg_config": [
+    "libavfilter",
+    "libavformat",
+    "libavcodec",
+    "libswscale",
+    "libswresample",
+    "libavutil"
+  ],
+  "static_libs": [
+    "avfilter",
+    "avformat",
+    "avcodec",
+    "swscale",
+    "swresample",
+    "avutil"
+  ],
+  "apple_frameworks": [
+    "VideoToolbox",
+    "AudioToolbox",
+    "CoreMedia",
+    "CoreVideo",
+    "Security",
+    "Foundation",
+    "CoreFoundation"
+  ],
+  "android_libs": [
+    "z",
+    "m"
+  ]
+}
