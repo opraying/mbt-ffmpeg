@@ -59,6 +59,71 @@ fn adopt_sws_context(p : NullableSwsContext) -> SwsContext? {
 extern "C" fn mbt_sws_close(ctx : SwsContext) -> Unit = "mbt_sws_close"
 
 ///|
+#borrow(ctx)
+extern "C" fn mbt_sws_get_cached_context(
+  ctx : SwsContext,
+  src_w : Int32,
+  src_h : Int32,
+  src_format : Int32,
+  dst_w : Int32,
+  dst_h : Int32,
+  dst_format : Int32,
+  flags : Int32,
+) -> Int32 = "mbt_sws_get_cached_context"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_sws_src_width(ctx : SwsContext) -> Int32 = "mbt_sws_src_width"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_sws_src_height(ctx : SwsContext) -> Int32 = "mbt_sws_src_height"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_sws_src_format(ctx : SwsContext) -> Int32 = "mbt_sws_src_format"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_sws_dst_width(ctx : SwsContext) -> Int32 = "mbt_sws_dst_width"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_sws_dst_height(ctx : SwsContext) -> Int32 = "mbt_sws_dst_height"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_sws_dst_format(ctx : SwsContext) -> Int32 = "mbt_sws_dst_format"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_sws_flags(ctx : SwsContext) -> Int32 = "mbt_sws_flags"
+
+///|
+extern "C" fn mbt_sws_is_supported_input(pix_fmt : Int32) -> Int32 = "mbt_sws_is_supported_input"
+
+///|
+extern "C" fn mbt_sws_is_supported_output(pix_fmt : Int32) -> Int32 = "mbt_sws_is_supported_output"
+
+///|
+extern "C" fn mbt_sws_is_supported_endianness_conversion(
+  pix_fmt : Int32,
+) -> Int32 = "mbt_sws_is_supported_endianness_conversion"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_sws_set_colorspace_details(
+  ctx : SwsContext,
+  src_cs : Int32,
+  src_range : Int32,
+  dst_cs : Int32,
+  dst_range : Int32,
+  brightness : Int32,
+  contrast : Int32,
+  saturation : Int32,
+) -> Int32 = "mbt_sws_set_colorspace_details"
+
+///|
 /// `sws_scale` shim (see glue.c): reads plane pointers/linesizes from
 /// the AvUtil Frame contract and returns the output-slice height
 /// (`>= 0`) or a negative `AVERROR` code.
@@ -67,13 +132,32 @@ extern "C" fn mbt_sws_scale(
   ctx : SwsContext,
   src : @AvUtil.Frame,
   dst : @AvUtil.Frame,
+  src_slice_y : Int32,
+  src_slice_h : Int32,
 ) -> Int32 = "mbt_sws_scale"
 
-// ---------------------------------------------------------------------
-// Scaler flags (`enum SwsFlags` in libswscale/swscale.h). Only one
-// scaler-selection flag may be active at a time; combine the rest
-// freely. Values are the C header's bit assignments.
-// ---------------------------------------------------------------------
+///|
+#borrow(ctx, dst, src)
+extern "C" fn mbt_sws_scale_frame(
+  ctx : SwsContext,
+  dst : @AvUtil.Frame,
+  src : @AvUtil.Frame,
+) -> Int32 = "mbt_sws_scale_frame"
+
+///|
+fn raise_from_errbuf(
+  errbuf : FixedArray[Int32],
+) -> SwsContext raise @FfmpegRuntime.FFmpegError {
+  let code = if errbuf[0] == 0 {
+    @FfmpegRuntime.averror_einval()
+  } else {
+    errbuf[0]
+  }
+  raise @FfmpegRuntime.FFmpegError(
+    code~,
+    message=@FfmpegRuntime.error_message(code),
+  )
+}
 
 ///|
 /// Create a scaling context for a fixed src→dst geometry/format pair
@@ -94,17 +178,7 @@ pub fn get_context(
   dst_format : Int32,
   flags : Int32,
 ) -> SwsContext raise @FfmpegRuntime.FFmpegError {
-  if src_w <= 0 ||
-    src_h <= 0 ||
-    dst_w <= 0 ||
-    dst_h <= 0 ||
-    src_format == AV_PIX_FMT_NONE ||
-    dst_format == AV_PIX_FMT_NONE {
-    raise @FfmpegRuntime.FFmpegError(
-      code=-22,
-      message=@FfmpegRuntime.error_message(-22),
-    )
-  }
+  check_sws_geometry(src_w, src_h, src_format, dst_w, dst_h, dst_format)
   let errbuf : FixedArray[Int32] = FixedArray::make(1, 0)
   match
     adopt_sws_context(
@@ -113,22 +187,118 @@ pub fn get_context(
       ),
     ) {
     Some(ctx) => ctx
-    None => {
-      let code = errbuf[0]
-      let code = if code == 0 { -22 } else { code }
-      raise @FfmpegRuntime.FFmpegError(
-        code~,
-        message=@FfmpegRuntime.error_message(code),
-      )
-    }
+    None => raise_from_errbuf(errbuf)
   }
 }
 
 ///|
 /// Explicit, idempotent close; see the type doc. After `close`,
-/// `scale` on this context raises `FFmpegError(EINVAL)`.
+/// `scale` / `scale_frame` on this context raise `FFmpegError(EINVAL)`.
 pub fn SwsContext::close(self : SwsContext) -> Unit {
   mbt_sws_close(self)
+}
+
+///|
+/// Reconfigure this context in place (`sws_getCachedContext`). When the
+/// new geometry/format/flags match the current ones the existing scaler
+/// is reused; otherwise the inner `SwsContext*` is freed and replaced.
+/// Raises `FFmpegError(EINVAL)` on a closed handle, non-positive
+/// dimensions, `AV_PIX_FMT_NONE`, or allocation failure.
+pub fn SwsContext::get_cached_context(
+  self : SwsContext,
+  src_w : Int32,
+  src_h : Int32,
+  src_format : Int32,
+  dst_w : Int32,
+  dst_h : Int32,
+  dst_format : Int32,
+  flags : Int32,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  check_sws_geometry(src_w, src_h, src_format, dst_w, dst_h, dst_format)
+  @FfmpegRuntime.check(
+    mbt_sws_get_cached_context(
+      self, src_w, src_h, src_format, dst_w, dst_h, dst_format, flags,
+    ),
+  )
+}
+
+///|
+pub fn SwsContext::src_width(self : SwsContext) -> Int32 {
+  mbt_sws_src_width(self)
+}
+
+///|
+pub fn SwsContext::src_height(self : SwsContext) -> Int32 {
+  mbt_sws_src_height(self)
+}
+
+///|
+pub fn SwsContext::src_format(self : SwsContext) -> Int32 {
+  mbt_sws_src_format(self)
+}
+
+///|
+pub fn SwsContext::dst_width(self : SwsContext) -> Int32 {
+  mbt_sws_dst_width(self)
+}
+
+///|
+pub fn SwsContext::dst_height(self : SwsContext) -> Int32 {
+  mbt_sws_dst_height(self)
+}
+
+///|
+pub fn SwsContext::dst_format(self : SwsContext) -> Int32 {
+  mbt_sws_dst_format(self)
+}
+
+///|
+pub fn SwsContext::flags(self : SwsContext) -> Int32 {
+  mbt_sws_flags(self)
+}
+
+///|
+/// Whether `pix_fmt` is a supported libswscale *input* (`sws_isSupportedInput`).
+pub fn is_supported_input(pix_fmt : Int32) -> Bool {
+  mbt_sws_is_supported_input(pix_fmt) != 0
+}
+
+///|
+/// Whether `pix_fmt` is a supported libswscale *output* (`sws_isSupportedOutput`).
+pub fn is_supported_output(pix_fmt : Int32) -> Bool {
+  mbt_sws_is_supported_output(pix_fmt) != 0
+}
+
+///|
+/// Whether an endianness conversion exists for `pix_fmt`
+/// (`sws_isSupportedEndiannessConversion`).
+pub fn is_supported_endianness_conversion(pix_fmt : Int32) -> Bool {
+  mbt_sws_is_supported_endianness_conversion(pix_fmt) != 0
+}
+
+///|
+/// Apply YUV↔RGB coefficients and full/limited range (`sws_setColorspaceDetails`).
+/// `src_full_range` / `dst_full_range` are JPEG (true) vs MPEG (false).
+/// `brightness` / `contrast` / `saturation` are 16.16 fixed point
+/// (identity contrast/saturation is `1 << 16` = 65536).
+pub fn SwsContext::set_colorspace_details(
+  self : SwsContext,
+  src_colorspace : Int32,
+  src_full_range : Bool,
+  dst_colorspace : Int32,
+  dst_full_range : Bool,
+  brightness : Int32,
+  contrast : Int32,
+  saturation : Int32,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  let src_range : Int32 = if src_full_range { 1 } else { 0 }
+  let dst_range : Int32 = if dst_full_range { 1 } else { 0 }
+  @FfmpegRuntime.check(
+    mbt_sws_set_colorspace_details(
+      self, src_colorspace, src_range, dst_colorspace, dst_range, brightness, contrast,
+      saturation,
+    ),
+  )
 }
 
 ///|
@@ -143,5 +313,31 @@ pub fn SwsContext::scale(
   src : @AvUtil.Frame,
   dst : @AvUtil.Frame,
 ) -> Unit raise @FfmpegRuntime.FFmpegError {
-  @FfmpegRuntime.check(mbt_sws_scale(self, src, dst))
+  @FfmpegRuntime.check(mbt_sws_scale(self, src, dst, 0, src.height()))
+}
+
+///|
+/// Scale a horizontal source slice (`sws_scale` with `srcSliceY` /
+/// `srcSliceH`). Slices must be sequential; `src_slice_y + src_slice_h`
+/// must not exceed the source height.
+pub fn SwsContext::scale_slice(
+  self : SwsContext,
+  src : @AvUtil.Frame,
+  src_slice_y : Int32,
+  src_slice_h : Int32,
+  dst : @AvUtil.Frame,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(mbt_sws_scale(self, src, dst, src_slice_y, src_slice_h))
+}
+
+///|
+/// Frame-to-frame scale (`sws_scale_frame`). Destination buffers may be
+/// unallocated: the scaler fills width/height/format from this context
+/// and allocates planes. Source must already have plane data.
+pub fn SwsContext::scale_frame(
+  self : SwsContext,
+  src : @AvUtil.Frame,
+  dst : @AvUtil.Frame,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(mbt_sws_scale_frame(self, dst, src))
 }
