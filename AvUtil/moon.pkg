@@ -16,5 +16,6 @@ options(
     "avutil_native.mbt": [ "native" ],
     "avutil_js.mbt": [ "js" ],
     "avutil_native_test.mbt": [ "native" ],
+    "avutil_js_test.mbt": [ "js" ],
   },
 )

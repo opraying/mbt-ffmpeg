@@ -464,3 +464,490 @@ pub fn Dictionary::get(self : Dictionary, key : String) -> String? {
 pub fn Dictionary::count(self : Dictionary) -> Int32 {
   mbt_avutil_dict_count(self)
 }
+
+///|
+#borrow(dict, key)
+extern "C" fn mbt_avutil_dict_remove(dict : Dictionary, key : Bytes) -> Int32 = "mbt_avutil_dict_remove"
+
+///|
+/// Remove `key` (`av_dict_set` with a NULL value). No-op if missing.
+pub fn Dictionary::remove(
+  self : Dictionary,
+  key : String,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(mbt_avutil_dict_remove(self, @utf8.encode(key)))
+}
+
+///|
+#borrow(dict)
+extern "C" fn mbt_avutil_dict_key_at(dict : Dictionary, index : Int32) -> Bytes = "mbt_avutil_dict_key_at"
+
+///|
+#borrow(dict)
+extern "C" fn mbt_avutil_dict_value_at(
+  dict : Dictionary,
+  index : Int32,
+) -> Bytes = "mbt_avutil_dict_value_at"
+
+///|
+/// All key/value pairs in iteration order (`av_dict_iterate`).
+pub fn Dictionary::entries(self : Dictionary) -> Array[(String, String)] {
+  let n = self.count().to_int()
+  let out : Array[(String, String)] = []
+  for i in 0..<n {
+    let idx = i.to_int()
+    let k = @utf8.decode_lossy(mbt_avutil_dict_key_at(self, idx))
+    let v = @utf8.decode_lossy(mbt_avutil_dict_value_at(self, idx))
+    out.push((k, v))
+  }
+  out
+}
+
+///|
+#borrow(frame)
+extern "C" fn mbt_avutil_frame_pts(frame : Frame) -> Int64 = "mbt_avutil_frame_pts"
+
+///|
+#borrow(frame)
+extern "C" fn mbt_avutil_frame_set_pts(frame : Frame, v : Int64) -> Unit = "mbt_avutil_frame_set_pts"
+
+///|
+#borrow(frame)
+extern "C" fn mbt_avutil_frame_pkt_dts(frame : Frame) -> Int64 = "mbt_avutil_frame_pkt_dts"
+
+///|
+#borrow(frame)
+extern "C" fn mbt_avutil_frame_set_pkt_dts(frame : Frame, v : Int64) -> Unit = "mbt_avutil_frame_set_pkt_dts"
+
+///|
+#borrow(frame)
+extern "C" fn mbt_avutil_frame_duration(frame : Frame) -> Int64 = "mbt_avutil_frame_duration"
+
+///|
+#borrow(frame)
+extern "C" fn mbt_avutil_frame_set_duration(frame : Frame, v : Int64) -> Unit = "mbt_avutil_frame_set_duration"
+
+///|
+#borrow(frame)
+extern "C" fn mbt_avutil_frame_time_base_num(frame : Frame) -> Int64 = "mbt_avutil_frame_time_base_num"
+
+///|
+#borrow(frame)
+extern "C" fn mbt_avutil_frame_time_base_den(frame : Frame) -> Int64 = "mbt_avutil_frame_time_base_den"
+
+///|
+#borrow(frame)
+extern "C" fn mbt_avutil_frame_set_time_base(
+  frame : Frame,
+  num : Int64,
+  den : Int64,
+) -> Unit = "mbt_avutil_frame_set_time_base"
+
+///|
+#borrow(frame)
+extern "C" fn mbt_avutil_frame_key_frame(frame : Frame) -> Int32 = "mbt_avutil_frame_key_frame"
+
+///|
+#borrow(frame)
+extern "C" fn mbt_avutil_frame_set_key_frame(frame : Frame, v : Int32) -> Unit = "mbt_avutil_frame_set_key_frame"
+
+///|
+#borrow(frame)
+extern "C" fn mbt_avutil_frame_pict_type(frame : Frame) -> Int32 = "mbt_avutil_frame_pict_type"
+
+///|
+#borrow(frame)
+extern "C" fn mbt_avutil_frame_set_pict_type(frame : Frame, v : Int32) -> Unit = "mbt_avutil_frame_set_pict_type"
+
+///|
+#borrow(frame)
+extern "C" fn mbt_avutil_frame_color_range(frame : Frame) -> Int32 = "mbt_avutil_frame_color_range"
+
+///|
+#borrow(frame)
+extern "C" fn mbt_avutil_frame_set_color_range(
+  frame : Frame,
+  v : Int32,
+) -> Unit = "mbt_avutil_frame_set_color_range"
+
+///|
+#borrow(frame)
+extern "C" fn mbt_avutil_frame_color_primaries(frame : Frame) -> Int32 = "mbt_avutil_frame_color_primaries"
+
+///|
+#borrow(frame)
+extern "C" fn mbt_avutil_frame_set_color_primaries(
+  frame : Frame,
+  v : Int32,
+) -> Unit = "mbt_avutil_frame_set_color_primaries"
+
+///|
+#borrow(frame)
+extern "C" fn mbt_avutil_frame_color_trc(frame : Frame) -> Int32 = "mbt_avutil_frame_color_trc"
+
+///|
+#borrow(frame)
+extern "C" fn mbt_avutil_frame_set_color_trc(frame : Frame, v : Int32) -> Unit = "mbt_avutil_frame_set_color_trc"
+
+///|
+#borrow(frame)
+extern "C" fn mbt_avutil_frame_colorspace(frame : Frame) -> Int32 = "mbt_avutil_frame_colorspace"
+
+///|
+#borrow(frame)
+extern "C" fn mbt_avutil_frame_set_colorspace(frame : Frame, v : Int32) -> Unit = "mbt_avutil_frame_set_colorspace"
+
+///|
+#borrow(frame)
+extern "C" fn mbt_avutil_frame_channels(frame : Frame) -> Int32 = "mbt_avutil_frame_channels"
+
+///|
+#borrow(frame)
+extern "C" fn mbt_avutil_frame_set_channels(frame : Frame, v : Int32) -> Unit = "mbt_avutil_frame_set_channels"
+
+///|
+#borrow(frame)
+extern "C" fn mbt_avutil_frame_ch_layout_describe(frame : Frame) -> Bytes = "mbt_avutil_frame_ch_layout_describe"
+
+///|
+#borrow(src)
+extern "C" fn mbt_avutil_frame_clone(src : Frame) -> FrameRawPtr = "mbt_avutil_frame_clone"
+
+///|
+#borrow(dst, src)
+extern "C" fn mbt_avutil_frame_copy_props(dst : Frame, src : Frame) -> Int32 = "mbt_avutil_frame_copy_props"
+
+///|
+/// Presentation timestamp (`AV_NOPTS_VALUE` on a fresh frame; 0 if closed).
+pub fn Frame::pts(self : Frame) -> Int64 {
+  mbt_avutil_frame_pts(self)
+}
+
+///|
+pub fn Frame::set_pts(self : Frame, v : Int64) -> Unit {
+  mbt_avutil_frame_set_pts(self, v)
+}
+
+///|
+/// Packet DTS copied onto this frame.
+pub fn Frame::pkt_dts(self : Frame) -> Int64 {
+  mbt_avutil_frame_pkt_dts(self)
+}
+
+///|
+pub fn Frame::set_pkt_dts(self : Frame, v : Int64) -> Unit {
+  mbt_avutil_frame_set_pkt_dts(self, v)
+}
+
+///|
+/// Frame duration in `time_base` units (0 if unknown/closed).
+pub fn Frame::duration(self : Frame) -> Int64 {
+  mbt_avutil_frame_duration(self)
+}
+
+///|
+pub fn Frame::set_duration(self : Frame, v : Int64) -> Unit {
+  mbt_avutil_frame_set_duration(self, v)
+}
+
+///|
+/// Timestamp time base (`0/0` on a closed frame, `0/1` on a fresh one).
+pub fn Frame::time_base(self : Frame) -> Rational {
+  Rational::new(
+    mbt_avutil_frame_time_base_num(self),
+    mbt_avutil_frame_time_base_den(self),
+  )
+}
+
+///|
+pub fn Frame::set_time_base(self : Frame, tb : Rational) -> Unit {
+  mbt_avutil_frame_set_time_base(self, tb.num, tb.den)
+}
+
+///|
+/// Whether this is a key frame (`AV_FRAME_FLAG_KEY` / `key_frame`).
+pub fn Frame::key_frame(self : Frame) -> Bool {
+  mbt_avutil_frame_key_frame(self) != 0
+}
+
+///|
+pub fn Frame::set_key_frame(self : Frame, v : Bool) -> Unit {
+  mbt_avutil_frame_set_key_frame(self, if v { 1 } else { 0 })
+}
+
+///|
+/// Picture type (`AV_PICTURE_TYPE_*`).
+pub fn Frame::pict_type(self : Frame) -> Int32 {
+  mbt_avutil_frame_pict_type(self)
+}
+
+///|
+pub fn Frame::set_pict_type(self : Frame, v : Int32) -> Unit {
+  mbt_avutil_frame_set_pict_type(self, v)
+}
+
+///|
+pub fn Frame::color_range(self : Frame) -> Int32 {
+  mbt_avutil_frame_color_range(self)
+}
+
+///|
+pub fn Frame::set_color_range(self : Frame, v : Int32) -> Unit {
+  mbt_avutil_frame_set_color_range(self, v)
+}
+
+///|
+pub fn Frame::color_primaries(self : Frame) -> Int32 {
+  mbt_avutil_frame_color_primaries(self)
+}
+
+///|
+pub fn Frame::set_color_primaries(self : Frame, v : Int32) -> Unit {
+  mbt_avutil_frame_set_color_primaries(self, v)
+}
+
+///|
+pub fn Frame::color_trc(self : Frame) -> Int32 {
+  mbt_avutil_frame_color_trc(self)
+}
+
+///|
+pub fn Frame::set_color_trc(self : Frame, v : Int32) -> Unit {
+  mbt_avutil_frame_set_color_trc(self, v)
+}
+
+///|
+pub fn Frame::colorspace(self : Frame) -> Int32 {
+  mbt_avutil_frame_colorspace(self)
+}
+
+///|
+pub fn Frame::set_colorspace(self : Frame, v : Int32) -> Unit {
+  mbt_avutil_frame_set_colorspace(self, v)
+}
+
+///|
+/// Audio channel count (`AVChannelLayout.nb_channels`; 0 if unset/closed).
+pub fn Frame::channels(self : Frame) -> Int32 {
+  mbt_avutil_frame_channels(self)
+}
+
+///|
+/// Set the channel count via `av_channel_layout_default`. No-op if closed.
+pub fn Frame::set_channels(self : Frame, v : Int32) -> Unit {
+  mbt_avutil_frame_set_channels(self, v)
+}
+
+///|
+/// `av_channel_layout_describe` of this frame's layout (empty if unset).
+pub fn Frame::ch_layout_describe(self : Frame) -> String {
+  @utf8.decode_lossy(mbt_avutil_frame_ch_layout_describe(self))
+}
+
+///|
+/// `av_frame_clone`: allocate a new frame referencing `self`'s buffers.
+pub fn Frame::clone(self : Frame) -> Frame raise @FfmpegRuntime.FFmpegError {
+  match adopt_raw_frame(mbt_avutil_frame_clone(self)) {
+    Some(frame) => frame
+    None => {
+      let code = @FfmpegRuntime.averror_einval()
+      raise @FfmpegRuntime.FFmpegError(code~, message=error_message(code))
+    }
+  }
+}
+
+///|
+/// Copy metadata fields from `src` (`av_frame_copy_props`). Does not copy
+/// plane buffers, width/height, format, or channel layout.
+pub fn Frame::copy_props(
+  self : Frame,
+  src : Frame,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(mbt_avutil_frame_copy_props(self, src))
+}
+
+///|
+extern "C" fn mbt_avutil_log_get_level() -> Int32 = "mbt_avutil_log_get_level"
+
+///|
+extern "C" fn mbt_avutil_log_set_level(level : Int32) -> Unit = "mbt_avutil_log_set_level"
+
+///|
+fn log_get_level() -> Int32 {
+  mbt_avutil_log_get_level()
+}
+
+///|
+fn log_set_level(level : Int32) -> Unit {
+  mbt_avutil_log_set_level(level)
+}
+
+///|
+/// GC-tracked handle owning an `AVAudioFifo*`. Not `#external` (see
+/// `Frame`): the finalizer calls `av_audio_fifo_free` (Class A);
+/// `close()` is the explicit idempotent alternative.
+pub type AudioFifo
+
+///|
+extern "C" fn mbt_avutil_fifo_new(
+  sample_fmt : Int32,
+  channels : Int32,
+  nb_samples : Int32,
+) -> AudioFifo = "mbt_avutil_fifo_new"
+
+///|
+#borrow(fifo)
+extern "C" fn mbt_avutil_fifo_is_null(fifo : AudioFifo) -> Int32 = "mbt_avutil_fifo_is_null"
+
+///|
+#borrow(fifo)
+extern "C" fn mbt_avutil_fifo_close(fifo : AudioFifo) -> Unit = "mbt_avutil_fifo_close"
+
+///|
+#borrow(fifo)
+extern "C" fn mbt_avutil_fifo_size(fifo : AudioFifo) -> Int32 = "mbt_avutil_fifo_size"
+
+///|
+#borrow(fifo)
+extern "C" fn mbt_avutil_fifo_space(fifo : AudioFifo) -> Int32 = "mbt_avutil_fifo_space"
+
+///|
+#borrow(fifo)
+extern "C" fn mbt_avutil_fifo_realloc(
+  fifo : AudioFifo,
+  nb_samples : Int32,
+) -> Int32 = "mbt_avutil_fifo_realloc"
+
+///|
+#borrow(fifo, data)
+extern "C" fn mbt_avutil_fifo_write_bytes(
+  fifo : AudioFifo,
+  data : Bytes,
+  nb_samples : Int32,
+) -> Int32 = "mbt_avutil_fifo_write_bytes"
+
+///|
+#borrow(fifo, ok_out)
+extern "C" fn mbt_avutil_fifo_read_bytes(
+  fifo : AudioFifo,
+  nb_samples : Int32,
+  ok_out : FixedArray[Int32],
+) -> Bytes = "mbt_avutil_fifo_read_bytes"
+
+///|
+#borrow(fifo, ok_out)
+extern "C" fn mbt_avutil_fifo_peek_bytes(
+  fifo : AudioFifo,
+  nb_samples : Int32,
+  ok_out : FixedArray[Int32],
+) -> Bytes = "mbt_avutil_fifo_peek_bytes"
+
+///|
+#borrow(fifo)
+extern "C" fn mbt_avutil_fifo_drain(
+  fifo : AudioFifo,
+  nb_samples : Int32,
+) -> Int32 = "mbt_avutil_fifo_drain"
+
+///|
+#borrow(fifo)
+extern "C" fn mbt_avutil_fifo_reset(fifo : AudioFifo) -> Unit = "mbt_avutil_fifo_reset"
+
+///|
+/// Allocate an audio FIFO (`av_audio_fifo_alloc`) with room for
+/// `nb_samples` samples of `sample_fmt`/`channels`.
+pub fn AudioFifo::new(
+  sample_fmt : Int32,
+  channels : Int32,
+  nb_samples : Int32,
+) -> AudioFifo raise @FfmpegRuntime.FFmpegError {
+  let fifo = mbt_avutil_fifo_new(sample_fmt, channels, nb_samples)
+  if mbt_avutil_fifo_is_null(fifo) != 0 {
+    let code = @FfmpegRuntime.averror_einval()
+    raise @FfmpegRuntime.FFmpegError(code~, message=error_message(code))
+  }
+  fifo
+}
+
+///|
+pub fn AudioFifo::close(self : AudioFifo) -> Unit {
+  mbt_avutil_fifo_close(self)
+}
+
+///|
+/// Samples currently stored (`av_audio_fifo_size`).
+pub fn AudioFifo::size(self : AudioFifo) -> Int32 {
+  mbt_avutil_fifo_size(self)
+}
+
+///|
+/// Free sample slots without realloc (`av_audio_fifo_space`).
+pub fn AudioFifo::space(self : AudioFifo) -> Int32 {
+  mbt_avutil_fifo_space(self)
+}
+
+///|
+/// Reallocate the FIFO to hold `nb_samples` samples.
+pub fn AudioFifo::realloc(
+  self : AudioFifo,
+  nb_samples : Int32,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(mbt_avutil_fifo_realloc(self, nb_samples))
+}
+
+///|
+/// Write `nb_samples` samples from a packed-or-planar `Bytes` buffer
+/// (`av_samples_fill_arrays` layout, align=1). Auto-grows the FIFO.
+pub fn AudioFifo::write_bytes(
+  self : AudioFifo,
+  data : Bytes,
+  nb_samples : Int32,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  let n = mbt_avutil_fifo_write_bytes(self, data, nb_samples)
+  if n < 0 {
+    @FfmpegRuntime.check(n)
+  }
+}
+
+///|
+/// Read up to `nb_samples` samples into a fresh `Bytes` buffer.
+pub fn AudioFifo::read_bytes(
+  self : AudioFifo,
+  nb_samples : Int32,
+) -> Bytes raise @FfmpegRuntime.FFmpegError {
+  let ok_out : FixedArray[Int32] = FixedArray::make(1, 0)
+  let data = mbt_avutil_fifo_read_bytes(self, nb_samples, ok_out)
+  if ok_out[0] < 0 {
+    @FfmpegRuntime.check(ok_out[0])
+  }
+  data
+}
+
+///|
+/// Peek up to `nb_samples` samples without consuming them.
+pub fn AudioFifo::peek_bytes(
+  self : AudioFifo,
+  nb_samples : Int32,
+) -> Bytes raise @FfmpegRuntime.FFmpegError {
+  let ok_out : FixedArray[Int32] = FixedArray::make(1, 0)
+  let data = mbt_avutil_fifo_peek_bytes(self, nb_samples, ok_out)
+  if ok_out[0] < 0 {
+    @FfmpegRuntime.check(ok_out[0])
+  }
+  data
+}
+
+///|
+/// Discard `nb_samples` samples (`av_audio_fifo_drain`).
+pub fn AudioFifo::drain(
+  self : AudioFifo,
+  nb_samples : Int32,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(mbt_avutil_fifo_drain(self, nb_samples))
+}
+
+///|
+/// Empty the FIFO without freeing it (`av_audio_fifo_reset`).
+pub fn AudioFifo::reset(self : AudioFifo) -> Unit {
+  mbt_avutil_fifo_reset(self)
+}

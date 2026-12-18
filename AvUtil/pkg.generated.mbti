@@ -7,7 +7,133 @@ import {
 }
 
 // Values
+pub const AVCOL_RANGE_JPEG : Int32 = 2
+
+pub const AVCOL_RANGE_MPEG : Int32 = 1
+
+pub const AVCOL_RANGE_UNSPECIFIED : Int32 = 0
+
+pub const AVMEDIA_TYPE_ATTACHMENT : Int32 = 4
+
+pub const AVMEDIA_TYPE_AUDIO : Int32 = 1
+
+pub const AVMEDIA_TYPE_DATA : Int32 = 2
+
+pub const AVMEDIA_TYPE_SUBTITLE : Int32 = 3
+
+pub const AVMEDIA_TYPE_UNKNOWN : Int32 = -1
+
+pub const AVMEDIA_TYPE_VIDEO : Int32 = 0
+
+pub const AV_CH_LAYOUT_2POINT1 : UInt64 = 11
+
+pub const AV_CH_LAYOUT_5POINT0 : UInt64 = 0x607
+
+pub const AV_CH_LAYOUT_5POINT1 : UInt64 = 0x60F
+
+pub const AV_CH_LAYOUT_7POINT1 : UInt64 = 0x63F
+
+pub const AV_CH_LAYOUT_MONO : UInt64 = 4
+
+pub const AV_CH_LAYOUT_STEREO : UInt64 = 3
+
+pub const AV_CH_LAYOUT_SURROUND : UInt64 = 7
+
+pub const AV_LOG_DEBUG : Int32 = 48
+
+pub const AV_LOG_ERROR : Int32 = 16
+
+pub const AV_LOG_FATAL : Int32 = 8
+
+pub const AV_LOG_INFO : Int32 = 32
+
+pub const AV_LOG_PANIC : Int32 = 0
+
+pub const AV_LOG_QUIET : Int32 = -8
+
+pub const AV_LOG_TRACE : Int32 = 56
+
+pub const AV_LOG_VERBOSE : Int32 = 40
+
+pub const AV_LOG_WARNING : Int32 = 24
+
+pub const AV_NOPTS_VALUE : Int64 = -9223372036854775808
+
 pub const AV_NUM_DATA_POINTERS : Int32 = 8
+
+pub const AV_PICTURE_TYPE_B : Int32 = 3
+
+pub const AV_PICTURE_TYPE_I : Int32 = 1
+
+pub const AV_PICTURE_TYPE_NONE : Int32 = 0
+
+pub const AV_PICTURE_TYPE_P : Int32 = 2
+
+pub const AV_PIX_FMT_ABGR : Int32 = 27
+
+pub const AV_PIX_FMT_ARGB : Int32 = 25
+
+pub const AV_PIX_FMT_BGR24 : Int32 = 3
+
+pub const AV_PIX_FMT_BGRA : Int32 = 28
+
+pub const AV_PIX_FMT_GRAY8 : Int32 = 8
+
+pub const AV_PIX_FMT_NONE : Int32 = -1
+
+pub const AV_PIX_FMT_NV12 : Int32 = 23
+
+pub const AV_PIX_FMT_NV21 : Int32 = 24
+
+pub const AV_PIX_FMT_RGB24 : Int32 = 2
+
+pub const AV_PIX_FMT_RGBA : Int32 = 26
+
+pub const AV_PIX_FMT_YUV420P : Int32 = 0
+
+pub const AV_PIX_FMT_YUV422P : Int32 = 4
+
+pub const AV_PIX_FMT_YUV444P : Int32 = 5
+
+pub const AV_PIX_FMT_YUYV422 : Int32 = 1
+
+pub const AV_ROUND_DOWN : Int32 = 2
+
+pub const AV_ROUND_INF : Int32 = 1
+
+pub const AV_ROUND_NEAR_INF : Int32 = 5
+
+pub const AV_ROUND_PASS_MINMAX : Int32 = 8192
+
+pub const AV_ROUND_UP : Int32 = 3
+
+pub const AV_ROUND_ZERO : Int32 = 0
+
+pub const AV_SAMPLE_FMT_DBL : Int32 = 4
+
+pub const AV_SAMPLE_FMT_DBLP : Int32 = 9
+
+pub const AV_SAMPLE_FMT_FLT : Int32 = 3
+
+pub const AV_SAMPLE_FMT_FLTP : Int32 = 8
+
+pub const AV_SAMPLE_FMT_NONE : Int32 = -1
+
+pub const AV_SAMPLE_FMT_S16 : Int32 = 1
+
+pub const AV_SAMPLE_FMT_S16P : Int32 = 6
+
+pub const AV_SAMPLE_FMT_S32 : Int32 = 2
+
+pub const AV_SAMPLE_FMT_S32P : Int32 = 7
+
+pub const AV_SAMPLE_FMT_S64 : Int32 = 10
+
+pub const AV_SAMPLE_FMT_S64P : Int32 = 11
+
+pub const AV_SAMPLE_FMT_U8 : Int32 = 0
+
+pub const AV_SAMPLE_FMT_U8P : Int32 = 5
 
 pub const AV_TIME_BASE : Int32 = 1_000_000
 
@@ -31,11 +157,21 @@ pub fn configuration_string() -> String
 
 pub fn error_message(Int32) -> String
 
+pub fn get_level() -> Int32
+
+pub fn media_type_string(Int32) -> String
+
 pub fn rescale_from_microseconds(Int64, Int64, Int64) -> Int64
 
 pub fn rescale_q(Int64, Int64, Int64, Int64, Int64) -> Int64
 
 pub fn rescale_q_rational(Int64, Rational, Rational) -> Int64
+
+pub fn rescale_q_rnd(Int64, Rational, Rational, Int32) -> Int64
+
+pub fn sample_buffer_size(Int32, Int32, Int32) -> Int32
+
+pub fn set_level(Int32) -> Unit
 
 pub fn time_base_q() -> Rational
 
@@ -48,48 +184,167 @@ pub fn version_minor() -> UInt32
 // Errors
 
 // Types and methods
+pub type AudioFifo
+pub fn AudioFifo::close(Self) -> Unit
+pub fn AudioFifo::drain(Self, Int32) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn AudioFifo::new(Int32, Int32, Int32) -> Self raise @FfmpegRuntime.FFmpegError
+pub fn AudioFifo::peek_bytes(Self, Int32) -> Bytes raise @FfmpegRuntime.FFmpegError
+pub fn AudioFifo::read_bytes(Self, Int32) -> Bytes raise @FfmpegRuntime.FFmpegError
+pub fn AudioFifo::realloc(Self, Int32) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn AudioFifo::reset(Self) -> Unit
+pub fn AudioFifo::size(Self) -> Int32
+pub fn AudioFifo::space(Self) -> Int32
+pub fn AudioFifo::write_bytes(Self, Bytes, Int32) -> Unit raise @FfmpegRuntime.FFmpegError
+
+#derive(Eq, @debug.Debug)
+pub struct ChannelLayout {
+  mask : UInt64
+}
+pub fn ChannelLayout::default_for(Int32) -> Self
+pub fn ChannelLayout::describe(Self) -> String
+pub fn ChannelLayout::equal(Self, Self) -> Bool
+pub fn ChannelLayout::from_mask(UInt64) -> Self
+pub fn ChannelLayout::layout_5point1() -> Self
+pub fn ChannelLayout::layout_7point1() -> Self
+pub fn ChannelLayout::mono() -> Self
+pub fn ChannelLayout::nb_channels(Self) -> Int32
+pub fn ChannelLayout::not_equal(Self, Self) -> Bool
+pub fn ChannelLayout::stereo() -> Self
+pub fn ChannelLayout::to_mask(Self) -> UInt64
+
 pub type Dictionary
 pub fn Dictionary::close(Self) -> Unit
+pub fn Dictionary::copy(Self) -> Self raise @FfmpegRuntime.FFmpegError
 pub fn Dictionary::count(Self) -> Int32
+pub fn Dictionary::entries(Self) -> Array[(String, String)]
 pub fn Dictionary::get(Self, String) -> String?
+pub fn Dictionary::is_empty(Self) -> Bool
+pub fn Dictionary::keys(Self) -> Array[String]
 pub fn Dictionary::new() -> Self
+pub fn Dictionary::parse_string(Self, String, String, String) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn Dictionary::remove(Self, String) -> Unit raise @FfmpegRuntime.FFmpegError
 pub fn Dictionary::set(Self, String, String) -> Unit raise @FfmpegRuntime.FFmpegError
 
 #alias(AVFrame)
 pub type Frame
+pub fn Frame::ch_layout_describe(Self) -> String
+pub fn Frame::channels(Self) -> Int32
+pub fn Frame::clone(Self) -> Self raise @FfmpegRuntime.FFmpegError
 pub fn Frame::close(Self) -> Unit
+pub fn Frame::color_primaries(Self) -> Int32
+pub fn Frame::color_range(Self) -> Int32
+pub fn Frame::color_trc(Self) -> Int32
+pub fn Frame::colorspace(Self) -> Int32
 pub fn Frame::copy_plane_from(Self, Int32, Bytes) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn Frame::copy_props(Self, Self) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn Frame::duration(Self) -> Int64
 pub fn Frame::format(Self) -> Int32
 pub fn Frame::get_buffer(Self, Int32) -> Unit raise @FfmpegRuntime.FFmpegError
 pub fn Frame::has_plane(Self, Int32) -> Bool
 pub fn Frame::height(Self) -> Int32
 pub fn Frame::is_closed(Self) -> Bool
+pub fn Frame::is_key_frame(Self) -> Bool
 pub fn Frame::is_writable(Self) -> Bool
+pub fn Frame::key_frame(Self) -> Bool
+pub fn Frame::linesize(Self, Int32) -> Int32
 pub fn Frame::make_writable(Self) -> Unit raise @FfmpegRuntime.FFmpegError
 pub fn Frame::nb_samples(Self) -> Int32
 pub fn Frame::new() -> Self raise @FfmpegRuntime.FFmpegError
+pub fn Frame::pict_type(Self) -> Int32
+pub fn Frame::pkt_dts(Self) -> Int64
 pub fn Frame::plane_bytes(Self, Int32, Int32) -> Bytes?
 pub fn Frame::plane_linesize(Self, Int32) -> Int32
+pub fn Frame::pts(Self) -> Int64
 pub fn Frame::ref_from(Self, Self) -> Unit raise @FfmpegRuntime.FFmpegError
 pub fn Frame::sample_rate(Self) -> Int32
+pub fn Frame::set_channels(Self, Int32) -> Unit
+pub fn Frame::set_color_primaries(Self, Int32) -> Unit
+pub fn Frame::set_color_range(Self, Int32) -> Unit
+pub fn Frame::set_color_trc(Self, Int32) -> Unit
+pub fn Frame::set_colorspace(Self, Int32) -> Unit
+pub fn Frame::set_duration(Self, Int64) -> Unit
 pub fn Frame::set_format(Self, Int32) -> Unit
 pub fn Frame::set_height(Self, Int32) -> Unit
+pub fn Frame::set_key_frame(Self, Bool) -> Unit
 pub fn Frame::set_nb_samples(Self, Int32) -> Unit
+pub fn Frame::set_pict_type(Self, Int32) -> Unit
+pub fn Frame::set_pkt_dts(Self, Int64) -> Unit
+pub fn Frame::set_pts(Self, Int64) -> Unit
 pub fn Frame::set_sample_rate(Self, Int32) -> Unit
+pub fn Frame::set_time_base(Self, Rational) -> Unit
 pub fn Frame::set_width(Self, Int32) -> Unit
+pub fn Frame::time_base(Self) -> Rational
 pub fn Frame::unref(Self) -> Unit
 pub fn Frame::width(Self) -> Int32
+
+#derive(Eq, @debug.Debug)
+pub struct MediaType {
+  code : Int32
+}
+pub fn MediaType::attachment() -> Self
+pub fn MediaType::audio() -> Self
+pub fn MediaType::data() -> Self
+pub fn MediaType::equal(Self, Self) -> Bool
+pub fn MediaType::from_int(Int32) -> Self
+pub fn MediaType::name(Self) -> String
+pub fn MediaType::not_equal(Self, Self) -> Bool
+pub fn MediaType::subtitle() -> Self
+pub fn MediaType::to_int(Self) -> Int32
+pub fn MediaType::unknown() -> Self
+pub fn MediaType::video() -> Self
+
+#derive(Eq, @debug.Debug)
+pub struct PixelFormat {
+  code : Int32
+}
+pub fn PixelFormat::bits_per_pixel(Self) -> Int32
+pub fn PixelFormat::equal(Self, Self) -> Bool
+pub fn PixelFormat::from_int(Int32) -> Self
+pub fn PixelFormat::from_name(String) -> Self?
+pub fn PixelFormat::has_alpha(Self) -> Bool
+pub fn PixelFormat::is_planar(Self) -> Bool
+pub fn PixelFormat::is_rgb(Self) -> Bool
+pub fn PixelFormat::name(Self) -> String
+pub fn PixelFormat::nb_components(Self) -> Int32
+pub fn PixelFormat::not_equal(Self, Self) -> Bool
+pub fn PixelFormat::to_int(Self) -> Int32
 
 #derive(Eq, @debug.Debug)
 pub struct Rational {
   num : Int64
   den : Int64
 }
+pub fn Rational::add(Self, Self) -> Self
+pub fn Rational::cmp(Self, Self) -> Int32
+pub fn Rational::div(Self, Self) -> Self
 pub fn Rational::equal(Self, Self) -> Bool
+pub fn Rational::from_int(Int64) -> Self
+pub fn Rational::inv(Self) -> Self
 pub fn Rational::is_valid(Self) -> Bool
+pub fn Rational::mul(Self, Self) -> Self
 pub fn Rational::new(Int64, Int64) -> Self
 pub fn Rational::not_equal(Self, Self) -> Bool
+pub fn Rational::q2d(Self) -> Double
+pub fn Rational::reduce(Self) -> Self
 pub fn Rational::rescale(Self, Int64, Self) -> Int64
+pub fn Rational::sub(Self, Self) -> Self
+pub fn Rational::to_double(Self) -> Double
+pub fn Rational::zero() -> Self
+
+#derive(Eq, @debug.Debug)
+pub struct SampleFormat {
+  code : Int32
+}
+pub fn SampleFormat::bytes_per_sample(Self) -> Int32
+pub fn SampleFormat::equal(Self, Self) -> Bool
+pub fn SampleFormat::from_int(Int32) -> Self
+pub fn SampleFormat::from_name(String) -> Self?
+pub fn SampleFormat::get_packed(Self) -> Self
+pub fn SampleFormat::get_planar(Self) -> Self
+pub fn SampleFormat::is_planar(Self) -> Bool
+pub fn SampleFormat::name(Self) -> String
+pub fn SampleFormat::not_equal(Self, Self) -> Bool
+pub fn SampleFormat::to_int(Self) -> Int32
 
 // Type aliases
 

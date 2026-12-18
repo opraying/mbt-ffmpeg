@@ -32,11 +32,15 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <libavutil/audio_fifo.h>
 #include <libavutil/avutil.h>
+#include <libavutil/channel_layout.h>
 #include <libavutil/dict.h>
 #include <libavutil/frame.h>
+#include <libavutil/log.h>
 #include <libavutil/pixfmt.h>
 #include <libavutil/rational.h>
+#include <libavutil/samplefmt.h>
 #include <moonbit.h>
 
 typedef void *moonbit_value_t;
@@ -395,4 +399,457 @@ int32_t mbt_avutil_frame_copy_plane_from(moonbit_value_t obj, int32_t index,
     memcpy(frame->data[index], mbt_ffmpeg_bytes_ptr(src), n);
   }
   return 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* Frame extra field accessors (FFmpeg 6.1 / 7 / 8 / 9 compatible)     */
+/* ------------------------------------------------------------------ */
+
+int64_t mbt_avutil_frame_pts(moonbit_value_t obj) {
+  AVFrame *frame = mbt_avutil_unwrap_frame(obj);
+  return frame == NULL ? 0 : frame->pts;
+}
+
+void mbt_avutil_frame_set_pts(moonbit_value_t obj, int64_t v) {
+  AVFrame *frame = mbt_avutil_unwrap_frame(obj);
+  if (frame != NULL) {
+    frame->pts = v;
+  }
+}
+
+int64_t mbt_avutil_frame_pkt_dts(moonbit_value_t obj) {
+  AVFrame *frame = mbt_avutil_unwrap_frame(obj);
+  return frame == NULL ? 0 : frame->pkt_dts;
+}
+
+void mbt_avutil_frame_set_pkt_dts(moonbit_value_t obj, int64_t v) {
+  AVFrame *frame = mbt_avutil_unwrap_frame(obj);
+  if (frame != NULL) {
+    frame->pkt_dts = v;
+  }
+}
+
+int64_t mbt_avutil_frame_duration(moonbit_value_t obj) {
+  AVFrame *frame = mbt_avutil_unwrap_frame(obj);
+  return frame == NULL ? 0 : frame->duration;
+}
+
+void mbt_avutil_frame_set_duration(moonbit_value_t obj, int64_t v) {
+  AVFrame *frame = mbt_avutil_unwrap_frame(obj);
+  if (frame != NULL) {
+    frame->duration = v;
+  }
+}
+
+int64_t mbt_avutil_frame_time_base_num(moonbit_value_t obj) {
+  AVFrame *frame = mbt_avutil_unwrap_frame(obj);
+  return frame == NULL ? 0 : (int64_t)frame->time_base.num;
+}
+
+int64_t mbt_avutil_frame_time_base_den(moonbit_value_t obj) {
+  AVFrame *frame = mbt_avutil_unwrap_frame(obj);
+  return frame == NULL ? 0 : (int64_t)frame->time_base.den;
+}
+
+void mbt_avutil_frame_set_time_base(moonbit_value_t obj, int64_t num,
+                                    int64_t den) {
+  AVFrame *frame = mbt_avutil_unwrap_frame(obj);
+  if (frame != NULL) {
+    frame->time_base.num = (int)num;
+    frame->time_base.den = (int)den;
+  }
+}
+
+int32_t mbt_avutil_frame_key_frame(moonbit_value_t obj) {
+  AVFrame *frame = mbt_avutil_unwrap_frame(obj);
+  if (frame == NULL) {
+    return 0;
+  }
+#if LIBAVUTIL_VERSION_MAJOR >= 59
+  return (frame->flags & AV_FRAME_FLAG_KEY) != 0 ? 1 : 0;
+#else
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+  int kf = frame->key_frame;
+#pragma GCC diagnostic pop
+  return (kf || (frame->flags & AV_FRAME_FLAG_KEY)) ? 1 : 0;
+#endif
+}
+
+void mbt_avutil_frame_set_key_frame(moonbit_value_t obj, int32_t v) {
+  AVFrame *frame = mbt_avutil_unwrap_frame(obj);
+  if (frame == NULL) {
+    return;
+  }
+  if (v) {
+    frame->flags |= AV_FRAME_FLAG_KEY;
+  } else {
+    frame->flags &= ~AV_FRAME_FLAG_KEY;
+  }
+#if LIBAVUTIL_VERSION_MAJOR < 59
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+  frame->key_frame = v ? 1 : 0;
+#pragma GCC diagnostic pop
+#endif
+}
+
+int32_t mbt_avutil_frame_pict_type(moonbit_value_t obj) {
+  AVFrame *frame = mbt_avutil_unwrap_frame(obj);
+  return frame == NULL ? 0 : (int32_t)frame->pict_type;
+}
+
+void mbt_avutil_frame_set_pict_type(moonbit_value_t obj, int32_t v) {
+  AVFrame *frame = mbt_avutil_unwrap_frame(obj);
+  if (frame != NULL) {
+    frame->pict_type = (enum AVPictureType)v;
+  }
+}
+
+int32_t mbt_avutil_frame_color_range(moonbit_value_t obj) {
+  AVFrame *frame = mbt_avutil_unwrap_frame(obj);
+  return frame == NULL ? 0 : (int32_t)frame->color_range;
+}
+
+void mbt_avutil_frame_set_color_range(moonbit_value_t obj, int32_t v) {
+  AVFrame *frame = mbt_avutil_unwrap_frame(obj);
+  if (frame != NULL) {
+    frame->color_range = (enum AVColorRange)v;
+  }
+}
+
+int32_t mbt_avutil_frame_color_primaries(moonbit_value_t obj) {
+  AVFrame *frame = mbt_avutil_unwrap_frame(obj);
+  return frame == NULL ? 0 : (int32_t)frame->color_primaries;
+}
+
+void mbt_avutil_frame_set_color_primaries(moonbit_value_t obj, int32_t v) {
+  AVFrame *frame = mbt_avutil_unwrap_frame(obj);
+  if (frame != NULL) {
+    frame->color_primaries = (enum AVColorPrimaries)v;
+  }
+}
+
+int32_t mbt_avutil_frame_color_trc(moonbit_value_t obj) {
+  AVFrame *frame = mbt_avutil_unwrap_frame(obj);
+  return frame == NULL ? 0 : (int32_t)frame->color_trc;
+}
+
+void mbt_avutil_frame_set_color_trc(moonbit_value_t obj, int32_t v) {
+  AVFrame *frame = mbt_avutil_unwrap_frame(obj);
+  if (frame != NULL) {
+    frame->color_trc = (enum AVColorTransferCharacteristic)v;
+  }
+}
+
+int32_t mbt_avutil_frame_colorspace(moonbit_value_t obj) {
+  AVFrame *frame = mbt_avutil_unwrap_frame(obj);
+  return frame == NULL ? 0 : (int32_t)frame->colorspace;
+}
+
+void mbt_avutil_frame_set_colorspace(moonbit_value_t obj, int32_t v) {
+  AVFrame *frame = mbt_avutil_unwrap_frame(obj);
+  if (frame != NULL) {
+    frame->colorspace = (enum AVColorSpace)v;
+  }
+}
+
+int32_t mbt_avutil_frame_channels(moonbit_value_t obj) {
+  AVFrame *frame = mbt_avutil_unwrap_frame(obj);
+  return frame == NULL ? 0 : frame->ch_layout.nb_channels;
+}
+
+void mbt_avutil_frame_set_channels(moonbit_value_t obj, int32_t v) {
+  AVFrame *frame = mbt_avutil_unwrap_frame(obj);
+  if (frame == NULL) {
+    return;
+  }
+  av_channel_layout_uninit(&frame->ch_layout);
+  if (v > 0) {
+    av_channel_layout_default(&frame->ch_layout, v);
+  }
+}
+
+moonbit_bytes_t mbt_avutil_frame_ch_layout_describe(moonbit_value_t obj) {
+  AVFrame *frame = mbt_avutil_unwrap_frame(obj);
+  if (frame == NULL || frame->ch_layout.nb_channels == 0) {
+    return mbt_ffmpeg_copy_cstring("");
+  }
+  char buf[256];
+  int n = av_channel_layout_describe(&frame->ch_layout, buf, sizeof(buf));
+  if (n < 0) {
+    return mbt_ffmpeg_copy_cstring("");
+  }
+  return mbt_ffmpeg_copy_cstring(buf);
+}
+
+void *mbt_avutil_frame_clone(moonbit_value_t obj) {
+  AVFrame *src = mbt_avutil_unwrap_frame(obj);
+  if (src == NULL) {
+    return NULL;
+  }
+  /* av_frame_clone/av_frame_ref require allocated buffers; empty
+   * frames (no buf[0]) fail with EINVAL. Fall back to alloc+props. */
+  if (src->buf[0] != NULL) {
+    return (void *)av_frame_clone(src);
+  }
+  AVFrame *dst = av_frame_alloc();
+  if (dst == NULL) {
+    return NULL;
+  }
+  if (av_frame_copy_props(dst, src) < 0) {
+    av_frame_free(&dst);
+    return NULL;
+  }
+  dst->format = src->format;
+  dst->width = src->width;
+  dst->height = src->height;
+  dst->nb_samples = src->nb_samples;
+  dst->sample_rate = src->sample_rate;
+  if (src->ch_layout.nb_channels > 0) {
+    if (av_channel_layout_copy(&dst->ch_layout, &src->ch_layout) < 0) {
+      av_frame_free(&dst);
+      return NULL;
+    }
+  }
+  return (void *)dst;
+}
+
+int32_t mbt_avutil_frame_copy_props(moonbit_value_t dst, moonbit_value_t src) {
+  AVFrame *d = mbt_avutil_unwrap_frame(dst);
+  AVFrame *s = mbt_avutil_unwrap_frame(src);
+  if (d == NULL || s == NULL) {
+    return AVERROR(EINVAL);
+  }
+  return av_frame_copy_props(d, s);
+}
+
+/* ------------------------------------------------------------------ */
+/* Dictionary extras                                                   */
+/* ------------------------------------------------------------------ */
+
+int32_t mbt_avutil_dict_remove(moonbit_value_t obj, moonbit_bytes_t key) {
+  mbt_avutil_dict_t *h = (mbt_avutil_dict_t *)obj;
+  if (h == NULL) {
+    return AVERROR(EINVAL);
+  }
+  char kstack[256];
+  int kheap = 0;
+  int32_t errnum = 0;
+  char *k = mbt_ffmpeg_path_to_cstr(key, kstack, sizeof(kstack), &kheap,
+                                    &errnum);
+  if (k == NULL) {
+    return errnum;
+  }
+  int32_t ret = av_dict_set(&h->dict, k, NULL, 0);
+  mbt_ffmpeg_free_cstr(k, kheap);
+  return ret;
+}
+
+static const AVDictionaryEntry *mbt_avutil_dict_nth(AVDictionary *dict,
+                                                    int32_t index) {
+  const AVDictionaryEntry *e = NULL;
+  int32_t i = 0;
+  while ((e = av_dict_iterate(dict, e)) != NULL) {
+    if (i == index) {
+      return e;
+    }
+    i++;
+  }
+  return NULL;
+}
+
+moonbit_bytes_t mbt_avutil_dict_key_at(moonbit_value_t obj, int32_t index) {
+  const AVDictionaryEntry *e =
+      mbt_avutil_dict_nth(mbt_avutil_unwrap_dict(obj), index);
+  return mbt_ffmpeg_copy_cstring(e != NULL ? e->key : "");
+}
+
+moonbit_bytes_t mbt_avutil_dict_value_at(moonbit_value_t obj, int32_t index) {
+  const AVDictionaryEntry *e =
+      mbt_avutil_dict_nth(mbt_avutil_unwrap_dict(obj), index);
+  return mbt_ffmpeg_copy_cstring(e != NULL ? e->value : "");
+}
+
+/* ------------------------------------------------------------------ */
+/* Log                                                                 */
+/* ------------------------------------------------------------------ */
+
+int32_t mbt_avutil_log_get_level(void) { return av_log_get_level(); }
+
+void mbt_avutil_log_set_level(int32_t level) { av_log_set_level(level); }
+
+/* ------------------------------------------------------------------ */
+/* AudioFifo                                                           */
+/* ------------------------------------------------------------------ */
+
+typedef struct {
+  AVAudioFifo *fifo;
+  enum AVSampleFormat fmt;
+  int32_t channels;
+} mbt_avutil_fifo_t;
+
+static void mbt_avutil_fifo_finalize(void *p) {
+  mbt_avutil_fifo_t *h = (mbt_avutil_fifo_t *)p;
+  if (h != NULL && h->fifo != NULL) {
+    av_audio_fifo_free(h->fifo);
+    h->fifo = NULL;
+  }
+}
+
+static mbt_avutil_fifo_t *mbt_avutil_unwrap_fifo(moonbit_value_t obj) {
+  if (obj == NULL) {
+    return NULL;
+  }
+  return (mbt_avutil_fifo_t *)obj;
+}
+
+moonbit_value_t mbt_avutil_fifo_new(int32_t sample_fmt, int32_t channels,
+                                    int32_t nb_samples) {
+  mbt_avutil_fifo_t *h = (mbt_avutil_fifo_t *)moonbit_make_external_object(
+      mbt_avutil_fifo_finalize, sizeof(mbt_avutil_fifo_t));
+  h->fifo = NULL;
+  h->fmt = (enum AVSampleFormat)sample_fmt;
+  h->channels = channels;
+  if (channels > 0 && nb_samples >= 0) {
+    h->fifo = av_audio_fifo_alloc((enum AVSampleFormat)sample_fmt, channels,
+                                  nb_samples > 0 ? nb_samples : 1);
+  }
+  return (moonbit_value_t)h;
+}
+
+int32_t mbt_avutil_fifo_is_null(moonbit_value_t obj) {
+  mbt_avutil_fifo_t *h = mbt_avutil_unwrap_fifo(obj);
+  return (h == NULL || h->fifo == NULL) ? 1 : 0;
+}
+
+void mbt_avutil_fifo_close(moonbit_value_t obj) {
+  mbt_avutil_fifo_t *h = mbt_avutil_unwrap_fifo(obj);
+  if (h != NULL && h->fifo != NULL) {
+    av_audio_fifo_free(h->fifo);
+    h->fifo = NULL;
+  }
+}
+
+int32_t mbt_avutil_fifo_size(moonbit_value_t obj) {
+  mbt_avutil_fifo_t *h = mbt_avutil_unwrap_fifo(obj);
+  return (h != NULL && h->fifo != NULL) ? av_audio_fifo_size(h->fifo) : 0;
+}
+
+int32_t mbt_avutil_fifo_space(moonbit_value_t obj) {
+  mbt_avutil_fifo_t *h = mbt_avutil_unwrap_fifo(obj);
+  return (h != NULL && h->fifo != NULL) ? av_audio_fifo_space(h->fifo) : 0;
+}
+
+int32_t mbt_avutil_fifo_realloc(moonbit_value_t obj, int32_t nb_samples) {
+  mbt_avutil_fifo_t *h = mbt_avutil_unwrap_fifo(obj);
+  if (h == NULL || h->fifo == NULL) {
+    return AVERROR(EINVAL);
+  }
+  return av_audio_fifo_realloc(h->fifo, nb_samples);
+}
+
+int32_t mbt_avutil_fifo_write_bytes(moonbit_value_t obj, moonbit_bytes_t src,
+                                    int32_t nb_samples) {
+  mbt_avutil_fifo_t *h = mbt_avutil_unwrap_fifo(obj);
+  if (h == NULL || h->fifo == NULL || nb_samples < 0) {
+    return AVERROR(EINVAL);
+  }
+  if (nb_samples == 0) {
+    return 0;
+  }
+  int need = av_samples_get_buffer_size(NULL, h->channels, nb_samples, h->fmt,
+                                        1);
+  if (need < 0) {
+    return need;
+  }
+  if (mbt_ffmpeg_bytes_len(src) < (size_t)need) {
+    return AVERROR(EINVAL);
+  }
+  uint8_t *data[AV_NUM_DATA_POINTERS];
+  memset(data, 0, sizeof(data));
+  int linesize = 0;
+  int ret = av_samples_fill_arrays(
+      data, &linesize, (uint8_t *)mbt_ffmpeg_bytes_ptr(src), h->channels,
+      nb_samples, h->fmt, 1);
+  if (ret < 0) {
+    return ret;
+  }
+  return av_audio_fifo_write(h->fifo, (void **)data, nb_samples);
+}
+
+static moonbit_bytes_t mbt_avutil_fifo_copy_samples(mbt_avutil_fifo_t *h,
+                                                    int32_t nb_samples,
+                                                    int peek, int32_t *ok_out) {
+  ok_out[0] = 0;
+  if (h == NULL || h->fifo == NULL || nb_samples < 0) {
+    ok_out[0] = AVERROR(EINVAL);
+    return moonbit_make_bytes_raw(0);
+  }
+  int have = av_audio_fifo_size(h->fifo);
+  int n = nb_samples < have ? nb_samples : have;
+  if (n <= 0) {
+    return moonbit_make_bytes_raw(0);
+  }
+  int need = av_samples_get_buffer_size(NULL, h->channels, n, h->fmt, 1);
+  if (need < 0) {
+    ok_out[0] = need;
+    return moonbit_make_bytes_raw(0);
+  }
+  moonbit_bytes_t out = moonbit_make_bytes_raw(need);
+  if (out == NULL) {
+    ok_out[0] = AVERROR(ENOMEM);
+    return moonbit_make_bytes_raw(0);
+  }
+  if (need > 0) {
+    memset(out, 0, (size_t)need);
+  }
+  uint8_t *data[AV_NUM_DATA_POINTERS];
+  memset(data, 0, sizeof(data));
+  int linesize = 0;
+  int ret = av_samples_fill_arrays(data, &linesize, (uint8_t *)out, h->channels,
+                                   n, h->fmt, 1);
+  if (ret < 0) {
+    ok_out[0] = ret;
+    return moonbit_make_bytes_raw(0);
+  }
+  if (peek) {
+    ret = av_audio_fifo_peek(h->fifo, (void **)data, n);
+  } else {
+    ret = av_audio_fifo_read(h->fifo, (void **)data, n);
+  }
+  if (ret < 0) {
+    ok_out[0] = ret;
+    return moonbit_make_bytes_raw(0);
+  }
+  return out;
+}
+
+moonbit_bytes_t mbt_avutil_fifo_read_bytes(moonbit_value_t obj,
+                                           int32_t nb_samples,
+                                           int32_t *ok_out) {
+  return mbt_avutil_fifo_copy_samples(mbt_avutil_unwrap_fifo(obj), nb_samples,
+                                      0, ok_out);
+}
+
+moonbit_bytes_t mbt_avutil_fifo_peek_bytes(moonbit_value_t obj,
+                                           int32_t nb_samples,
+                                           int32_t *ok_out) {
+  return mbt_avutil_fifo_copy_samples(mbt_avutil_unwrap_fifo(obj), nb_samples,
+                                      1, ok_out);
+}
+
+int32_t mbt_avutil_fifo_drain(moonbit_value_t obj, int32_t nb_samples) {
+  mbt_avutil_fifo_t *h = mbt_avutil_unwrap_fifo(obj);
+  if (h == NULL || h->fifo == NULL) {
+    return AVERROR(EINVAL);
+  }
+  return av_audio_fifo_drain(h->fifo, nb_samples);
+}
+
+void mbt_avutil_fifo_reset(moonbit_value_t obj) {
+  mbt_avutil_fifo_t *h = mbt_avutil_unwrap_fifo(obj);
+  if (h != NULL && h->fifo != NULL) {
+    av_audio_fifo_reset(h->fifo);
+  }
 }

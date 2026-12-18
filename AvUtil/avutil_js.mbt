@@ -75,6 +75,18 @@ pub struct Frame {
   priv mut writable : Bool
   priv mut planes : Array[Bytes?]
   priv mut linesizes : Array[Int32]
+  priv mut pts : Int64
+  priv mut pkt_dts : Int64
+  priv mut duration : Int64
+  priv mut time_base : Rational
+  priv mut key_frame : Bool
+  priv mut pict_type : Int32
+  priv mut color_range : Int32
+  priv mut color_primaries : Int32
+  priv mut color_trc : Int32
+  priv mut colorspace : Int32
+  priv mut channels : Int32
+  priv mut ch_layout_mask : UInt64
 }
 
 ///|
@@ -91,6 +103,11 @@ fn empty_linesizes() -> Array[Int32] {
 }
 
 ///|
+fn empty_time_base() -> Rational {
+  Rational::new(0L, 1L)
+}
+
+///|
 pub fn Frame::new() -> Frame raise @FfmpegRuntime.FFmpegError {
   @FfmpegRuntime.check(0)
   {
@@ -103,6 +120,18 @@ pub fn Frame::new() -> Frame raise @FfmpegRuntime.FFmpegError {
     writable: true,
     planes: empty_planes(),
     linesizes: empty_linesizes(),
+    pts: AV_NOPTS_VALUE,
+    pkt_dts: AV_NOPTS_VALUE,
+    duration: 0L,
+    time_base: empty_time_base(),
+    key_frame: false,
+    pict_type: AV_PICTURE_TYPE_NONE,
+    color_range: AVCOL_RANGE_UNSPECIFIED,
+    color_primaries: 2,
+    color_trc: 2,
+    colorspace: 2,
+    channels: 0,
+    ch_layout_mask: 0UL,
   }
 }
 
@@ -132,6 +161,18 @@ pub fn Frame::unref(self : Frame) -> Unit {
   self.writable = true
   self.planes = empty_planes()
   self.linesizes = empty_linesizes()
+  self.pts = AV_NOPTS_VALUE
+  self.pkt_dts = AV_NOPTS_VALUE
+  self.duration = 0L
+  self.time_base = empty_time_base()
+  self.key_frame = false
+  self.pict_type = AV_PICTURE_TYPE_NONE
+  self.color_range = AVCOL_RANGE_UNSPECIFIED
+  self.color_primaries = 2
+  self.color_trc = 2
+  self.colorspace = 2
+  self.channels = 0
+  self.ch_layout_mask = 0UL
 }
 
 ///|
@@ -154,24 +195,60 @@ pub fn Frame::get_buffer(
       self.linesizes[0] = self.width
       self.linesizes[1] = cw
       self.linesizes[2] = cw
-    } else if self.format == PIX_FMT_NV12 {
+    } else if self.format == AV_PIX_FMT_YUV422P {
+      let cw = (w + 1) / 2
+      self.planes[0] = Some(Bytes::make(w * h, b'\x00'))
+      self.planes[1] = Some(Bytes::make(cw * h, b'\x00'))
+      self.planes[2] = Some(Bytes::make(cw * h, b'\x00'))
+      self.linesizes[0] = self.width
+      self.linesizes[1] = cw
+      self.linesizes[2] = cw
+    } else if self.format == AV_PIX_FMT_YUV444P {
+      self.planes[0] = Some(Bytes::make(w * h, b'\x00'))
+      self.planes[1] = Some(Bytes::make(w * h, b'\x00'))
+      self.planes[2] = Some(Bytes::make(w * h, b'\x00'))
+      self.linesizes[0] = self.width
+      self.linesizes[1] = self.width
+      self.linesizes[2] = self.width
+    } else if self.format == PIX_FMT_NV12 || self.format == AV_PIX_FMT_NV21 {
       let ch = (h + 1) / 2
       self.planes[0] = Some(Bytes::make(w * h, b'\x00'))
       self.planes[1] = Some(Bytes::make(w * ch, b'\x00'))
       self.linesizes[0] = self.width
       self.linesizes[1] = self.width
-    } else if self.format == PIX_FMT_RGB24 {
+    } else if self.format == PIX_FMT_RGB24 || self.format == AV_PIX_FMT_BGR24 {
       self.planes[0] = Some(Bytes::make(w * 3 * h, b'\x00'))
       self.linesizes[0] = self.width * 3
+    } else if self.format == AV_PIX_FMT_RGBA ||
+      self.format == AV_PIX_FMT_BGRA ||
+      self.format == AV_PIX_FMT_ARGB ||
+      self.format == AV_PIX_FMT_ABGR {
+      self.planes[0] = Some(Bytes::make(w * 4 * h, b'\x00'))
+      self.linesizes[0] = self.width * 4
+    } else if self.format == PIX_FMT_GRAY8 {
+      self.planes[0] = Some(Bytes::make(w * h, b'\x00'))
+      self.linesizes[0] = self.width
     } else {
       self.planes[0] = Some(Bytes::make(w * h, b'\x00'))
       self.linesizes[0] = self.width
     }
     self.writable = true
   } else if self.nb_samples > 0 && self.format != PIX_FMT_NONE {
-    let n = self.nb_samples.to_int() * 4
-    self.planes[0] = Some(Bytes::make(n, b'\x00'))
-    self.linesizes[0] = n
+    let ch = if self.channels > 0 { self.channels } else { 1 }
+    let bps = SampleFormat::from_int(self.format).bytes_per_sample()
+    let per = if bps > 0 { bps } else { 4 }
+    let fmt = SampleFormat::from_int(self.format)
+    if fmt.is_planar() {
+      for c in 0..<ch.to_int() {
+        let n = self.nb_samples.to_int() * per.to_int()
+        self.planes[c] = Some(Bytes::make(n, b'\x00'))
+        self.linesizes[c] = self.nb_samples * per
+      }
+    } else {
+      let n = self.nb_samples.to_int() * per.to_int() * ch.to_int()
+      self.planes[0] = Some(Bytes::make(n, b'\x00'))
+      self.linesizes[0] = self.nb_samples * per * ch
+    }
     self.writable = true
   } else {
     @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
@@ -193,6 +270,18 @@ pub fn Frame::ref_from(
   self.sample_rate = src.sample_rate
   self.planes = src.planes.copy()
   self.linesizes = src.linesizes.copy()
+  self.pts = src.pts
+  self.pkt_dts = src.pkt_dts
+  self.duration = src.duration
+  self.time_base = src.time_base
+  self.key_frame = src.key_frame
+  self.pict_type = src.pict_type
+  self.color_range = src.color_range
+  self.color_primaries = src.color_primaries
+  self.color_trc = src.color_trc
+  self.colorspace = src.colorspace
+  self.channels = src.channels
+  self.ch_layout_mask = src.ch_layout_mask
   self.writable = false
   src.writable = false
 }
@@ -420,5 +509,527 @@ pub fn Dictionary::count(self : Dictionary) -> Int32 {
     0
   } else {
     self.entries.length()
+  }
+}
+
+///|
+pub fn Dictionary::remove(
+  self : Dictionary,
+  key : String,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  if key.contains("\u{0}") {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  if !self.closed {
+    self.entries.remove(key)
+  }
+}
+
+///|
+pub fn Dictionary::entries(self : Dictionary) -> Array[(String, String)] {
+  if self.closed {
+    []
+  } else {
+    self.entries.to_array()
+  }
+}
+
+///|
+pub fn Frame::pts(self : Frame) -> Int64 {
+  if self.closed {
+    0L
+  } else {
+    self.pts
+  }
+}
+
+///|
+pub fn Frame::set_pts(self : Frame, v : Int64) -> Unit {
+  if !self.closed {
+    self.pts = v
+  }
+}
+
+///|
+pub fn Frame::pkt_dts(self : Frame) -> Int64 {
+  if self.closed {
+    0L
+  } else {
+    self.pkt_dts
+  }
+}
+
+///|
+pub fn Frame::set_pkt_dts(self : Frame, v : Int64) -> Unit {
+  if !self.closed {
+    self.pkt_dts = v
+  }
+}
+
+///|
+pub fn Frame::duration(self : Frame) -> Int64 {
+  if self.closed {
+    0L
+  } else {
+    self.duration
+  }
+}
+
+///|
+pub fn Frame::set_duration(self : Frame, v : Int64) -> Unit {
+  if !self.closed {
+    self.duration = v
+  }
+}
+
+///|
+pub fn Frame::time_base(self : Frame) -> Rational {
+  if self.closed {
+    Rational::new(0L, 0L)
+  } else {
+    self.time_base
+  }
+}
+
+///|
+pub fn Frame::set_time_base(self : Frame, tb : Rational) -> Unit {
+  if !self.closed {
+    self.time_base = tb
+  }
+}
+
+///|
+pub fn Frame::key_frame(self : Frame) -> Bool {
+  if self.closed {
+    false
+  } else {
+    self.key_frame
+  }
+}
+
+///|
+pub fn Frame::set_key_frame(self : Frame, v : Bool) -> Unit {
+  if !self.closed {
+    self.key_frame = v
+  }
+}
+
+///|
+pub fn Frame::pict_type(self : Frame) -> Int32 {
+  if self.closed {
+    0
+  } else {
+    self.pict_type
+  }
+}
+
+///|
+pub fn Frame::set_pict_type(self : Frame, v : Int32) -> Unit {
+  if !self.closed {
+    self.pict_type = v
+  }
+}
+
+///|
+pub fn Frame::color_range(self : Frame) -> Int32 {
+  if self.closed {
+    0
+  } else {
+    self.color_range
+  }
+}
+
+///|
+pub fn Frame::set_color_range(self : Frame, v : Int32) -> Unit {
+  if !self.closed {
+    self.color_range = v
+  }
+}
+
+///|
+pub fn Frame::color_primaries(self : Frame) -> Int32 {
+  if self.closed {
+    0
+  } else {
+    self.color_primaries
+  }
+}
+
+///|
+pub fn Frame::set_color_primaries(self : Frame, v : Int32) -> Unit {
+  if !self.closed {
+    self.color_primaries = v
+  }
+}
+
+///|
+pub fn Frame::color_trc(self : Frame) -> Int32 {
+  if self.closed {
+    0
+  } else {
+    self.color_trc
+  }
+}
+
+///|
+pub fn Frame::set_color_trc(self : Frame, v : Int32) -> Unit {
+  if !self.closed {
+    self.color_trc = v
+  }
+}
+
+///|
+pub fn Frame::colorspace(self : Frame) -> Int32 {
+  if self.closed {
+    0
+  } else {
+    self.colorspace
+  }
+}
+
+///|
+pub fn Frame::set_colorspace(self : Frame, v : Int32) -> Unit {
+  if !self.closed {
+    self.colorspace = v
+  }
+}
+
+///|
+pub fn Frame::channels(self : Frame) -> Int32 {
+  if self.closed {
+    0
+  } else {
+    self.channels
+  }
+}
+
+///|
+pub fn Frame::set_channels(self : Frame, v : Int32) -> Unit {
+  if !self.closed {
+    self.channels = v
+    self.ch_layout_mask = ChannelLayout::default_for(v).to_mask()
+  }
+}
+
+///|
+pub fn Frame::ch_layout_describe(self : Frame) -> String {
+  if self.closed {
+    ""
+  } else {
+    ChannelLayout::from_mask(self.ch_layout_mask).describe()
+  }
+}
+
+///|
+fn copy_plane_array(src : Array[Bytes?]) -> Array[Bytes?] {
+  let next : Array[Bytes?] = Array::make(8, None)
+  for i in 0..<8 {
+    match src[i] {
+      Some(b) => next[i] = Some(Bytes::from_iter(b.iter()))
+      None => next[i] = None
+    }
+  }
+  next
+}
+
+///|
+pub fn Frame::clone(self : Frame) -> Frame raise @FfmpegRuntime.FFmpegError {
+  if self.closed {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  {
+    closed: false,
+    width: self.width,
+    height: self.height,
+    format: self.format,
+    nb_samples: self.nb_samples,
+    sample_rate: self.sample_rate,
+    writable: true,
+    planes: copy_plane_array(self.planes),
+    linesizes: self.linesizes.copy(),
+    pts: self.pts,
+    pkt_dts: self.pkt_dts,
+    duration: self.duration,
+    time_base: self.time_base,
+    key_frame: self.key_frame,
+    pict_type: self.pict_type,
+    color_range: self.color_range,
+    color_primaries: self.color_primaries,
+    color_trc: self.color_trc,
+    colorspace: self.colorspace,
+    channels: self.channels,
+    ch_layout_mask: self.ch_layout_mask,
+  }
+}
+
+///|
+pub fn Frame::copy_props(
+  self : Frame,
+  src : Frame,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  if self.closed || src.closed {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  self.pts = src.pts
+  self.pkt_dts = src.pkt_dts
+  self.duration = src.duration
+  self.time_base = src.time_base
+  self.key_frame = src.key_frame
+  self.pict_type = src.pict_type
+  self.color_range = src.color_range
+  self.color_primaries = src.color_primaries
+  self.color_trc = src.color_trc
+  self.colorspace = src.colorspace
+  self.sample_rate = src.sample_rate
+}
+
+///|
+priv struct LogState {
+  mut level : Int32
+}
+
+///|
+let js_log_state : LogState = { level: AV_LOG_INFO, }
+
+///|
+fn log_get_level() -> Int32 {
+  js_log_state.level
+}
+
+///|
+fn log_set_level(level : Int32) -> Unit {
+  js_log_state.level = level
+}
+
+///|
+/// In-memory audio FIFO matching native `AVAudioFifo` (sample-based ring).
+pub struct AudioFifo {
+  priv mut closed : Bool
+  priv sample_fmt : Int32
+  priv channels : Int32
+  priv mut capacity : Int32
+  priv mut stored : Int32
+  priv mut planes : Array[Bytes]
+}
+
+///|
+fn fifo_plane_count(fmt : Int32, channels : Int32) -> Int32 {
+  if SampleFormat::from_int(fmt).is_planar() {
+    channels
+  } else {
+    1
+  }
+}
+
+///|
+fn fifo_bps(fmt : Int32) -> Int32 {
+  let n = SampleFormat::from_int(fmt).bytes_per_sample()
+  if n > 0 {
+    n
+  } else {
+    0
+  }
+}
+
+///|
+fn fifo_empty_planes(n : Int32) -> Array[Bytes] {
+  let out : Array[Bytes] = []
+  for i in 0..<n.to_int() {
+    ignore(i)
+    out.push(Bytes::make(0, b'\x00'))
+  }
+  out
+}
+
+///|
+fn bytes_concat(a : Bytes, b : Bytes) -> Bytes {
+  Bytes::makei(a.length() + b.length(), fn(i) {
+    if i < a.length() {
+      a[i]
+    } else {
+      b[i - a.length()]
+    }
+  })
+}
+
+///|
+fn bytes_slice(src : Bytes, start : Int32, len : Int32) -> Bytes {
+  Bytes::makei(len, fn(i) { src[start + i] })
+}
+
+///|
+pub fn AudioFifo::new(
+  sample_fmt : Int32,
+  channels : Int32,
+  nb_samples : Int32,
+) -> AudioFifo raise @FfmpegRuntime.FFmpegError {
+  if channels <= 0 || nb_samples < 0 || fifo_bps(sample_fmt) == 0 {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  {
+    closed: false,
+    sample_fmt,
+    channels,
+    capacity: nb_samples,
+    stored: 0,
+    planes: fifo_empty_planes(fifo_plane_count(sample_fmt, channels)),
+  }
+}
+
+///|
+pub fn AudioFifo::close(self : AudioFifo) -> Unit {
+  if !self.closed {
+    self.stored = 0
+    self.capacity = 0
+    self.planes = []
+    self.closed = true
+  }
+}
+
+///|
+pub fn AudioFifo::size(self : AudioFifo) -> Int32 {
+  if self.closed {
+    0
+  } else {
+    self.stored
+  }
+}
+
+///|
+pub fn AudioFifo::space(self : AudioFifo) -> Int32 {
+  if self.closed {
+    0
+  } else {
+    self.capacity - self.stored
+  }
+}
+
+///|
+pub fn AudioFifo::realloc(
+  self : AudioFifo,
+  nb_samples : Int32,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  if self.closed || nb_samples < self.stored {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  self.capacity = nb_samples
+}
+
+///|
+fn fifo_grow(self : AudioFifo, needed : Int32) -> Unit {
+  if needed > self.capacity {
+    self.capacity = needed
+  }
+}
+
+///|
+pub fn AudioFifo::write_bytes(
+  self : AudioFifo,
+  data : Bytes,
+  nb_samples : Int32,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  if self.closed || nb_samples < 0 {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  if nb_samples == 0 {
+    return
+  }
+  let need = sample_buffer_size(self.sample_fmt, self.channels, nb_samples)
+  if data.length() < need.to_int() {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  fifo_grow(self, self.stored + nb_samples)
+  let planar = SampleFormat::from_int(self.sample_fmt).is_planar()
+  if planar {
+    let plane_n = (nb_samples * fifo_bps(self.sample_fmt)).to_int()
+    for c in 0..<self.channels.to_int() {
+      let start = c * plane_n
+      let chunk = bytes_slice(data, start, plane_n)
+      self.planes[c] = bytes_concat(self.planes[c], chunk)
+    }
+  } else {
+    let n = need.to_int()
+    self.planes[0] = bytes_concat(self.planes[0], bytes_slice(data, 0, n))
+  }
+  self.stored = self.stored + nb_samples
+}
+
+///|
+fn fifo_take(
+  self : AudioFifo,
+  nb_samples : Int32,
+  consume : Bool,
+) -> Bytes raise @FfmpegRuntime.FFmpegError {
+  if self.closed || nb_samples < 0 {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  let n = if nb_samples > self.stored { self.stored } else { nb_samples }
+  if n == 0 {
+    return Bytes::make(0, b'\x00')
+  }
+  let planar = SampleFormat::from_int(self.sample_fmt).is_planar()
+  let bps = fifo_bps(self.sample_fmt)
+  if planar {
+    let plane_n = (n * bps).to_int()
+    let total = plane_n * self.channels.to_int()
+    let out = Bytes::makei(total, fn(i) {
+      let c = i / plane_n
+      let off = i % plane_n
+      self.planes[c][off]
+    })
+    if consume {
+      for c in 0..<self.channels.to_int() {
+        let rest = self.planes[c].length() - plane_n
+        self.planes[c] = bytes_slice(self.planes[c], plane_n, rest)
+      }
+      self.stored = self.stored - n
+    }
+    out
+  } else {
+    let nbytes = (n * bps * self.channels).to_int()
+    let out = bytes_slice(self.planes[0], 0, nbytes)
+    if consume {
+      let rest = self.planes[0].length() - nbytes
+      self.planes[0] = bytes_slice(self.planes[0], nbytes, rest)
+      self.stored = self.stored - n
+    }
+    out
+  }
+}
+
+///|
+pub fn AudioFifo::read_bytes(
+  self : AudioFifo,
+  nb_samples : Int32,
+) -> Bytes raise @FfmpegRuntime.FFmpegError {
+  fifo_take(self, nb_samples, true)
+}
+
+///|
+pub fn AudioFifo::peek_bytes(
+  self : AudioFifo,
+  nb_samples : Int32,
+) -> Bytes raise @FfmpegRuntime.FFmpegError {
+  fifo_take(self, nb_samples, false)
+}
+
+///|
+pub fn AudioFifo::drain(
+  self : AudioFifo,
+  nb_samples : Int32,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  if self.closed || nb_samples < 0 || nb_samples > self.stored {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  let _ = fifo_take(self, nb_samples, true)
+}
+
+///|
+pub fn AudioFifo::reset(self : AudioFifo) -> Unit {
+  if !self.closed {
+    self.stored = 0
+    self.planes = fifo_empty_planes(
+      fifo_plane_count(self.sample_fmt, self.channels),
+    )
   }
 }
