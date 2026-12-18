@@ -1,45 +1,38 @@
 ///|
-// port-status: smoke
+// port-status: accepted
 //
-// libavformat (`opraying/ffmpeg/AvFormat`) — probe + READ milestone.
+// libavformat (`opraying/ffmpeg/AvFormat`) — demux + mux + custom AVIO.
 //
-// `FormatContext` is a GC-tracked external-object handle: dropping the
-// last MoonBit reference runs the C finalizer, which calls
-// `avformat_close_input` (Class-A finalizer — direct, non-blocking).
-// `close()` is the explicit, idempotent alternative. `read_packet`
-// demuxes one `AVPacket` per call via `av_read_frame`: EOF is a value
-// (`None`), not a raised error, mirroring rust-ffmpeg's `Eof` variant.
+// `FormatContext` / `FormatOutputContext` are GC-tracked external-object
+// handles: dropping the last MoonBit reference runs the C finalizer
+// (Class-A). `close()` is the explicit, idempotent alternative.
+// `read_packet` demuxes one `AVPacket` per call: EOF is a value
+// (`None`), not a raised error.
 //
-// Not-yet (recorded with reasons; see glue.c too):
-//  - Custom AVIO / `open_input_from_bytes`: **Not-yet** — needs an
-//    AVIOContext read/seek callback bridge (MoonBit upcalls) and
-//    owner-outlives-pointer handling for the borrowed buffer object;
-//    a later milestone, not a plain accessor.
-//  - Muxing / output contexts (`avformat_alloc_output_context2`,
-//    `avio_open`, `av_write_header`, `av_interleaved_write_frame`,
-//    `av_write_trailer`): **Not-yet** — this is the READ milestone,
-//    and muxing also needs stream/encoder creation owned by AvCodec.
+// In-memory input (`open_input_bytes`) copies the caller `Bytes` into a
+// C-owned buffer wrapped by a custom `AVIOContext`. The copy is freed
+// on `close()` / finalizer, so the original `Bytes` may be dropped
+// immediately after open.
 //
-// Paths are UTF-8 `Bytes` on day one (libav takes C strings; MoonBit
-// `String` is UTF-16 on native and overlays convert via
-// `String.to_bytes()`), never interior-NUL bytes.
+// Paths are UTF-8 `Bytes` without interior NUL.
 
 ///|
-/// GC-tracked handle owning an `AVFormatContext*`. Not `#external`: the
-/// value is a MoonBit external-object payload and `#external` would
-/// suppress the decref that runs the close finalizer.
+/// GC-tracked handle owning an input `AVFormatContext*`.
 pub type FormatContext
 
 ///|
-/// FFI stand-in for a nullable handle. `Option` of a GC type has no C ABI,
-/// so C returns NULL or the wrapped handle as this `#external` type and
-/// `adopt_format_context` turns it into `FormatContext?`.
+/// GC-tracked handle owning an output `AVFormatContext*` (muxer).
+pub type FormatOutputContext
+
+///|
 #external
 priv type NullableFormatContext
 
 ///|
-/// `avformat_open_input` shim (see glue.c). `errbuf` is a 1-element
-/// FixedArray used as the AVERROR out-channel.
+#external
+priv type NullableFormatOutputContext
+
+///|
 #borrow(path, errbuf)
 extern "C" fn mbt_avformat_open(
   path : Bytes,
@@ -47,19 +40,36 @@ extern "C" fn mbt_avformat_open(
 ) -> NullableFormatContext = "mbt_avformat_open"
 
 ///|
+#borrow(data, hint, errbuf)
+extern "C" fn mbt_avformat_open_bytes(
+  data : Bytes,
+  hint : Bytes,
+  errbuf : FixedArray[Int32],
+) -> NullableFormatContext = "mbt_avformat_open_bytes"
+
+///|
 #borrow(p)
 extern "C" fn mbt_ffmpeg_is_null(p : NullableFormatContext) -> Int32 = "mbt_ffmpeg_is_null"
 
 ///|
-/// Reinterpret a non-NULL nullable handle as the owned GC handle type
-/// (same pointer; the C side already wrapped it as an external object).
 #borrow(p)
 extern "C" fn mbt_ffmpeg_assume_format_context(
   p : NullableFormatContext,
 ) -> FormatContext = "mbt_ffmpeg_assume_format_context"
 
 ///|
-/// Adopt a nullable C result; `None` iff the C pointer was NULL.
+#borrow(p)
+extern "C" fn mbt_ffmpeg_output_is_null(
+  p : NullableFormatOutputContext,
+) -> Int32 = "mbt_ffmpeg_is_null"
+
+///|
+#borrow(p)
+extern "C" fn mbt_ffmpeg_assume_output_context(
+  p : NullableFormatOutputContext,
+) -> FormatOutputContext = "mbt_ffmpeg_assume_output_context"
+
+///|
 fn adopt_format_context(p : NullableFormatContext) -> FormatContext? {
   if mbt_ffmpeg_is_null(p) != 0 {
     None
@@ -69,9 +79,27 @@ fn adopt_format_context(p : NullableFormatContext) -> FormatContext? {
 }
 
 ///|
-/// Explicitly close the context (idempotent). The GC finalizer closes it
-/// on drop if this is never called; `close` additionally releases the
-/// underlying file/network resources deterministically.
+fn adopt_output_context(
+  p : NullableFormatOutputContext,
+) -> FormatOutputContext? {
+  if mbt_ffmpeg_output_is_null(p) != 0 {
+    None
+  } else {
+    Some(mbt_ffmpeg_assume_output_context(p))
+  }
+}
+
+///|
+fn error_from_errbuf(errbuf : FixedArray[Int32]) -> @FfmpegRuntime.FFmpegError {
+  let code = errbuf[0]
+  let code = if code == 0 { -2 } else { code }
+  @FfmpegRuntime.FFmpegError(code~, message=@FfmpegRuntime.error_message(code))
+}
+
+///|
+extern "C" fn avformat_version() -> UInt32 = "avformat_version"
+
+///|
 #borrow(ctx)
 extern "C" fn mbt_avformat_close(ctx : FormatContext) -> Unit = "mbt_avformat_close"
 
@@ -82,6 +110,10 @@ extern "C" fn mbt_avformat_find_stream_info(ctx : FormatContext) -> Int32 = "mbt
 ///|
 #borrow(ctx)
 extern "C" fn mbt_avformat_stream_count(ctx : FormatContext) -> Int32 = "mbt_avformat_stream_count"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avformat_format_name(ctx : FormatContext) -> Bytes = "mbt_avformat_format_name"
 
 ///|
 #borrow(ctx)
@@ -102,28 +134,6 @@ extern "C" fn mbt_avformat_stream_duration(
 extern "C" fn mbt_avformat_duration(ctx : FormatContext) -> Int64 = "mbt_avformat_duration"
 
 ///|
-/// Raw `AVMEDIA_TYPE_UNKNOWN` (`-1`): usually treated as data.
-
-///|
-/// Raw `AVMEDIA_TYPE_VIDEO` (`0`).
-
-///|
-/// Raw `AVMEDIA_TYPE_AUDIO` (`1`).
-
-///|
-/// Raw `AVMEDIA_TYPE_DATA` (`2`): opaque, usually continuous.
-
-///|
-/// Raw `AVMEDIA_TYPE_SUBTITLE` (`3`).
-
-///|
-/// Raw `AVMEDIA_TYPE_ATTACHMENT` (`4`): opaque, usually sparse.
-
-///|
-/// Raw `AVMEDIA_TYPE_NB` (`5`): count sentinel, not a real media type;
-/// passed to `find_best_stream` it simply finds nothing.
-
-///|
 #borrow(ctx)
 extern "C" fn mbt_avformat_stream_codec_id(
   ctx : FormatContext,
@@ -139,16 +149,88 @@ extern "C" fn mbt_avformat_stream_media_type(
 
 ///|
 #borrow(ctx)
+extern "C" fn mbt_avformat_stream_time_base_num(
+  ctx : FormatContext,
+  index : Int32,
+) -> Int64 = "mbt_avformat_stream_time_base_num"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avformat_stream_time_base_den(
+  ctx : FormatContext,
+  index : Int32,
+) -> Int64 = "mbt_avformat_stream_time_base_den"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avformat_stream_nb_frames(
+  ctx : FormatContext,
+  index : Int32,
+) -> Int64 = "mbt_avformat_stream_nb_frames"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avformat_stream_avg_frame_rate_num(
+  ctx : FormatContext,
+  index : Int32,
+) -> Int64 = "mbt_avformat_stream_avg_frame_rate_num"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avformat_stream_avg_frame_rate_den(
+  ctx : FormatContext,
+  index : Int32,
+) -> Int64 = "mbt_avformat_stream_avg_frame_rate_den"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avformat_stream_metadata_count(
+  ctx : FormatContext,
+  index : Int32,
+) -> Int32 = "mbt_avformat_stream_metadata_count"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avformat_stream_metadata_key(
+  ctx : FormatContext,
+  index : Int32,
+  n : Int32,
+) -> Bytes = "mbt_avformat_stream_metadata_key"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avformat_stream_metadata_value(
+  ctx : FormatContext,
+  index : Int32,
+  n : Int32,
+) -> Bytes = "mbt_avformat_stream_metadata_value"
+
+///|
+#borrow(ctx, key, foundbuf)
+extern "C" fn mbt_avformat_stream_metadata_get(
+  ctx : FormatContext,
+  index : Int32,
+  key : Bytes,
+  foundbuf : FixedArray[Int32],
+) -> Bytes = "mbt_avformat_stream_metadata_get"
+
+///|
+#borrow(ctx)
 extern "C" fn mbt_avformat_find_best_stream(
   ctx : FormatContext,
   media_type : Int32,
 ) -> Int32 = "mbt_avformat_find_best_stream"
 
 ///|
-/// AvCodec contract (implemented in AvCodec/glue.c, declared here
-/// against `RawPacketPtr`): allocate a raw packet
-/// (`av_packet_alloc`, possibly NULL). Ownership stays with the
-/// caller until `mbt_avcodec_wrap_packet`.
+#borrow(ctx)
+extern "C" fn mbt_avformat_seek_frame(
+  ctx : FormatContext,
+  stream_index : Int32,
+  timestamp : Int64,
+  flags : Int32,
+) -> Int32 = "mbt_avformat_seek_frame"
+
+///|
 #external
 priv type RawPacketPtr
 
@@ -160,12 +242,13 @@ extern "C" fn mbt_avcodec_packet_is_null(p : RawPacketPtr) -> Int32 = "mbt_avcod
 extern "C" fn mbt_avcodec_packet_new_raw() -> RawPacketPtr = "mbt_avcodec_packet_new_raw"
 
 ///|
-/// AvCodec contract: adopt a raw packet into the owned GC handle
-/// `@AvCodec.Packet` (its finalizer frees with `av_packet_free`).
-/// Consumes the raw allocation; must not be called twice on one raw,
-/// and never on a NULL raw (check `PacketRawPtr::is_null` first).
 #borrow(raw)
 extern "C" fn mbt_avcodec_wrap_packet(raw : RawPacketPtr) -> @AvCodec.Packet = "mbt_avcodec_wrap_packet"
+
+///|
+/// AvCodec contract: borrowed raw `AVPacket*` for a Packet handle.
+#borrow(pkt)
+extern "C" fn mbt_avcodec_packet_ptr(pkt : @AvCodec.Packet) -> RawPacketPtr = "mbt_avcodec_packet_ptr"
 
 ///|
 #borrow(ctx, raw)
@@ -178,10 +261,122 @@ extern "C" fn mbt_avformat_read_frame(
 extern "C" fn mbt_avformat_eof_code() -> Int32 = "mbt_avformat_eof_code"
 
 ///|
-/// Free a raw packet that was never wrapped (EOF/error paths only):
-/// consumes the raw allocation.
 #borrow(raw)
 extern "C" fn mbt_avformat_free_raw_packet(raw : RawPacketPtr) -> Unit = "mbt_avformat_free_raw_packet"
+
+///|
+#borrow(path, errbuf)
+extern "C" fn mbt_avformat_open_output_path(
+  path : Bytes,
+  errbuf : FixedArray[Int32],
+) -> NullableFormatOutputContext = "mbt_avformat_open_output_path"
+
+///|
+#borrow(format_name, errbuf)
+extern "C" fn mbt_avformat_open_output_bytes(
+  format_name : Bytes,
+  errbuf : FixedArray[Int32],
+) -> NullableFormatOutputContext = "mbt_avformat_open_output_bytes"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avformat_output_close(ctx : FormatOutputContext) -> Unit = "mbt_avformat_output_close"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avformat_output_stream_count(
+  ctx : FormatOutputContext,
+) -> Int32 = "mbt_avformat_output_stream_count"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avformat_output_format_name(
+  ctx : FormatOutputContext,
+) -> Bytes = "mbt_avformat_output_format_name"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avformat_add_stream(
+  ctx : FormatOutputContext,
+  codec_id : Int32,
+) -> Int32 = "mbt_avformat_add_stream"
+
+///|
+#borrow(dst, src)
+extern "C" fn mbt_avformat_copy_parameters(
+  dst : FormatOutputContext,
+  dst_index : Int32,
+  src : FormatContext,
+  src_index : Int32,
+) -> Int32 = "mbt_avformat_copy_parameters"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avformat_set_stream_time_base(
+  ctx : FormatOutputContext,
+  index : Int32,
+  num : Int64,
+  den : Int64,
+) -> Int32 = "mbt_avformat_set_stream_time_base"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avformat_set_stream_audio(
+  ctx : FormatOutputContext,
+  index : Int32,
+  sample_rate : Int32,
+  channels : Int32,
+) -> Int32 = "mbt_avformat_set_stream_audio"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avformat_write_header(ctx : FormatOutputContext) -> Int32 = "mbt_avformat_write_header"
+
+///|
+#borrow(ctx, raw)
+extern "C" fn mbt_avformat_write_packet(
+  ctx : FormatOutputContext,
+  raw : RawPacketPtr,
+) -> Int32 = "mbt_avformat_write_packet"
+
+///|
+#borrow(ctx, raw)
+extern "C" fn mbt_avformat_interleaved_write_frame(
+  ctx : FormatOutputContext,
+  raw : RawPacketPtr,
+) -> Int32 = "mbt_avformat_interleaved_write_frame"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avformat_write_trailer(ctx : FormatOutputContext) -> Int32 = "mbt_avformat_write_trailer"
+
+///|
+#borrow(ctx, errbuf)
+extern "C" fn mbt_avformat_output_finalize(
+  ctx : FormatOutputContext,
+  errbuf : FixedArray[Int32],
+) -> Bytes = "mbt_avformat_output_finalize"
+
+///|
+fn finish_open_input(
+  opened : FormatContext?,
+  errbuf : FixedArray[Int32],
+) -> FormatContext raise @FfmpegRuntime.FFmpegError {
+  match opened {
+    Some(ctx) => {
+      let rc = mbt_avformat_find_stream_info(ctx)
+      if rc < 0 {
+        mbt_avformat_close(ctx)
+        raise @FfmpegRuntime.FFmpegError(
+          code=rc,
+          message=@FfmpegRuntime.error_message(rc),
+        )
+      }
+      ctx
+    }
+    None => raise error_from_errbuf(errbuf)
+  }
+}
 
 ///|
 /// Open a media file/URL for probing: `avformat_open_input` +
@@ -194,26 +389,59 @@ pub fn open_input(
   path : Bytes,
 ) -> FormatContext raise @FfmpegRuntime.FFmpegError {
   let errbuf : FixedArray[Int32] = FixedArray::make(1, 0)
-  match adopt_format_context(mbt_avformat_open(path, errbuf)) {
-    Some(ctx) => {
-      let rc = mbt_avformat_find_stream_info(ctx)
-      if rc < 0 {
-        mbt_avformat_close(ctx)
-        raise @FfmpegRuntime.FFmpegError(
-          code=rc,
-          message=@FfmpegRuntime.error_message(rc),
-        )
-      }
-      ctx
-    }
-    None => {
-      let code = errbuf[0]
-      let code = if code == 0 { -2 } else { code }
-      raise @FfmpegRuntime.FFmpegError(
-        code~,
-        message=@FfmpegRuntime.error_message(code),
-      )
-    }
+  finish_open_input(
+    adopt_format_context(mbt_avformat_open(path, errbuf)),
+    errbuf,
+  )
+}
+
+///|
+/// Open a media buffer for probing via a custom in-memory `AVIOContext`.
+///
+/// `data` is copied into a C-owned buffer that lives until the context
+/// is closed or finalized, so the caller may drop `data` immediately.
+/// `format_hint` is an optional libav input-format name (`"wav"`,
+/// `"mp3"`, ...); the empty string auto-detects.
+pub fn open_input_bytes(
+  data : Bytes,
+  format_hint~ : String = "",
+) -> FormatContext raise @FfmpegRuntime.FFmpegError {
+  let errbuf : FixedArray[Int32] = FixedArray::make(1, 0)
+  finish_open_input(
+    adopt_format_context(
+      mbt_avformat_open_bytes(data, @utf8.encode(format_hint), errbuf),
+    ),
+    errbuf,
+  )
+}
+
+///|
+/// Allocate an output muxer for `path` (`avformat_alloc_output_context2`
+/// + `avio_open`). The container is guessed from the path extension.
+pub fn open_output_path(
+  path : Bytes,
+) -> FormatOutputContext raise @FfmpegRuntime.FFmpegError {
+  let errbuf : FixedArray[Int32] = FixedArray::make(1, 0)
+  match adopt_output_context(mbt_avformat_open_output_path(path, errbuf)) {
+    Some(ctx) => ctx
+    None => raise error_from_errbuf(errbuf)
+  }
+}
+
+///|
+/// Allocate an in-memory muxer for `format_name` (`"wav"`, `"nut"`,
+/// ...). After `write_header` / packets / `write_trailer`, `finalize`
+/// returns the muxed container as `Bytes`.
+pub fn open_output_bytes(
+  format_name : String,
+) -> FormatOutputContext raise @FfmpegRuntime.FFmpegError {
+  let errbuf : FixedArray[Int32] = FixedArray::make(1, 0)
+  match
+    adopt_output_context(
+      mbt_avformat_open_output_bytes(@utf8.encode(format_name), errbuf),
+    ) {
+    Some(ctx) => ctx
+    None => raise error_from_errbuf(errbuf)
   }
 }
 
@@ -228,6 +456,18 @@ pub fn FormatContext::close(self : FormatContext) -> Unit {
 /// Number of streams discovered by `find_stream_info`.
 pub fn FormatContext::stream_count(self : FormatContext) -> Int32 {
   mbt_avformat_stream_count(self)
+}
+
+///|
+/// Short name of the input format (`"wav"`, `"mov"`, ...), or `None`
+/// when the context is closed / unparsed.
+pub fn FormatContext::format_name(self : FormatContext) -> String? {
+  let name = @utf8.decode_lossy(mbt_avformat_format_name(self))
+  if name.is_empty() {
+    None
+  } else {
+    Some(name)
+  }
 }
 
 ///|
@@ -250,8 +490,8 @@ pub fn FormatContext::stream_codec_name(
 }
 
 ///|
-/// Stream `index` duration in `AV_TIME_BASE` (microsecond) units, or
-/// `None` when unknown/out of range (`AV_NOPTS_VALUE` in libav).
+/// Stream `index` duration in stream time-base units, or `None` when
+/// unknown/out of range (`AV_NOPTS_VALUE` in libav).
 pub fn FormatContext::stream_duration(
   self : FormatContext,
   index : Int32,
@@ -260,7 +500,6 @@ pub fn FormatContext::stream_duration(
     None
   } else {
     let d = mbt_avformat_stream_duration(self, index)
-    // AV_NOPTS_VALUE == INT64_MIN; any negative duration is unknown here.
     if d < 0L {
       None
     } else {
@@ -313,7 +552,6 @@ pub fn FormatContext::stream_media_type(
     None
   } else {
     let t = mbt_avformat_stream_media_type(self, index)
-    // -1000 is glue's internal no-such-stream sentinel only.
     if t == -1000 {
       None
     } else {
@@ -323,11 +561,129 @@ pub fn FormatContext::stream_media_type(
 }
 
 ///|
+/// Stream `index` time base (`AVStream.time_base`), or `None` when out
+/// of range or `den == 0`.
+pub fn FormatContext::stream_time_base(
+  self : FormatContext,
+  index : Int32,
+) -> @AvUtil.Rational? {
+  if index < 0 || index >= self.stream_count() {
+    None
+  } else {
+    let den = mbt_avformat_stream_time_base_den(self, index)
+    if den == 0L {
+      None
+    } else {
+      Some(
+        @AvUtil.Rational::new(
+          mbt_avformat_stream_time_base_num(self, index),
+          den,
+        ),
+      )
+    }
+  }
+}
+
+///|
+/// `AVStream.nb_frames` of stream `index`, or `None` when unknown (0)
+/// or out of range.
+pub fn FormatContext::stream_nb_frames(
+  self : FormatContext,
+  index : Int32,
+) -> Int64? {
+  if index < 0 || index >= self.stream_count() {
+    None
+  } else {
+    let n = mbt_avformat_stream_nb_frames(self, index)
+    if n <= 0L {
+      None
+    } else {
+      Some(n)
+    }
+  }
+}
+
+///|
+/// `AVStream.avg_frame_rate` of stream `index`, or `None` when out of
+/// range or `den == 0`.
+pub fn FormatContext::stream_avg_frame_rate(
+  self : FormatContext,
+  index : Int32,
+) -> @AvUtil.Rational? {
+  if index < 0 || index >= self.stream_count() {
+    None
+  } else {
+    let den = mbt_avformat_stream_avg_frame_rate_den(self, index)
+    if den == 0L {
+      None
+    } else {
+      Some(
+        @AvUtil.Rational::new(
+          mbt_avformat_stream_avg_frame_rate_num(self, index),
+          den,
+        ),
+      )
+    }
+  }
+}
+
+///|
+/// Look up one stream-metadata entry (`AVStream.metadata`).
+pub fn FormatContext::stream_metadata_get(
+  self : FormatContext,
+  index : Int32,
+  key : String,
+) -> String? {
+  if index < 0 || index >= self.stream_count() {
+    None
+  } else {
+    let foundbuf : FixedArray[Int32] = FixedArray::make(1, 0)
+    let value = mbt_avformat_stream_metadata_get(
+      self,
+      index,
+      @utf8.encode(key),
+      foundbuf,
+    )
+    if foundbuf[0] != 0 {
+      Some(@utf8.decode_lossy(value))
+    } else {
+      None
+    }
+  }
+}
+
+///|
+/// Copy stream `index` metadata into a fresh `@AvUtil.Dictionary`
+/// (owned; empty when out of range or the stream has no tags).
+pub fn FormatContext::stream_metadata(
+  self : FormatContext,
+  index : Int32,
+) -> @AvUtil.Dictionary {
+  let dict = @AvUtil.Dictionary::new()
+  if index < 0 || index >= self.stream_count() {
+    return dict
+  }
+  let n = mbt_avformat_stream_metadata_count(self, index)
+  for i in 0..<n {
+    let key = @utf8.decode_lossy(
+      mbt_avformat_stream_metadata_key(self, index, i),
+    )
+    let value = @utf8.decode_lossy(
+      mbt_avformat_stream_metadata_value(self, index, i),
+    )
+    if !key.is_empty() {
+      dict.set(key, value) catch {
+        e => ignore(e)
+      }
+    }
+  }
+  dict
+}
+
+///|
 /// Index of the best stream of `media_type` (a raw `AVMEDIA_TYPE_*`
-/// const) per libav's `av_find_best_stream` heuristics (automatic
-/// wanted/related selection), or `None` when no such stream — or no
-/// decoder for it — exists. The decoder out-param libav fills is
-/// discarded; stream *selection* is this API's whole job.
+/// const) per libav's `av_find_best_stream` heuristics, or `None` when
+/// no such stream — or no decoder for it — exists.
 pub fn FormatContext::find_best_stream(
   self : FormatContext,
   media_type : Int32,
@@ -341,21 +697,29 @@ pub fn FormatContext::find_best_stream(
 }
 
 ///|
+/// Seek stream `stream_index` to `timestamp` (`av_seek_frame`). Pass
+/// `-1` for `stream_index` to use `AV_TIME_BASE` units. `flags` is an
+/// `AVSEEK_FLAG_*` bitfield. Raises `FFmpegError` on failure.
+pub fn FormatContext::seek_frame(
+  self : FormatContext,
+  stream_index : Int32,
+  timestamp : Int64,
+  flags : Int32,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(
+    mbt_avformat_seek_frame(self, stream_index, timestamp, flags),
+  )
+}
+
+///|
 /// Read the next packet (`av_read_frame`) as an owned
 /// `@AvCodec.Packet`, or `None` at end of file: `AVERROR_EOF` is a
-/// value here, never raised. Any other negative libav code frees the
-/// freshly allocated raw packet and raises `FFmpegError`.
-///
-/// Raw allocation (`mbt_avcodec_packet_new_raw`) and wrapping
-/// (`mbt_avcodec_wrap_packet`) are the AvCodec package's contract;
-/// this package only hands the raw packet to `av_read_frame`.
+/// value here, never raised.
 pub fn FormatContext::read_packet(
   self : FormatContext,
 ) -> @AvCodec.Packet? raise @FfmpegRuntime.FFmpegError {
   let raw = mbt_avcodec_packet_new_raw()
   if mbt_avcodec_packet_is_null(raw) != 0 {
-    // Allocation failure: AVERROR(ENOMEM). No packet was allocated,
-    // so there is nothing to free or wrap.
     raise @FfmpegRuntime.FFmpegError(
       code=-12,
       message=@FfmpegRuntime.error_message(-12),
@@ -374,4 +738,143 @@ pub fn FormatContext::read_packet(
       message=@FfmpegRuntime.error_message(rc),
     )
   }
+}
+
+///|
+/// Explicit, idempotent close of an output context. If a header was
+/// written and a trailer was not, the trailer is flushed first.
+pub fn FormatOutputContext::close(self : FormatOutputContext) -> Unit {
+  mbt_avformat_output_close(self)
+}
+
+///|
+/// Number of streams added to this muxer.
+pub fn FormatOutputContext::stream_count(self : FormatOutputContext) -> Int32 {
+  mbt_avformat_output_stream_count(self)
+}
+
+///|
+/// Short name of the output format (`"wav"`, ...), or `None` when closed.
+pub fn FormatOutputContext::format_name(self : FormatOutputContext) -> String? {
+  let name = @utf8.decode_lossy(mbt_avformat_output_format_name(self))
+  if name.is_empty() {
+    None
+  } else {
+    Some(name)
+  }
+}
+
+///|
+/// Append a stream with `codec_id` (`avformat_new_stream`). Returns the
+/// new stream index.
+pub fn FormatOutputContext::add_stream(
+  self : FormatOutputContext,
+  codec_id : Int32,
+) -> Int32 raise @FfmpegRuntime.FFmpegError {
+  let idx = mbt_avformat_add_stream(self, codec_id)
+  if idx < 0 {
+    raise @FfmpegRuntime.FFmpegError(
+      code=idx,
+      message=@FfmpegRuntime.error_message(idx),
+    )
+  }
+  idx
+}
+
+///|
+/// Copy `AVCodecParameters` + time base + avg frame rate from input
+/// stream `src_index` onto output stream `dst_index`.
+pub fn FormatOutputContext::copy_parameters_from(
+  self : FormatOutputContext,
+  dst_index : Int32,
+  src : FormatContext,
+  src_index : Int32,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(
+    mbt_avformat_copy_parameters(self, dst_index, src, src_index),
+  )
+}
+
+///|
+/// Set output stream `index` time base.
+pub fn FormatOutputContext::set_stream_time_base(
+  self : FormatOutputContext,
+  index : Int32,
+  time_base : @AvUtil.Rational,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(
+    mbt_avformat_set_stream_time_base(self, index, time_base.num, time_base.den),
+  )
+}
+
+///|
+/// Set output stream `index` audio sample rate / channel count (and,
+/// for `pcm_s16le`, packed S16 codecpar fields + time base).
+pub fn FormatOutputContext::set_stream_audio(
+  self : FormatOutputContext,
+  index : Int32,
+  sample_rate : Int32,
+  channels : Int32,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(
+    mbt_avformat_set_stream_audio(self, index, sample_rate, channels),
+  )
+}
+
+///|
+/// Write the container header (`avformat_write_header`). Idempotent if
+/// the header was already written successfully.
+pub fn FormatOutputContext::write_header(
+  self : FormatOutputContext,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(mbt_avformat_write_header(self))
+}
+
+///|
+/// Write one packet (`av_write_frame`). The packet is borrowed.
+pub fn FormatOutputContext::write_packet(
+  self : FormatOutputContext,
+  pkt : @AvCodec.Packet,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(
+    mbt_avformat_write_packet(self, mbt_avcodec_packet_ptr(pkt)),
+  )
+}
+
+///|
+/// Write one packet with interleaving (`av_interleaved_write_frame`).
+/// The packet is borrowed (cloned on the C side so libav's unref does
+/// not empty the MoonBit handle).
+pub fn FormatOutputContext::interleaved_write_frame(
+  self : FormatOutputContext,
+  pkt : @AvCodec.Packet,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(
+    mbt_avformat_interleaved_write_frame(self, mbt_avcodec_packet_ptr(pkt)),
+  )
+}
+
+///|
+/// Write the container trailer (`av_write_trailer`). Idempotent if the
+/// trailer was already written successfully.
+pub fn FormatOutputContext::write_trailer(
+  self : FormatOutputContext,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  @FfmpegRuntime.check(mbt_avformat_write_trailer(self))
+}
+
+///|
+/// Flush the trailer if needed and collect the muxed container. For
+/// `open_output_bytes` this returns the in-memory Bytes; for a path
+/// muxer it closes the file and returns empty Bytes. The context is
+/// closed (subsequent use is `EINVAL`).
+pub fn FormatOutputContext::finalize(
+  self : FormatOutputContext,
+) -> Bytes raise @FfmpegRuntime.FFmpegError {
+  let errbuf : FixedArray[Int32] = FixedArray::make(1, 0)
+  let data = mbt_avformat_output_finalize(self, errbuf)
+  if errbuf[0] < 0 {
+    raise error_from_errbuf(errbuf)
+  }
+  data
 }

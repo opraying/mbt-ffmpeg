@@ -3,6 +3,7 @@ package "opraying/ffmpeg/AvFormat"
 
 import {
   "opraying/ffmpeg/AvCodec",
+  "opraying/ffmpeg/AvUtil",
   "opraying/ffmpeg/FfmpegRuntime",
 }
 
@@ -21,7 +22,29 @@ pub const AVMEDIA_TYPE_UNKNOWN : Int32 = -1
 
 pub const AVMEDIA_TYPE_VIDEO : Int32 = 0
 
+pub const AVSEEK_FLAG_ANY : Int32 = 4
+
+pub const AVSEEK_FLAG_BACKWARD : Int32 = 1
+
+pub const AVSEEK_FLAG_BYTE : Int32 = 2
+
+pub const AVSEEK_FLAG_FRAME : Int32 = 8
+
+pub fn error_message(Int32) -> String
+
 pub fn open_input(Bytes) -> FormatContext raise @FfmpegRuntime.FFmpegError
+
+pub fn open_input_bytes(Bytes, format_hint? : String) -> FormatContext raise @FfmpegRuntime.FFmpegError
+
+pub fn open_output_bytes(String) -> FormatOutputContext raise @FfmpegRuntime.FFmpegError
+
+pub fn open_output_path(Bytes) -> FormatOutputContext raise @FfmpegRuntime.FFmpegError
+
+pub fn version_major() -> UInt32
+
+pub fn version_micro() -> UInt32
+
+pub fn version_minor() -> UInt32
 
 // Errors
 
@@ -30,12 +53,33 @@ pub type FormatContext
 pub fn FormatContext::close(Self) -> Unit
 pub fn FormatContext::duration(Self) -> Int64?
 pub fn FormatContext::find_best_stream(Self, Int32) -> Int32?
+pub fn FormatContext::format_name(Self) -> String?
 pub fn FormatContext::read_packet(Self) -> @AvCodec.Packet? raise @FfmpegRuntime.FFmpegError
+pub fn FormatContext::seek_frame(Self, Int32, Int64, Int32) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn FormatContext::stream_avg_frame_rate(Self, Int32) -> @AvUtil.Rational?
 pub fn FormatContext::stream_codec_id(Self, Int32) -> Int32?
 pub fn FormatContext::stream_codec_name(Self, Int32) -> String?
 pub fn FormatContext::stream_count(Self) -> Int32
 pub fn FormatContext::stream_duration(Self, Int32) -> Int64?
 pub fn FormatContext::stream_media_type(Self, Int32) -> Int32?
+pub fn FormatContext::stream_metadata(Self, Int32) -> @AvUtil.Dictionary
+pub fn FormatContext::stream_metadata_get(Self, Int32, String) -> String?
+pub fn FormatContext::stream_nb_frames(Self, Int32) -> Int64?
+pub fn FormatContext::stream_time_base(Self, Int32) -> @AvUtil.Rational?
+
+pub type FormatOutputContext
+pub fn FormatOutputContext::add_stream(Self, Int32) -> Int32 raise @FfmpegRuntime.FFmpegError
+pub fn FormatOutputContext::close(Self) -> Unit
+pub fn FormatOutputContext::copy_parameters_from(Self, Int32, FormatContext, Int32) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn FormatOutputContext::finalize(Self) -> Bytes raise @FfmpegRuntime.FFmpegError
+pub fn FormatOutputContext::format_name(Self) -> String?
+pub fn FormatOutputContext::interleaved_write_frame(Self, @AvCodec.Packet) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn FormatOutputContext::set_stream_audio(Self, Int32, Int32, Int32) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn FormatOutputContext::set_stream_time_base(Self, Int32, @AvUtil.Rational) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn FormatOutputContext::stream_count(Self) -> Int32
+pub fn FormatOutputContext::write_header(Self) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn FormatOutputContext::write_packet(Self, @AvCodec.Packet) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn FormatOutputContext::write_trailer(Self) -> Unit raise @FfmpegRuntime.FFmpegError
 
 // Type aliases
 
