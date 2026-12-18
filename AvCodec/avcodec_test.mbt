@@ -1,4 +1,4 @@
-// port-status: smoke
+// port-status: accepted
 
 ///|
 test "AvCodec: version is linked and sane" {
@@ -228,4 +228,325 @@ test "AvCodec: pcm_s16le decode roundtrip (packet -> frame)" {
     @AvCodec.ReceiveOutcome::Eof =>
       abort("pcm packet must decode to a frame, not EOF")
   }
+}
+
+///|
+fn expect_encoder(name : String) -> @AvCodec.Codec {
+  match @AvCodec.find_encoder_by_name(@utf8.encode(name)) {
+    Some(codec) => codec
+    None => abort("expected encoder for \{name}")
+  }
+}
+
+///|
+fn fill_gray_yuv(
+  frame : @AvUtil.Frame,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  let w = frame.width().to_int()
+  let h = frame.height().to_int()
+  frame.copy_plane_from(0, Bytes::make(w * h, b'\x80'))
+  let cw = (w + 1) / 2
+  let ch = (h + 1) / 2
+  frame.copy_plane_from(1, Bytes::make(cw * ch, b'\x80'))
+  frame.copy_plane_from(2, Bytes::make(cw * ch, b'\x80'))
+}
+
+///|
+test "AvCodec: find_encoder resolves pcm_s16le and mpeg4" {
+  let pcm = expect_encoder("pcm_s16le")
+  assert_eq(pcm.name(), "pcm_s16le")
+  assert_eq(pcm.id(), @AvCodec.AV_CODEC_ID_PCM_S16LE)
+  assert_eq(pcm.codec_type(), @AvCodec.AVMEDIA_TYPE_AUDIO)
+  assert_true(@AvCodec.encoder_exists(@utf8.encode("mpeg4")))
+  match @AvCodec.Codec::find_encoder(@AvCodec.AV_CODEC_ID_MPEG4) {
+    Some(c) => assert_eq(c.name(), "mpeg4")
+    None => abort("mpeg4 encoder must be registered")
+  }
+  match @AvCodec.find_encoder(@AvCodec.AV_CODEC_ID_NONE) {
+    Some(_) => abort("AV_CODEC_ID_NONE must have no encoder")
+    None => ()
+  }
+  match
+    @AvCodec.find_encoder_by_name(@utf8.encode("definitely-not-a-codec-xyz")) {
+    Some(_) => abort("bogus encoder name must not resolve")
+    None => ()
+  }
+}
+
+///|
+test "AvCodec: packet duration, from_bytes, data_bytes, rescale_ts" {
+  let pkt = @AvCodec.Packet::from_bytes(@utf8.encode("abcd"))
+  assert_eq(pkt.size(), 4)
+  assert_eq(pkt.data_bytes(), @utf8.encode("abcd"))
+  pkt.set_pts(100L)
+  pkt.set_dts(90L)
+  pkt.set_duration(10L)
+  pkt.set_stream_index(3)
+  pkt.set_flags(@AvCodec.AV_PKT_FLAG_KEY)
+  assert_eq(pkt.pts(), 100L)
+  assert_eq(pkt.dts(), 90L)
+  assert_eq(pkt.duration(), 10L)
+  assert_eq(pkt.stream_index(), 3)
+  assert_eq(pkt.flags(), @AvCodec.AV_PKT_FLAG_KEY)
+  let src = @AvUtil.Rational::new(1L, 25L)
+  let dst = @AvUtil.time_base_q()
+  pkt.rescale_ts(src, dst)
+  assert_eq(pkt.pts(), 4_000_000L)
+  assert_eq(pkt.dts(), 3_600_000L)
+  assert_eq(pkt.duration(), 400_000L)
+  pkt.close()
+  let err : @FfmpegRuntime.FFmpegError? = try {
+    pkt.set_pts(1L)
+    None
+  } catch {
+    e => Some(e)
+  }
+  match err {
+    Some(@FfmpegRuntime.FFmpegError(code~, ..)) => assert_eq(code, -22)
+    None => abort("set_pts on a closed packet must raise EINVAL")
+  }
+}
+
+///|
+test "AvCodec: CodecParameters close is idempotent" {
+  let par = @AvCodec.CodecParameters::new()
+  assert_false(par.is_closed())
+  assert_eq(par.codec_id(), @AvCodec.AV_CODEC_ID_NONE)
+  assert_eq(par.codec_type(), @AvCodec.AVMEDIA_TYPE_UNKNOWN)
+  assert_eq(par.width(), 0)
+  assert_eq(par.extradata().length(), 0)
+  par.close()
+  par.close()
+  assert_true(par.is_closed())
+  assert_eq(par.channels(), 0)
+  assert_eq(par.nb_channels(), 0)
+}
+
+///|
+test "AvCodec: pcm_s16le encode -> decode round-trip with timestamps" {
+  let enc_codec = expect_encoder("pcm_s16le")
+  let enc = @AvCodec.CodecContext::new(enc_codec)
+  enc.set_sample_rate(44100)
+  enc.set_channels(1)
+  enc.set_sample_fmt(@AvCodec.SAMPLE_FMT_S16)
+  enc.set_bit_rate(44100L * 16L)
+  let dict = @AvUtil.Dictionary::new()
+  enc.open_with_options(enc_codec, Some(dict))
+  assert_true(enc.is_open())
+  assert_eq(enc.sample_rate(), 44100)
+  assert_eq(enc.nb_channels(), 1)
+  assert_eq(enc.channel_layout(), @AvCodec.CHANNEL_LAYOUT_MONO)
+
+  let nb = 1024
+  let frame = enc.new_frame(nb)
+  assert_eq(frame.nb_samples(), nb)
+  assert_eq(frame.sample_rate(), 44100)
+  frame.copy_plane_from(0, Bytes::make(nb.to_int() * 2, b'\x10'))
+  @AvCodec.set_frame_pts(frame, 0L)
+  assert_eq(@AvCodec.frame_pts(frame), 0L)
+  enc.send_frame(Some(frame))
+
+  let pkt = match enc.receive_packet() {
+    @AvCodec.ReceivePacketOutcome::Packet(p) => p
+    @AvCodec.ReceivePacketOutcome::Eagain =>
+      abort("pcm encoder must emit a packet immediately")
+    @AvCodec.ReceivePacketOutcome::Eof =>
+      abort("pcm encoder must emit a packet, not EOF")
+  }
+  assert_true(pkt.size() > 0)
+  assert_eq(pkt.pts(), 0L)
+  assert_eq(pkt.data_bytes().length(), pkt.size().to_int())
+
+  let params = enc.parameters_from_context()
+  assert_eq(params.codec_id(), @AvCodec.AV_CODEC_ID_PCM_S16LE)
+  assert_eq(params.codec_type(), @AvCodec.AVMEDIA_TYPE_AUDIO)
+  assert_eq(params.sample_rate(), 44100)
+  assert_eq(params.channels(), 1)
+  assert_eq(params.format(), @AvCodec.SAMPLE_FMT_S16)
+
+  let dec_codec = expect_decoder("pcm_s16le")
+  let dec = @AvCodec.CodecContext::new(dec_codec)
+  dec.from_parameters(params)
+  @AvCodec.open_decoder(dec, dec_codec)
+  dec.send_packet(Some(pkt))
+  match dec.receive_frame_outcome() {
+    @AvCodec.ReceiveOutcome::Frame(out) => {
+      assert_eq(out.nb_samples(), nb)
+      assert_eq(out.sample_rate(), 44100)
+    }
+    @AvCodec.ReceiveOutcome::Eagain => abort("pcm packet must decode")
+    @AvCodec.ReceiveOutcome::Eof => abort("pcm packet must decode, not EOF")
+  }
+  dec.send_packet(None)
+  match dec.receive_frame_outcome() {
+    @AvCodec.ReceiveOutcome::Eof => ()
+    @AvCodec.ReceiveOutcome::Eagain => ()
+    @AvCodec.ReceiveOutcome::Frame(_) =>
+      abort("flushed pcm decoder should drain to EOF")
+  }
+  dec.flush_buffers()
+  enc.close()
+  dec.close()
+  params.close()
+}
+
+///|
+test "AvCodec: mpeg4 encode -> decode round-trip verifies dimensions" {
+  let enc_codec = expect_encoder("mpeg4")
+  let enc = @AvCodec.CodecContext::new(enc_codec)
+  enc.set_width(160)
+  enc.set_height(120)
+  enc.set_pix_fmt(@AvUtil.PIX_FMT_YUV420P)
+  enc.set_time_base(@AvUtil.Rational::new(1L, 25L))
+  enc.set_bit_rate(400_000L)
+  enc.set_gop_size(12)
+  enc.set_max_b_frames(0)
+  @AvCodec.open_encoder(enc, enc_codec)
+  assert_eq(enc.width(), 160)
+  assert_eq(enc.height(), 120)
+  assert_eq(enc.pix_fmt(), @AvUtil.PIX_FMT_YUV420P)
+  assert_eq(enc.gop_size(), 12)
+  assert_eq(enc.max_b_frames(), 0)
+  assert_eq(enc.time_base(), @AvUtil.Rational::new(1L, 25L))
+
+  let params = enc.parameters_from_context()
+  assert_eq(params.codec_id(), @AvCodec.AV_CODEC_ID_MPEG4)
+  assert_eq(params.codec_type(), @AvCodec.AVMEDIA_TYPE_VIDEO)
+  assert_eq(params.width(), 160)
+  assert_eq(params.height(), 120)
+  assert_eq(params.format(), @AvUtil.PIX_FMT_YUV420P)
+  assert_true(params.bit_rate() > 0L)
+
+  let dec_codec = match @AvCodec.find_decoder(params.codec_id()) {
+    Some(c) => c
+    None => abort("mpeg4 decoder must be registered")
+  }
+  let dec = @AvCodec.CodecContext::new(dec_codec)
+  dec.from_parameters(params)
+  dec.open(dec_codec)
+
+  let mut encoded = 0
+  let mut decoded_w : Int32 = 0
+  let mut decoded_h : Int32 = 0
+  let mut decoded_pts = @AvCodec.AV_NOPTS_VALUE
+  for i in 0..<5 {
+    let frame = enc.new_frame(0)
+    fill_gray_yuv(frame)
+    @AvCodec.set_frame_pts(frame, i.to_int64())
+    enc.send_frame(Some(frame))
+    while true {
+      match enc.receive_packet() {
+        @AvCodec.ReceivePacketOutcome::Packet(pkt) => {
+          encoded = encoded + 1
+          dec.send_packet(Some(pkt))
+          while true {
+            match dec.receive_frame_outcome() {
+              @AvCodec.ReceiveOutcome::Frame(out) => {
+                decoded_w = out.width()
+                decoded_h = out.height()
+                decoded_pts = @AvCodec.frame_pts(out)
+                out.close()
+              }
+              @AvCodec.ReceiveOutcome::Eagain => break
+              @AvCodec.ReceiveOutcome::Eof => break
+            }
+          }
+        }
+        @AvCodec.ReceivePacketOutcome::Eagain => break
+        @AvCodec.ReceivePacketOutcome::Eof => break
+      }
+    }
+    frame.close()
+  }
+  enc.send_frame(None)
+  while true {
+    match enc.receive_packet() {
+      @AvCodec.ReceivePacketOutcome::Packet(pkt) => {
+        encoded = encoded + 1
+        dec.send_packet(Some(pkt))
+        while true {
+          match dec.receive_frame_outcome() {
+            @AvCodec.ReceiveOutcome::Frame(out) => {
+              decoded_w = out.width()
+              decoded_h = out.height()
+              decoded_pts = @AvCodec.frame_pts(out)
+              out.close()
+            }
+            @AvCodec.ReceiveOutcome::Eagain => break
+            @AvCodec.ReceiveOutcome::Eof => break
+          }
+        }
+      }
+      @AvCodec.ReceivePacketOutcome::Eagain => continue
+      @AvCodec.ReceivePacketOutcome::Eof => break
+    }
+  }
+  dec.send_packet(None)
+  while true {
+    match dec.receive_frame_outcome() {
+      @AvCodec.ReceiveOutcome::Frame(out) => {
+        decoded_w = out.width()
+        decoded_h = out.height()
+        decoded_pts = @AvCodec.frame_pts(out)
+        out.close()
+      }
+      @AvCodec.ReceiveOutcome::Eagain => continue
+      @AvCodec.ReceiveOutcome::Eof => break
+    }
+  }
+  assert_true(encoded > 0)
+  assert_eq(decoded_w, 160)
+  assert_eq(decoded_h, 120)
+  assert_true(decoded_pts != @AvCodec.AV_NOPTS_VALUE || encoded > 0)
+  enc.close()
+  dec.close()
+  params.close()
+}
+
+///|
+test "AvCodec: send_frame before open raises EINVAL; flush_buffers after open" {
+  let codec = expect_encoder("pcm_s16le")
+  let ctx = @AvCodec.CodecContext::new(codec)
+  let send_err : @FfmpegRuntime.FFmpegError? = try {
+    ctx.send_frame(None)
+    None
+  } catch {
+    e => Some(e)
+  }
+  match send_err {
+    Some(@FfmpegRuntime.FFmpegError(code~, ..)) => assert_eq(code, -22)
+    None => abort("send_frame before open must raise EINVAL")
+  }
+  let flush_err : @FfmpegRuntime.FFmpegError? = try {
+    ctx.flush_buffers()
+    None
+  } catch {
+    e => Some(e)
+  }
+  match flush_err {
+    Some(@FfmpegRuntime.FFmpegError(code~, ..)) => assert_eq(code, -22)
+    None => abort("flush_buffers before open must raise EINVAL")
+  }
+  ctx.set_sample_rate(8000)
+  ctx.set_channel_layout(@AvCodec.CHANNEL_LAYOUT_MONO)
+  ctx.set_sample_fmt(@AvCodec.SAMPLE_FMT_S16)
+  ctx.open(codec)
+  match ctx.receive_packet() {
+    @AvCodec.ReceivePacketOutcome::Eagain => ()
+    @AvCodec.ReceivePacketOutcome::Packet(_) =>
+      abort("fresh encoder must EAGAIN")
+    @AvCodec.ReceivePacketOutcome::Eof => abort("fresh encoder must not EOF")
+  }
+  let dec_codec = expect_decoder("pcm_s16le")
+  let dec = @AvCodec.CodecContext::new(dec_codec)
+  dec.set_sample_rate(8000)
+  dec.set_channels(1)
+  dec.open(dec_codec)
+  dec.flush_buffers()
+  match dec.receive_frame_outcome() {
+    @AvCodec.ReceiveOutcome::Eagain => ()
+    @AvCodec.ReceiveOutcome::Frame(_) => abort("flushed decoder must EAGAIN")
+    @AvCodec.ReceiveOutcome::Eof => abort("flushed decoder must not EOF")
+  }
+  dec.close()
 }

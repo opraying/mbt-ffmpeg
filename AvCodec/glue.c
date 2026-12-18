@@ -1,13 +1,12 @@
 /*
- * AvCodec glue — decode milestone (libavcodec).
+ * AvCodec glue — decode + encode milestone (libavcodec).
  *
  * Handles follow the AvFormat/glue.c pattern exactly: the MoonBit value
  * is a `moonbit_make_external_object` payload holding the raw pointer,
  * with a Class-A finalizer (direct, non-blocking, no MoonBit upcall),
  * an explicit idempotent close entry point that nulls the slot, and
  * nullable C results adopted in MoonBit (`None` iff NULL). Struct
- * fields (codec name/id, packet pts/dts/size/flags, context codec_id)
- * are read here in C, never via a MoonBit-side struct layout.
+ * fields are read here in C, never via a MoonBit-side struct layout.
  *
  * Ownership:
  *  - `const AVCodec*` is BORROWED (libavcodec-owned, static): the Codec
@@ -20,13 +19,15 @@
  *  - `AVPacket*` is OWNED (`av_packet_alloc` / `av_packet_free` in the
  *    finalizer; `av_packet_unref` releases the payload but keeps the
  *    allocation).
+ *  - `AVCodecParameters*` is OWNED (`avcodec_parameters_alloc` /
+ *    `avcodec_parameters_free` in the finalizer).
  *
- * Error channel for receive: `mbt_avcodec_receive_frame` returns the
- * raw libav return code directly (`>= 0` success, `AVERROR(EAGAIN)` =
- * would-block, `AVERROR_EOF` = drained after flush, other `< 0` =
- * real error, `AVERROR(EINVAL)` = not opened). MoonBit maps EAGAIN /
- * EOF to `ReceiveOutcome` values via the `mbt_avcodec_error_*`
- * helpers below (values come from the headers, never hardcoded).
+ * Error channel for receive: `mbt_avcodec_receive_frame` /
+ * `mbt_avcodec_receive_packet` return the raw libav return code
+ * directly (`>= 0` success, `AVERROR(EAGAIN)` = would-block,
+ * `AVERROR_EOF` = drained after flush, other `< 0` = real error,
+ * `AVERROR(EINVAL)` = not opened). MoonBit maps EAGAIN / EOF to
+ * outcome values via the `mbt_avcodec_error_*` helpers below.
  *
  * Cross-package C contracts (other packages' glue links these exact
  * symbols; do not rename):
@@ -40,11 +41,21 @@
  *    unwrapped (possibly NULL). Ownership stays with the caller until
  *    `mbt_avcodec_wrap_packet`.
  *  - `int32_t mbt_avcodec_packet_is_null(void *pkt)` — 1 iff NULL.
+ *  - `void *mbt_avcodec_parameters_ptr(moonbit_value_t handle)` —
+ *    borrowed raw `AVCodecParameters*`, or NULL when closed/null.
+ *  - `moonbit_value_t mbt_avcodec_wrap_parameters(void *par)` — takes
+ *    ownership of an `avcodec_parameters_alloc`-class pointer.
+ *  - `void *mbt_avcodec_parameters_new_raw(void)` — alloc unwrapped.
+ *  - `int32_t mbt_avcodec_parameters_is_null(void *par)` — 1 iff NULL.
  * AvUtil Frame contract consumed here (implemented in AvUtil/glue.c):
- *  - `void *mbt_avutil_frame_new_raw(void)`, `moonbit_value_t
- *    mbt_avutil_wrap_frame(void *)` (owns), `int32_t
- *    mbt_avutil_frame_is_null(void *)`. Declared extern in avcodec.mbt
- *    (MoonBit side) and used from MoonBit, not from this file.
+ *  - `void *mbt_avutil_frame_ptr(moonbit_value_t)`, `void *`
+ *    `mbt_avutil_frame_new_raw(void)`, `moonbit_value_t
+ *    mbt_avutil_wrap_frame(void *)`, `int32_t
+ *    mbt_avutil_frame_is_null(void *)`.
+ *
+ * AvUtil Dictionary handle layout is `{ AVDictionary *dict }` (see
+ * AvUtil/glue.c); `open_with_options` unwraps that slot in place so
+ * `avcodec_open2` can consume recognized keys.
  */
 
 #include <errno.h>
@@ -55,7 +66,11 @@
 #include <libavcodec/avcodec.h>
 #include <libavcodec/packet.h>
 #include <libavutil/channel_layout.h>
+#include <libavutil/dict.h>
 #include <libavutil/error.h>
+#include <libavutil/frame.h>
+#include <libavutil/mem.h>
+#include <libavutil/rational.h>
 #include <moonbit.h>
 
 typedef void *moonbit_value_t;
@@ -65,6 +80,17 @@ extern char *mbt_ffmpeg_path_to_cstr(moonbit_bytes_t b, char *stack_buf,
                                      size_t stack_cap, int *heap_flag,
                                      int32_t *errnum);
 extern void mbt_ffmpeg_free_cstr(char *p, int heap_flag);
+extern const void *mbt_ffmpeg_bytes_ptr(moonbit_bytes_t b);
+extern size_t mbt_ffmpeg_bytes_len(moonbit_bytes_t b);
+
+/* AvUtil cross-package frame contract (AvUtil/glue.c). */
+extern void *mbt_avutil_frame_ptr(moonbit_value_t handle);
+extern void *mbt_avutil_frame_new_raw(void);
+
+/* AvUtil Dictionary handle layout (AvUtil/glue.c). */
+typedef struct {
+  AVDictionary *dict;
+} mbt_avutil_dict_t;
 
 /* ------------------------------------------------------------------ */
 /* Day-one slice (kept verbatim): name copy + decoder existence probe  */
@@ -84,6 +110,20 @@ int32_t mbt_avcodec_find_decoder_by_name(moonbit_bytes_t name) {
     return errnum;
   }
   const AVCodec *codec = avcodec_find_decoder_by_name(cname);
+  mbt_ffmpeg_free_cstr(cname, heap_flag);
+  return codec != NULL ? 1 : 0;
+}
+
+int32_t mbt_avcodec_find_encoder_by_name(moonbit_bytes_t name) {
+  char stack_buf[128];
+  int heap_flag = 0;
+  int32_t errnum = 0;
+  char *cname = mbt_ffmpeg_path_to_cstr(name, stack_buf, sizeof(stack_buf),
+                                        &heap_flag, &errnum);
+  if (cname == NULL) {
+    return errnum;
+  }
+  const AVCodec *codec = avcodec_find_encoder_by_name(cname);
   mbt_ffmpeg_free_cstr(cname, heap_flag);
   return codec != NULL ? 1 : 0;
 }
@@ -122,9 +162,13 @@ void *mbt_avcodec_find_decoder(int32_t codec_id) {
   return codec == NULL ? NULL : mbt_wrap_codec(codec);
 }
 
-/* `avcodec_find_decoder_by_name(name)` wrapped, or NULL when not
- * found or when `name` cannot convert to a C string (interior NUL). */
-void *mbt_avcodec_find_decoder_by_name_ptr(moonbit_bytes_t name) {
+/* `avcodec_find_encoder(id)` wrapped, or NULL when unregistered. */
+void *mbt_avcodec_find_encoder(int32_t codec_id) {
+  const AVCodec *codec = avcodec_find_encoder((enum AVCodecID)codec_id);
+  return codec == NULL ? NULL : mbt_wrap_codec(codec);
+}
+
+static void *mbt_avcodec_find_by_name(moonbit_bytes_t name, int encoder) {
   char stack_buf[128];
   int heap_flag = 0;
   int32_t errnum = 0;
@@ -133,9 +177,20 @@ void *mbt_avcodec_find_decoder_by_name_ptr(moonbit_bytes_t name) {
   if (cname == NULL) {
     return NULL;
   }
-  const AVCodec *codec = avcodec_find_decoder_by_name(cname);
+  const AVCodec *codec = encoder ? avcodec_find_encoder_by_name(cname)
+                                 : avcodec_find_decoder_by_name(cname);
   mbt_ffmpeg_free_cstr(cname, heap_flag);
   return codec == NULL ? NULL : mbt_wrap_codec(codec);
+}
+
+/* `avcodec_find_decoder_by_name(name)` wrapped, or NULL when not
+ * found or when `name` cannot convert to a C string (interior NUL). */
+void *mbt_avcodec_find_decoder_by_name_ptr(moonbit_bytes_t name) {
+  return mbt_avcodec_find_by_name(name, 0);
+}
+
+void *mbt_avcodec_find_encoder_by_name_ptr(moonbit_bytes_t name) {
+  return mbt_avcodec_find_by_name(name, 1);
 }
 
 int32_t mbt_avcodec_codec_is_null(void *p) { return p == NULL ? 1 : 0; }
@@ -154,6 +209,11 @@ moonbit_bytes_t mbt_avcodec_codec_name(moonbit_value_t obj) {
 int32_t mbt_avcodec_codec_id(moonbit_value_t obj) {
   const AVCodec *codec = mbt_unwrap_codec(obj);
   return codec == NULL ? 0 : (int32_t)codec->id;
+}
+
+int32_t mbt_avcodec_codec_type(moonbit_value_t obj) {
+  const AVCodec *codec = mbt_unwrap_codec(obj);
+  return codec == NULL ? (int32_t)AVMEDIA_TYPE_UNKNOWN : (int32_t)codec->type;
 }
 
 /* ------------------------------------------------------------------ */
@@ -208,11 +268,12 @@ moonbit_value_t mbt_avcodec_assume_context(void *p) {
   return (moonbit_value_t)p;
 }
 
-/* `avcodec_open2(ctx, codec, NULL)`; sets the opened flag on success.
+/* `avcodec_open2(ctx, codec, opts)`; sets the opened flag on success.
  * AVERROR(EINVAL) when the context is closed/null, already opened, or
- * the codec handle is null. */
-int32_t mbt_avcodec_open_context(moonbit_value_t obj,
-                                 moonbit_value_t codec_obj) {
+ * the codec handle is null. `dict_obj` may be NULL (no options). */
+int32_t mbt_avcodec_open_context_opts(moonbit_value_t obj,
+                                      moonbit_value_t codec_obj,
+                                      moonbit_value_t dict_obj) {
   mbt_codec_context_t *h = mbt_unwrap_context_handle(obj);
   const AVCodec *codec = mbt_unwrap_codec(codec_obj);
   if (h == NULL || h->ctx == NULL || codec == NULL) {
@@ -221,11 +282,20 @@ int32_t mbt_avcodec_open_context(moonbit_value_t obj,
   if (h->opened) {
     return AVERROR(EINVAL);
   }
-  int ret = avcodec_open2(h->ctx, codec, NULL);
+  AVDictionary **opts = NULL;
+  if (dict_obj != NULL) {
+    opts = &((mbt_avutil_dict_t *)dict_obj)->dict;
+  }
+  int ret = avcodec_open2(h->ctx, codec, opts);
   if (ret >= 0) {
     h->opened = 1;
   }
   return ret;
+}
+
+int32_t mbt_avcodec_open_context(moonbit_value_t obj,
+                                 moonbit_value_t codec_obj) {
+  return mbt_avcodec_open_context_opts(obj, codec_obj, NULL);
 }
 
 /* Explicit close: idempotent; frees the context and clears `opened`.
@@ -245,15 +315,20 @@ int32_t mbt_avcodec_context_is_open(moonbit_value_t obj) {
   return h != NULL && h->opened && h->ctx != NULL ? 1 : 0;
 }
 
-/* Before-open parameter setters for hand-built decoders that have no
- * AVStream/AVCodecParameters to copy from (the minimal item-5
- * substitute; the stream-parameter path stays with AvFormat).
- * AVERROR(EINVAL) when closed/null, already opened, or the value is
- * not positive. */
+int32_t mbt_avcodec_context_is_closed(moonbit_value_t obj) {
+  return mbt_unwrap_context(obj) == NULL ? 1 : 0;
+}
+
+/* Before-open parameter setters. AVERROR(EINVAL) when closed/null,
+ * already opened, or the value is invalid. */
+static int mbt_ctx_writable(mbt_codec_context_t *h) {
+  return h != NULL && h->ctx != NULL && !h->opened;
+}
+
 int32_t mbt_avcodec_context_set_sample_rate(moonbit_value_t obj,
                                             int32_t sample_rate) {
   mbt_codec_context_t *h = mbt_unwrap_context_handle(obj);
-  if (h == NULL || h->ctx == NULL || h->opened || sample_rate <= 0) {
+  if (!mbt_ctx_writable(h) || sample_rate <= 0) {
     return AVERROR(EINVAL);
   }
   h->ctx->sample_rate = sample_rate;
@@ -263,10 +338,94 @@ int32_t mbt_avcodec_context_set_sample_rate(moonbit_value_t obj,
 int32_t mbt_avcodec_context_set_channels(moonbit_value_t obj,
                                          int32_t channels) {
   mbt_codec_context_t *h = mbt_unwrap_context_handle(obj);
-  if (h == NULL || h->ctx == NULL || h->opened || channels <= 0) {
+  if (!mbt_ctx_writable(h) || channels <= 0) {
     return AVERROR(EINVAL);
   }
+  av_channel_layout_uninit(&h->ctx->ch_layout);
   av_channel_layout_default(&h->ctx->ch_layout, channels);
+  return 0;
+}
+
+int32_t mbt_avcodec_context_set_channel_layout(moonbit_value_t obj,
+                                               uint64_t mask) {
+  mbt_codec_context_t *h = mbt_unwrap_context_handle(obj);
+  if (!mbt_ctx_writable(h) || mask == 0) {
+    return AVERROR(EINVAL);
+  }
+  av_channel_layout_uninit(&h->ctx->ch_layout);
+  return av_channel_layout_from_mask(&h->ctx->ch_layout, mask);
+}
+
+int32_t mbt_avcodec_context_set_width(moonbit_value_t obj, int32_t v) {
+  mbt_codec_context_t *h = mbt_unwrap_context_handle(obj);
+  if (!mbt_ctx_writable(h) || v <= 0) {
+    return AVERROR(EINVAL);
+  }
+  h->ctx->width = v;
+  return 0;
+}
+
+int32_t mbt_avcodec_context_set_height(moonbit_value_t obj, int32_t v) {
+  mbt_codec_context_t *h = mbt_unwrap_context_handle(obj);
+  if (!mbt_ctx_writable(h) || v <= 0) {
+    return AVERROR(EINVAL);
+  }
+  h->ctx->height = v;
+  return 0;
+}
+
+int32_t mbt_avcodec_context_set_pix_fmt(moonbit_value_t obj, int32_t v) {
+  mbt_codec_context_t *h = mbt_unwrap_context_handle(obj);
+  if (!mbt_ctx_writable(h)) {
+    return AVERROR(EINVAL);
+  }
+  h->ctx->pix_fmt = (enum AVPixelFormat)v;
+  return 0;
+}
+
+int32_t mbt_avcodec_context_set_sample_fmt(moonbit_value_t obj, int32_t v) {
+  mbt_codec_context_t *h = mbt_unwrap_context_handle(obj);
+  if (!mbt_ctx_writable(h)) {
+    return AVERROR(EINVAL);
+  }
+  h->ctx->sample_fmt = (enum AVSampleFormat)v;
+  return 0;
+}
+
+int32_t mbt_avcodec_context_set_bit_rate(moonbit_value_t obj, int64_t v) {
+  mbt_codec_context_t *h = mbt_unwrap_context_handle(obj);
+  if (!mbt_ctx_writable(h) || v < 0) {
+    return AVERROR(EINVAL);
+  }
+  h->ctx->bit_rate = v;
+  return 0;
+}
+
+int32_t mbt_avcodec_context_set_gop_size(moonbit_value_t obj, int32_t v) {
+  mbt_codec_context_t *h = mbt_unwrap_context_handle(obj);
+  if (!mbt_ctx_writable(h) || v < 0) {
+    return AVERROR(EINVAL);
+  }
+  h->ctx->gop_size = v;
+  return 0;
+}
+
+int32_t mbt_avcodec_context_set_max_b_frames(moonbit_value_t obj, int32_t v) {
+  mbt_codec_context_t *h = mbt_unwrap_context_handle(obj);
+  if (!mbt_ctx_writable(h) || v < 0) {
+    return AVERROR(EINVAL);
+  }
+  h->ctx->max_b_frames = v;
+  return 0;
+}
+
+int32_t mbt_avcodec_context_set_time_base(moonbit_value_t obj, int64_t num,
+                                          int64_t den) {
+  mbt_codec_context_t *h = mbt_unwrap_context_handle(obj);
+  if (!mbt_ctx_writable(h) || den == 0) {
+    return AVERROR(EINVAL);
+  }
+  h->ctx->time_base = (AVRational){(int)num, (int)den};
   return 0;
 }
 
@@ -274,6 +433,86 @@ int32_t mbt_avcodec_context_set_channels(moonbit_value_t obj,
 int32_t mbt_avcodec_context_codec_id(moonbit_value_t obj) {
   AVCodecContext *ctx = mbt_unwrap_context(obj);
   return ctx == NULL ? 0 : (int32_t)ctx->codec_id;
+}
+
+int32_t mbt_avcodec_context_codec_type(moonbit_value_t obj) {
+  AVCodecContext *ctx = mbt_unwrap_context(obj);
+  return ctx == NULL ? (int32_t)AVMEDIA_TYPE_UNKNOWN : (int32_t)ctx->codec_type;
+}
+
+int32_t mbt_avcodec_context_sample_rate(moonbit_value_t obj) {
+  AVCodecContext *ctx = mbt_unwrap_context(obj);
+  return ctx == NULL ? 0 : ctx->sample_rate;
+}
+
+int32_t mbt_avcodec_context_channels(moonbit_value_t obj) {
+  AVCodecContext *ctx = mbt_unwrap_context(obj);
+  return ctx == NULL ? 0 : ctx->ch_layout.nb_channels;
+}
+
+uint64_t mbt_avcodec_context_channel_layout(moonbit_value_t obj) {
+  AVCodecContext *ctx = mbt_unwrap_context(obj);
+  if (ctx == NULL) {
+    return 0;
+  }
+  if (ctx->ch_layout.order == AV_CHANNEL_ORDER_NATIVE) {
+    return ctx->ch_layout.u.mask;
+  }
+  return 0;
+}
+
+int32_t mbt_avcodec_context_width(moonbit_value_t obj) {
+  AVCodecContext *ctx = mbt_unwrap_context(obj);
+  return ctx == NULL ? 0 : ctx->width;
+}
+
+int32_t mbt_avcodec_context_height(moonbit_value_t obj) {
+  AVCodecContext *ctx = mbt_unwrap_context(obj);
+  return ctx == NULL ? 0 : ctx->height;
+}
+
+int32_t mbt_avcodec_context_pix_fmt(moonbit_value_t obj) {
+  AVCodecContext *ctx = mbt_unwrap_context(obj);
+  return ctx == NULL ? (int32_t)AV_PIX_FMT_NONE : (int32_t)ctx->pix_fmt;
+}
+
+int32_t mbt_avcodec_context_sample_fmt(moonbit_value_t obj) {
+  AVCodecContext *ctx = mbt_unwrap_context(obj);
+  return ctx == NULL ? (int32_t)AV_SAMPLE_FMT_NONE : (int32_t)ctx->sample_fmt;
+}
+
+int64_t mbt_avcodec_context_bit_rate(moonbit_value_t obj) {
+  AVCodecContext *ctx = mbt_unwrap_context(obj);
+  return ctx == NULL ? 0 : ctx->bit_rate;
+}
+
+int32_t mbt_avcodec_context_gop_size(moonbit_value_t obj) {
+  AVCodecContext *ctx = mbt_unwrap_context(obj);
+  return ctx == NULL ? 0 : ctx->gop_size;
+}
+
+int32_t mbt_avcodec_context_max_b_frames(moonbit_value_t obj) {
+  AVCodecContext *ctx = mbt_unwrap_context(obj);
+  return ctx == NULL ? 0 : ctx->max_b_frames;
+}
+
+int64_t mbt_avcodec_context_time_base_num(moonbit_value_t obj) {
+  AVCodecContext *ctx = mbt_unwrap_context(obj);
+  return ctx == NULL ? 0 : (int64_t)ctx->time_base.num;
+}
+
+int64_t mbt_avcodec_context_time_base_den(moonbit_value_t obj) {
+  AVCodecContext *ctx = mbt_unwrap_context(obj);
+  return ctx == NULL ? 0 : (int64_t)ctx->time_base.den;
+}
+
+int32_t mbt_avcodec_flush_buffers(moonbit_value_t obj) {
+  mbt_codec_context_t *h = mbt_unwrap_context_handle(obj);
+  if (h == NULL || h->ctx == NULL || !h->opened) {
+    return AVERROR(EINVAL);
+  }
+  avcodec_flush_buffers(h->ctx);
+  return 0;
 }
 
 /* ------------------------------------------------------------------ */
@@ -355,6 +594,11 @@ int64_t mbt_avcodec_packet_dts(moonbit_value_t obj) {
   return pkt == NULL ? INT64_MIN : pkt->dts;
 }
 
+int64_t mbt_avcodec_packet_duration(moonbit_value_t obj) {
+  AVPacket *pkt = mbt_unwrap_packet(obj);
+  return pkt == NULL ? 0 : pkt->duration;
+}
+
 int32_t mbt_avcodec_packet_stream_index(moonbit_value_t obj) {
   AVPacket *pkt = mbt_unwrap_packet(obj);
   return pkt == NULL ? 0 : pkt->stream_index;
@@ -363,6 +607,63 @@ int32_t mbt_avcodec_packet_stream_index(moonbit_value_t obj) {
 int32_t mbt_avcodec_packet_flags(moonbit_value_t obj) {
   AVPacket *pkt = mbt_unwrap_packet(obj);
   return pkt == NULL ? 0 : pkt->flags;
+}
+
+int32_t mbt_avcodec_packet_set_pts(moonbit_value_t obj, int64_t v) {
+  AVPacket *pkt = mbt_unwrap_packet(obj);
+  if (pkt == NULL) {
+    return AVERROR(EINVAL);
+  }
+  pkt->pts = v;
+  return 0;
+}
+
+int32_t mbt_avcodec_packet_set_dts(moonbit_value_t obj, int64_t v) {
+  AVPacket *pkt = mbt_unwrap_packet(obj);
+  if (pkt == NULL) {
+    return AVERROR(EINVAL);
+  }
+  pkt->dts = v;
+  return 0;
+}
+
+int32_t mbt_avcodec_packet_set_duration(moonbit_value_t obj, int64_t v) {
+  AVPacket *pkt = mbt_unwrap_packet(obj);
+  if (pkt == NULL) {
+    return AVERROR(EINVAL);
+  }
+  pkt->duration = v;
+  return 0;
+}
+
+int32_t mbt_avcodec_packet_set_stream_index(moonbit_value_t obj, int32_t v) {
+  AVPacket *pkt = mbt_unwrap_packet(obj);
+  if (pkt == NULL) {
+    return AVERROR(EINVAL);
+  }
+  pkt->stream_index = v;
+  return 0;
+}
+
+int32_t mbt_avcodec_packet_set_flags(moonbit_value_t obj, int32_t v) {
+  AVPacket *pkt = mbt_unwrap_packet(obj);
+  if (pkt == NULL) {
+    return AVERROR(EINVAL);
+  }
+  pkt->flags = v;
+  return 0;
+}
+
+int32_t mbt_avcodec_packet_rescale_ts(moonbit_value_t obj, int64_t src_num,
+                                      int64_t src_den, int64_t dst_num,
+                                      int64_t dst_den) {
+  AVPacket *pkt = mbt_unwrap_packet(obj);
+  if (pkt == NULL || src_den == 0 || dst_den == 0) {
+    return AVERROR(EINVAL);
+  }
+  av_packet_rescale_ts(pkt, (AVRational){(int)src_num, (int)src_den},
+                       (AVRational){(int)dst_num, (int)dst_den});
+  return 0;
 }
 
 /* Replace the payload with a copy of borrowed `data`
@@ -404,6 +705,144 @@ void mbt_avcodec_packet_close(moonbit_value_t obj) {
 }
 
 /* ------------------------------------------------------------------ */
+/* CodecParameters handle: owning AVCodecParameters*                   */
+/* ------------------------------------------------------------------ */
+
+typedef struct {
+  AVCodecParameters *par;
+} mbt_codec_parameters_t;
+
+static void mbt_codec_parameters_finalize(void *p) {
+  mbt_codec_parameters_t *h = (mbt_codec_parameters_t *)p;
+  if (h != NULL && h->par != NULL) {
+    avcodec_parameters_free(&h->par);
+    h->par = NULL;
+  }
+}
+
+static moonbit_value_t mbt_wrap_parameters(AVCodecParameters *par) {
+  if (par == NULL) {
+    return NULL;
+  }
+  mbt_codec_parameters_t *h = (mbt_codec_parameters_t *)moonbit_make_external_object(
+      mbt_codec_parameters_finalize, sizeof(mbt_codec_parameters_t));
+  h->par = par;
+  return (moonbit_value_t)h;
+}
+
+static AVCodecParameters *mbt_unwrap_parameters(moonbit_value_t obj) {
+  if (obj == NULL) {
+    return NULL;
+  }
+  return ((mbt_codec_parameters_t *)obj)->par;
+}
+
+void *mbt_avcodec_parameters_ptr(moonbit_value_t handle) {
+  return (void *)mbt_unwrap_parameters(handle);
+}
+
+moonbit_value_t mbt_avcodec_wrap_parameters(void *par) {
+  return mbt_wrap_parameters((AVCodecParameters *)par);
+}
+
+void *mbt_avcodec_parameters_new_raw(void) {
+  return (void *)avcodec_parameters_alloc();
+}
+
+int32_t mbt_avcodec_parameters_is_null(void *par) {
+  return par == NULL ? 1 : 0;
+}
+
+moonbit_value_t mbt_avcodec_assume_parameters(void *p) {
+  return (moonbit_value_t)p;
+}
+
+void *mbt_avcodec_parameters_alloc(void) {
+  AVCodecParameters *par = avcodec_parameters_alloc();
+  return par == NULL ? NULL : mbt_wrap_parameters(par);
+}
+
+void mbt_avcodec_parameters_close(moonbit_value_t obj) {
+  mbt_codec_parameters_t *h = obj == NULL ? NULL : (mbt_codec_parameters_t *)obj;
+  if (h != NULL && h->par != NULL) {
+    avcodec_parameters_free(&h->par);
+    h->par = NULL;
+  }
+}
+
+int32_t mbt_avcodec_parameters_codec_type(moonbit_value_t obj) {
+  AVCodecParameters *par = mbt_unwrap_parameters(obj);
+  return par == NULL ? (int32_t)AVMEDIA_TYPE_UNKNOWN : (int32_t)par->codec_type;
+}
+
+int32_t mbt_avcodec_parameters_codec_id(moonbit_value_t obj) {
+  AVCodecParameters *par = mbt_unwrap_parameters(obj);
+  return par == NULL ? 0 : (int32_t)par->codec_id;
+}
+
+int32_t mbt_avcodec_parameters_width(moonbit_value_t obj) {
+  AVCodecParameters *par = mbt_unwrap_parameters(obj);
+  return par == NULL ? 0 : par->width;
+}
+
+int32_t mbt_avcodec_parameters_height(moonbit_value_t obj) {
+  AVCodecParameters *par = mbt_unwrap_parameters(obj);
+  return par == NULL ? 0 : par->height;
+}
+
+int32_t mbt_avcodec_parameters_format(moonbit_value_t obj) {
+  AVCodecParameters *par = mbt_unwrap_parameters(obj);
+  return par == NULL ? -1 : par->format;
+}
+
+int32_t mbt_avcodec_parameters_sample_rate(moonbit_value_t obj) {
+  AVCodecParameters *par = mbt_unwrap_parameters(obj);
+  return par == NULL ? 0 : par->sample_rate;
+}
+
+int32_t mbt_avcodec_parameters_channels(moonbit_value_t obj) {
+  AVCodecParameters *par = mbt_unwrap_parameters(obj);
+  return par == NULL ? 0 : par->ch_layout.nb_channels;
+}
+
+int64_t mbt_avcodec_parameters_bit_rate(moonbit_value_t obj) {
+  AVCodecParameters *par = mbt_unwrap_parameters(obj);
+  return par == NULL ? 0 : par->bit_rate;
+}
+
+moonbit_bytes_t mbt_avcodec_parameters_extradata(moonbit_value_t obj) {
+  AVCodecParameters *par = mbt_unwrap_parameters(obj);
+  if (par == NULL || par->extradata == NULL || par->extradata_size <= 0) {
+    return moonbit_make_bytes_raw(0);
+  }
+  moonbit_bytes_t out = moonbit_make_bytes_raw(par->extradata_size);
+  if (out != NULL) {
+    memcpy(out, par->extradata, (size_t)par->extradata_size);
+  }
+  return out;
+}
+
+int32_t mbt_avcodec_parameters_to_context(moonbit_value_t ctx_obj,
+                                          moonbit_value_t par_obj) {
+  mbt_codec_context_t *h = mbt_unwrap_context_handle(ctx_obj);
+  AVCodecParameters *par = mbt_unwrap_parameters(par_obj);
+  if (h == NULL || h->ctx == NULL || h->opened || par == NULL) {
+    return AVERROR(EINVAL);
+  }
+  return avcodec_parameters_to_context(h->ctx, par);
+}
+
+int32_t mbt_avcodec_parameters_from_context(moonbit_value_t par_obj,
+                                            moonbit_value_t ctx_obj) {
+  AVCodecParameters *par = mbt_unwrap_parameters(par_obj);
+  AVCodecContext *ctx = mbt_unwrap_context(ctx_obj);
+  if (par == NULL || ctx == NULL) {
+    return AVERROR(EINVAL);
+  }
+  return avcodec_parameters_from_context(par, ctx);
+}
+
+/* ------------------------------------------------------------------ */
 /* Decode send/receive                                                 */
 /* ------------------------------------------------------------------ */
 
@@ -439,6 +878,120 @@ int32_t mbt_avcodec_receive_frame(moonbit_value_t ctx_obj, void *raw_frame) {
     return AVERROR(EINVAL);
   }
   return avcodec_receive_frame(h->ctx, (AVFrame *)raw_frame);
+}
+
+/* ------------------------------------------------------------------ */
+/* Encode send/receive                                                 */
+/* ------------------------------------------------------------------ */
+
+int32_t mbt_avcodec_send_frame(moonbit_value_t ctx_obj,
+                               moonbit_value_t frame_obj) {
+  mbt_codec_context_t *h = mbt_unwrap_context_handle(ctx_obj);
+  AVFrame *frame =
+      frame_obj != NULL ? (AVFrame *)mbt_avutil_frame_ptr(frame_obj) : NULL;
+  if (h == NULL || h->ctx == NULL || !h->opened || frame == NULL) {
+    return AVERROR(EINVAL);
+  }
+  if (h->ctx->codec_type == AVMEDIA_TYPE_AUDIO) {
+    if (frame->ch_layout.nb_channels == 0 &&
+        h->ctx->ch_layout.nb_channels > 0) {
+      int ret = av_channel_layout_copy(&frame->ch_layout, &h->ctx->ch_layout);
+      if (ret < 0) {
+        return ret;
+      }
+    }
+    if (frame->sample_rate == 0) {
+      frame->sample_rate = h->ctx->sample_rate;
+    }
+    if (frame->format < 0) {
+      frame->format = h->ctx->sample_fmt;
+    }
+  } else if (h->ctx->codec_type == AVMEDIA_TYPE_VIDEO) {
+    if (frame->width == 0) {
+      frame->width = h->ctx->width;
+    }
+    if (frame->height == 0) {
+      frame->height = h->ctx->height;
+    }
+    if (frame->format < 0) {
+      frame->format = h->ctx->pix_fmt;
+    }
+  }
+  return avcodec_send_frame(h->ctx, frame);
+}
+
+int32_t mbt_avcodec_send_frame_flush(moonbit_value_t ctx_obj) {
+  mbt_codec_context_t *h = mbt_unwrap_context_handle(ctx_obj);
+  if (h == NULL || h->ctx == NULL || !h->opened) {
+    return AVERROR(EINVAL);
+  }
+  return avcodec_send_frame(h->ctx, NULL);
+}
+
+int32_t mbt_avcodec_receive_packet(moonbit_value_t ctx_obj,
+                                   moonbit_value_t pkt_obj) {
+  mbt_codec_context_t *h = mbt_unwrap_context_handle(ctx_obj);
+  AVPacket *pkt = mbt_unwrap_packet(pkt_obj);
+  if (h == NULL || h->ctx == NULL || !h->opened || pkt == NULL) {
+    return AVERROR(EINVAL);
+  }
+  return avcodec_receive_packet(h->ctx, pkt);
+}
+
+/* Copy codec-context video/audio params onto a caller-owned AvUtil
+ * Frame and allocate buffers (`av_frame_get_buffer`). For audio,
+ * `nb_samples` must be > 0 (or already set on the frame). */
+int32_t mbt_avcodec_prepare_frame(moonbit_value_t ctx_obj,
+                                  moonbit_value_t frame_obj,
+                                  int32_t nb_samples) {
+  AVCodecContext *ctx = mbt_unwrap_context(ctx_obj);
+  AVFrame *f =
+      frame_obj != NULL ? (AVFrame *)mbt_avutil_frame_ptr(frame_obj) : NULL;
+  if (ctx == NULL || f == NULL) {
+    return AVERROR(EINVAL);
+  }
+  if (f->buf[0] != NULL) {
+    av_frame_unref(f);
+  }
+  if (ctx->codec_type == AVMEDIA_TYPE_AUDIO) {
+    f->format = ctx->sample_fmt;
+    f->sample_rate = ctx->sample_rate;
+    av_channel_layout_uninit(&f->ch_layout);
+    int ret = av_channel_layout_copy(&f->ch_layout, &ctx->ch_layout);
+    if (ret < 0) {
+      return ret;
+    }
+    if (nb_samples > 0) {
+      f->nb_samples = nb_samples;
+    }
+    if (f->nb_samples <= 0) {
+      return AVERROR(EINVAL);
+    }
+  } else {
+    f->format = ctx->pix_fmt;
+    f->width = ctx->width;
+    f->height = ctx->height;
+    if (f->width <= 0 || f->height <= 0) {
+      return AVERROR(EINVAL);
+    }
+  }
+  return av_frame_get_buffer(f, 0);
+}
+
+int32_t mbt_avcodec_frame_set_pts(moonbit_value_t frame_obj, int64_t pts) {
+  AVFrame *f =
+      frame_obj != NULL ? (AVFrame *)mbt_avutil_frame_ptr(frame_obj) : NULL;
+  if (f == NULL) {
+    return AVERROR(EINVAL);
+  }
+  f->pts = pts;
+  return 0;
+}
+
+int64_t mbt_avcodec_frame_pts(moonbit_value_t frame_obj) {
+  AVFrame *f =
+      frame_obj != NULL ? (AVFrame *)mbt_avutil_frame_ptr(frame_obj) : NULL;
+  return f == NULL ? INT64_MIN : f->pts;
 }
 
 /* libav error codes used by the MoonBit-side outcome mapping, taken
