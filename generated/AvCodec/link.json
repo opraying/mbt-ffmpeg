@@ -1,4 +1,22 @@
 {
   "package": "AvCodec",
-  "pkg_config": ["libavcodec", "libavutil"]
+  "pkg_config": [
+    "libavcodec",
+    "libavutil"
+  ],
+  "static_libs": [
+    "avcodec",
+    "avutil"
+  ],
+  "apple_frameworks": [
+    "VideoToolbox",
+    "AudioToolbox",
+    "CoreMedia",
+    "CoreVideo",
+    "CoreFoundation"
+  ],
+  "android_libs": [
+    "z",
+    "m"
+  ]
 }

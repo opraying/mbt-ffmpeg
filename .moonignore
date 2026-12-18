@@ -59,3 +59,6 @@
 /scripts/*
 !/scripts/prebuild.mbtx
 /.github/
+
+# Prebuilt cross-target slices never ship in the mooncakes archive
+/vendor/

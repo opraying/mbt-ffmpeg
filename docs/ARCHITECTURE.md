@@ -215,9 +215,32 @@ graphs) whose MoonBit closures need the usual upcall discipline.
 
 ## Platform notes
 
-- Native-only module (`supported_targets = "native"` in `moon.mod`).
+- Multi-target module (`supported_targets = "native+js"` in `moon.mod`): native (macOS, iOS, Android, Linux) + Web/Wasm (`--target js`).
 - Windows discovery is a silent no-op today; set
   `FFMPEG_PKG_CONFIG_PATH` (vcpkg/NuGet prefix) once available.
 - Licensing posture mirrors rust-ffmpeg: bindings Apache-2.0, FFmpeg
   LGPLv2.1+ (GPLv3 in `--enable-gpl` builds such as Homebrew's); the
   consumer owns that compliance surface.
+
+## Cross-Platform & Web/Wasm Architecture (Phase 1)
+
+- **Multi-target `native+js`**: `moon.mod` and every package declare
+  `supported_targets = "native+js"`, splitting shared API (`<pkg>.mbt`),
+  native C glue (`<pkg>_native.mbt` + `glue.c`), and JS/Wasm backend
+  (`<pkg>_js.mbt`) via `moon.pkg` `targets`.
+- **Native cross-targets**: `scripts/prebuild.mbtx` supports `FFMPEG_TARGET`
+  (`macos-arm64`, `ios-arm64`, `ios-sim-arm64`, `android-arm64`,
+  `android-armv7`, `android-x86_64`, `linux`) and `FFMPEG_PREFIX` /
+  `FFMPEG_VENDOR_DIR`, linking LGPL static slices built by
+  `scripts/build-ffmpeg.sh` plus Apple frameworks (`VideoToolbox`,
+  `AudioToolbox`, `CoreMedia`, `CoreVideo`, `Security`, `Foundation`)
+  or Android system libs (`-lz -lm` + 16KB page alignment). When unset on
+  a native host, zero-config host `pkg-config` discovery remains the default.
+- **Web / Wasm (`--target js`)**: `scripts/build-ffmpeg.sh wasm` builds LGPL
+  `libav*.a` with Emscripten (`emconfigure`/`emmake`) and links
+  `wasm/mbt_ffmpeg_wasm.c` into `vendor/wasm/mbt_ffmpeg.mjs` +
+  `vendor/wasm/mbt_ffmpeg.wasm`. `wasm/bridge.mjs` installs
+  `globalThis.__mbt_ffmpeg_wasm` for `FfmpegRuntime/runtime_js.mbt`.
+- **Safe plane data**: `AvUtil.Frame` exposes `has_plane`, `plane_bytes`,
+  and `copy_plane_from` (`Bytes`-based); `FrameRawPtr` and `PacketRawPtr`
+  are strictly `priv` inside `*_native.mbt`.

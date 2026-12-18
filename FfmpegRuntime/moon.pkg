@@ -1,16 +1,18 @@
-// Shared runtime for the libav* bindings: FFmpegError, av_strerror, and the
-// C helpers (bytes access, cstring copy, path conversion) every other
-// package's glue.c links against. Link flags come from
-// scripts/prebuild.mbtx (generated/FfmpegRuntime/link.json), never here.
+// Shared runtime for the libav* bindings: FFmpegError, ErrorKind, av_strerror,
+// native C helpers (bytes access, cstring copy, path conversion) and the
+// JS/Wasm bridge contract for Web (`--target js`).
+// Link flags come from scripts/prebuild.mbtx (generated/FfmpegRuntime/link.json).
+#cfg(target="native")
 import {
   "moonbitlang/core/encoding/utf8",
 }
 
 pkgtype(kind: "library")
 
-supported_targets = "native"
+supported_targets = "native+js"
 
 options(
   "native-stub": [ "runtime.c" ],
   link: { "native": { "stub-cc-flags": "${build.FFMPEG_STUB_CC_FLAGS}" } },
+  targets: { "runtime_native.mbt": [ "native" ], "runtime_js.mbt": [ "js" ] },
 )

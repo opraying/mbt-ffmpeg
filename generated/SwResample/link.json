@@ -1,4 +1,17 @@
 {
   "package": "SwResample",
-  "pkg_config": ["libswresample", "libavutil"]
+  "pkg_config": [
+    "libswresample",
+    "libavutil"
+  ],
+  "static_libs": [
+    "swresample",
+    "avutil"
+  ],
+  "apple_frameworks": [
+    "CoreFoundation"
+  ],
+  "android_libs": [
+    "m"
+  ]
 }

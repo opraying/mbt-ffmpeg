@@ -1,4 +1,26 @@
 {
   "package": "AvFormat",
-  "pkg_config": ["libavformat", "libavcodec", "libavutil"]
+  "pkg_config": [
+    "libavformat",
+    "libavcodec",
+    "libavutil"
+  ],
+  "static_libs": [
+    "avformat",
+    "avcodec",
+    "avutil"
+  ],
+  "apple_frameworks": [
+    "VideoToolbox",
+    "AudioToolbox",
+    "CoreMedia",
+    "CoreVideo",
+    "Security",
+    "Foundation",
+    "CoreFoundation"
+  ],
+  "android_libs": [
+    "z",
+    "m"
+  ]
 }

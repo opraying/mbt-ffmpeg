@@ -1,8 +1,10 @@
 // MoonBit bindings for FFmpeg's libav* C libraries (`opraying/ffmpeg`):
 // libavutil, libavcodec, libavformat, libavfilter, libswscale, libswresample.
-// Native-only: FFmpeg has no JS/Wasm target. Header-driven manifest
-// generators emit the low-level facades; hand-written overlays provide the
-// idiomatic API (modelled on rust-ffmpeg's safe layer, see docs/ARCHITECTURE.md).
+// Cross-platform (`native+js`):
+//   - native: macOS, iOS, Android, Linux via host pkg-config or FFMPEG_TARGET
+//     precompiled LGPL slices (see scripts/prebuild.mbtx and scripts/build-ffmpeg.sh).
+//   - js: MoonBit JS target talking to Emscripten-compiled FFmpeg Wasm via the
+//     FfmpegRuntime JS/Wasm bridge (see wasm/ and docs/ARCHITECTURE.md).
 //
 // Shipping: BUILD.md ("Shipping"). Packaging filter: .moonignore.
 
@@ -28,17 +30,18 @@ keywords = [
   "multimedia",
   "video",
   "audio",
+  "wasm",
   "moonbit",
 ]
 
 preferred_target = "native"
 
-supported_targets = "native"
+supported_targets = "native+js"
 
-description = "MoonBit bindings for FFmpeg libav* libraries (avutil/avcodec/avformat/avfilter/swscale/swresample), native-only, pkg-config linked"
+description = "Cross-platform MoonBit bindings for FFmpeg libav* libraries (macOS, iOS, Android, Linux native + Web/Wasm via JS target)"
 
-// Per-package pkg-config link flags from generated/*/link.json.
-// See scripts/prebuild.mbtx.
+// Per-package link flags from generated/*/link.json (native host pkg-config
+// or FFMPEG_TARGET cross slices; no-op on js). See scripts/prebuild.mbtx.
 
 options(
   "--moonbit-unstable-prebuild": "scripts/prebuild.mbtx",

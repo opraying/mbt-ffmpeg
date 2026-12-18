@@ -1,16 +1,22 @@
-// libswresample facade. Link flags come from scripts/prebuild.mbtx
+// libswresample facade (native + js). Link flags come from scripts/prebuild.mbtx
 // (generated/SwResample/link.json); include flags from ${build.FFMPEG_STUB_CC_FLAGS}.
 import {
-  "opraying/ffmpeg/FfmpegRuntime",
   "opraying/ffmpeg/AvUtil",
+  "opraying/ffmpeg/FfmpegRuntime",
   "moonbitlang/core/encoding/utf8",
 }
 
 pkgtype(kind: "library")
 
-supported_targets = "native"
+supported_targets = "native+js"
 
 options(
   "native-stub": [ "glue.c" ],
   link: { "native": { "stub-cc-flags": "${build.FFMPEG_STUB_CC_FLAGS}" } },
+  targets: {
+    "swresample_native.mbt": [ "native" ],
+    "swresample_js.mbt": [ "js" ],
+    "swresample_test.mbt": [ "native" ],
+    "swresample_js_test.mbt": [ "js" ],
+  },
 )

@@ -1,4 +1,4 @@
-// ffprobe-style smoke example over the day-one probe slice.
+// ffprobe-style smoke example (native + js).
 import {
   "opraying/ffmpeg/AvUtil",
   "opraying/ffmpeg/AvCodec",
@@ -9,4 +9,4 @@ import {
 
 pkgtype(kind: "executable")
 
-supported_targets = "native"
+supported_targets = "native+js"

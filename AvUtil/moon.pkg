@@ -1,4 +1,4 @@
-// libavutil facade. Link flags come from scripts/prebuild.mbtx
+// libavutil facade (native + js). Link flags come from scripts/prebuild.mbtx
 // (generated/AvUtil/link.json); include flags from ${build.FFMPEG_STUB_CC_FLAGS}.
 import {
   "opraying/ffmpeg/FfmpegRuntime",
@@ -7,9 +7,14 @@ import {
 
 pkgtype(kind: "library")
 
-supported_targets = "native"
+supported_targets = "native+js"
 
 options(
   "native-stub": [ "glue.c" ],
   link: { "native": { "stub-cc-flags": "${build.FFMPEG_STUB_CC_FLAGS}" } },
+  targets: {
+    "avutil_native.mbt": [ "native" ],
+    "avutil_js.mbt": [ "js" ],
+    "avutil_native_test.mbt": [ "native" ],
+  },
 )

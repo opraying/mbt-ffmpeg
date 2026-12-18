@@ -1,80 +1,34 @@
 # ffmpeg (`opraying/ffmpeg`) — consumer guide
 
-MoonBit bindings for FFmpeg's libav* C libraries. **Native-only**
-(`--target native`); there is no JS/Wasm build because FFmpeg is a
-native C library. Link flags are resolved at build time by
-`pkg-config` (see [Host requirements](#host-requirements)) — consumers
-never pass `-lavcodec` etc. themselves.
-
-## Architecture
-
-- `FfmpegRuntime` — shared error type (`FFmpegError(code, message)`)
-  and the C helpers every other package links against.
-- One package per C library: `AvUtil` (libavutil), `AvCodec`
-  (libavcodec), `AvFormat` (libavformat). `AvFilter`, `SwScale`,
-  `SwResample`, `AvDevice` follow the same shape.
-- Low-level facades are generated from headers; idiomatic overlays sit
-  next to them. Handles (`FormatContext`, later `CodecContext`,
-  `Frame`, `Packet`) are GC-tracked: dropping the last reference
-  closes/frees them, and each handle also has an explicit,
-  idempotent `close()`/`free()` for deterministic release.
+Cross-platform MoonBit bindings for FFmpeg's libav* C libraries
+(`supported_targets = "native+js"`):
+- **Native** (macOS, iOS, Android, Linux): link flags are resolved at build
+  time by `scripts/prebuild.mbtx` from host `pkg-config` or a cross-target
+  LGPL prefix (`FFMPEG_TARGET` / `FFMPEG_PREFIX`).
+- **Web / Wasm** (`--target js`): loads an Emscripten-compiled FFmpeg Wasm
+  module via `wasm/bridge.mjs` (`initFfmpegWasm()`) and exposes the same
+  MoonBit package API.
 
 ## Packages
 
-| Package | Wraps | Day-one surface |
+| Package | Wraps | Public surface |
 | --- | --- | --- |
-| `opraying/ffmpeg/FfmpegRuntime` | shared runtime | `FFmpegError`, `error_message`, `check` |
-| `opraying/ffmpeg/AvUtil` | libavutil | `version_major/minor/micro`, `configuration`, `rescale_q`, `AV_TIME_BASE` |
-| `opraying/ffmpeg/AvCodec` | libavcodec | version queries, `codec_name`, `decoder_exists` |
-| `opraying/ffmpeg/AvFormat` | libavformat | `FormatContext`, `open_input`, `stream_count/codec_name/duration`, `duration`, `close` |
-
-## Common Usage Patterns
-
-```moonbit
-import {
-  "opraying/ffmpeg/AvFormat",
-  "opraying/ffmpeg/FfmpegRuntime",
-  "moonbitlang/core/encoding/utf8",
-}
-
-// `path` is UTF-8 bytes (libav takes C strings), no interior NUL.
-let ctx = try {
-  @AvFormat.open_input(@utf8.encode("tone.wav"))
-} catch {
-  e : @FfmpegRuntime.FFmpegError => abort("open failed: \{e}")
-}
-println("streams: \{ctx.stream_count()}")
-match ctx.stream_codec_name(0) {
-  Some(name) => println("stream 0 codec: \{name}")
-  None => ()
-}
-ctx.close() // idempotent; the GC finalizer would also close on drop
-```
-
-Errors from every fallible binding raise
-`@FfmpegRuntime.FFmpegError(code~, message~)`, where `code` is the raw
-negative libav `AVERROR` value and `message` is `av_strerror(code)`.
+| `opraying/ffmpeg/FfmpegRuntime` | shared runtime | `FFmpegError`, `ErrorKind`, `averror_eof/eagain/...`, `error_message`, `check`, `backend_name`, `is_wasm_ready` |
+| `opraying/ffmpeg/AvUtil` | `libavutil` | `Frame` (safe `has_plane`/`plane_bytes`/`copy_plane_from`), `Rational`, `Dictionary`, `rescale_q`, `AV_TIME_BASE` |
+| `opraying/ffmpeg/AvCodec` | `libavcodec` | `Codec`, `CodecContext`, `Packet`, `ReceiveOutcome`, `send_packet`, `receive_frame` |
+| `opraying/ffmpeg/AvFormat` | `libavformat` | `FormatContext`, `open_input`, `read_packet`, `find_best_stream`, `stream_*`, `duration`, `close` |
+| `opraying/ffmpeg/SwScale` | `libswscale` | `SwsContext`, `get_context`, `scale`, `AV_PIX_FMT_*`, `SWS_*` |
+| `opraying/ffmpeg/SwResample` | `libswresample` | `Context`, `Params`, `open`, `convert`, `flush`, `SAMPLE_FMT_*`, `CHANNEL_LAYOUT_*` |
 
 ## Consumer Invariants & Pitfalls
 
-- **You need FFmpeg development libraries on the build host**
-  (Homebrew `ffmpeg` on macOS; `libav*-dev` on Linux; a Nix shell
-  exposing `.pc` files). Without them the build fails at link time
-  with undefined `av_*` symbols. Point `FFMPEG_PKG_CONFIG_PATH` at
-  the directory containing `libavcodec.pc` for non-standard prefixes.
-- **Paths are `Bytes`, not `String`**: pass UTF-8 via
-  `@utf8.encode(path)`; interior NUL bytes
-  are rejected with `EINVAL`. String convenience wrappers arrive with
-  the overlays.
-- **Durations**: container/stream durations are in `AV_TIME_BASE`
-  (microsecond) units; unknown durations are `None`, never `-1` or
-  `INT64_MIN` leaking through the API.
-- **Threads**: libav contexts are not internally synchronized for
-  concurrent use of one handle. The MoonBit native runtime is
-  single-threaded RC; do not share a `FormatContext` across OS
-  threads. Decoding, where supported, releases nothing into C
-  callbacks on day one.
-- **Version skew**: the bindings target the FFmpeg version installed
-  on the host (9.x / libavcodec 63 at time of writing). APIs are
-  versioned by the host headers the generator reads; mixing headers
-  from one FFmpeg with libraries from another is unsupported.
+- **Native host**: needs FFmpeg dev libraries (`brew install ffmpeg` on macOS,
+  `libav*-dev` on Linux, or `FFMPEG_PREFIX` pointing to a `build-ffmpeg.sh`
+  LGPL slice for iOS/Android/macOS static builds).
+- **Web / JS**: call `initFfmpegWasm()` from `wasm/bridge.mjs` before invoking
+  C-backed decode/demux APIs; otherwise they raise
+  `FFmpegError` with `kind() == NotInitialized`.
+- **No raw pointers in public API**: frame plane data crosses as safe MoonBit
+  `Bytes` (`plane_bytes` / `copy_plane_from`).
+- **Handles**: every owning handle has an idempotent `close()` plus a native
+  Class-A GC finalizer on drop.

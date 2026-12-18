@@ -339,3 +339,60 @@ int32_t mbt_avutil_dict_count(moonbit_value_t obj) {
   AVDictionary *dict = mbt_avutil_unwrap_dict(obj);
   return dict == NULL ? 0 : av_dict_count(dict);
 }
+
+/* ------------------------------------------------------------------ */
+/* Safe Bytes-based plane accessors (no raw pointers exposed to MBT).  */
+/* ------------------------------------------------------------------ */
+
+extern const void *mbt_ffmpeg_bytes_ptr(moonbit_bytes_t b);
+extern size_t mbt_ffmpeg_bytes_len(moonbit_bytes_t b);
+
+int32_t mbt_avutil_frame_has_plane(moonbit_value_t obj, int32_t index) {
+  AVFrame *frame = mbt_avutil_unwrap_frame(obj);
+  if (frame == NULL || index < 0 || index >= AV_NUM_DATA_POINTERS) {
+    return 0;
+  }
+  return frame->data[index] != NULL ? 1 : 0;
+}
+
+moonbit_bytes_t mbt_avutil_frame_plane_bytes(moonbit_value_t obj, int32_t index,
+                                             int32_t length, int32_t *ok_out) {
+  ok_out[0] = 0;
+  AVFrame *frame = mbt_avutil_unwrap_frame(obj);
+  if (frame == NULL || index < 0 || index >= AV_NUM_DATA_POINTERS ||
+      frame->data[index] == NULL || length < 0) {
+    return moonbit_make_bytes_raw(0);
+  }
+  moonbit_bytes_t out = moonbit_make_bytes_raw(length);
+  if (out == NULL) {
+    return moonbit_make_bytes_raw(0);
+  }
+  if (length > 0) {
+    memcpy(out, frame->data[index], (size_t)length);
+  }
+  ok_out[0] = 1;
+  return out;
+}
+
+int32_t mbt_avutil_frame_copy_plane_from(moonbit_value_t obj, int32_t index,
+                                         moonbit_bytes_t src) {
+  AVFrame *frame = mbt_avutil_unwrap_frame(obj);
+  if (frame == NULL || index < 0 || index >= AV_NUM_DATA_POINTERS ||
+      frame->data[index] == NULL) {
+    return AVERROR(EINVAL);
+  }
+  if (!av_frame_is_writable(frame)) {
+    int rc = av_frame_make_writable(frame);
+    if (rc < 0) {
+      return rc;
+    }
+  }
+  size_t n = mbt_ffmpeg_bytes_len(src);
+  if (frame->buf[index] != NULL && n > (size_t)frame->buf[index]->size) {
+    return AVERROR(EINVAL);
+  }
+  if (n > 0) {
+    memcpy(frame->data[index], mbt_ffmpeg_bytes_ptr(src), n);
+  }
+  return 0;
+}

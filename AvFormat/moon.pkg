@@ -1,8 +1,12 @@
-// libavformat facade. Link flags come from scripts/prebuild.mbtx
+// libavformat facade (native + js). Link flags come from scripts/prebuild.mbtx
 // (generated/AvFormat/link.json); include flags from ${build.FFMPEG_STUB_CC_FLAGS}.
 import {
   "opraying/ffmpeg/FfmpegRuntime",
   "opraying/ffmpeg/AvCodec",
+}
+
+#cfg(target="native")
+import {
   "moonbitlang/core/encoding/utf8",
 }
 
@@ -10,11 +14,21 @@ import {
   "opraying/ffmpeg/AvUtil",
 } for "wbtest"
 
+import {
+  "moonbitlang/core/encoding/utf8",
+} for "test"
+
 pkgtype(kind: "library")
 
-supported_targets = "native"
+supported_targets = "native+js"
 
 options(
   "native-stub": [ "glue.c" ],
   link: { "native": { "stub-cc-flags": "${build.FFMPEG_STUB_CC_FLAGS}" } },
+  targets: {
+    "avformat_native.mbt": [ "native" ],
+    "avformat_js.mbt": [ "js" ],
+    "avformat_test.mbt": [ "native" ],
+    "avformat_js_test.mbt": [ "js" ],
+  },
 )

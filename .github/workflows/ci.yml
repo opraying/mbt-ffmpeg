@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+
+jobs:
+  check-and-test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install FFmpeg dev libraries (LGPL)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config \
+            ffmpeg \
+            libavutil-dev \
+            libavcodec-dev \
+            libavformat-dev \
+            libswscale-dev \
+            libswresample-dev \
+            libavfilter-dev
+
+      - name: Install MoonBit
+        run: |
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
+          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+
+      - name: Tree invariants
+        run: ./scripts/check-tree.sh
+
+      - name: Native check & test
+        run: |
+          moon check --deny-warn --target native
+          moon test --target native \
+            -p opraying/ffmpeg/FfmpegRuntime \
+            -p opraying/ffmpeg/AvUtil \
+            -p opraying/ffmpeg/AvCodec \
+            -p opraying/ffmpeg/AvFormat \
+            -p opraying/ffmpeg/SwScale \
+            -p opraying/ffmpeg/SwResample
+
+      - name: JS target check & test
+        run: |
+          moon check --deny-warn --target js
+          moon test --target js \
+            -p opraying/ffmpeg/FfmpegRuntime \
+            -p opraying/ffmpeg/AvUtil \
+            -p opraying/ffmpeg/AvCodec \
+            -p opraying/ffmpeg/AvFormat \
+            -p opraying/ffmpeg/SwScale \
+            -p opraying/ffmpeg/SwResample
+
+      - name: Shell script syntax check
+        run: |
+          bash -n scripts/build-ffmpeg.sh
+          bash -n scripts/ffmpeg-build.sh
+          bash -n scripts/ci.sh

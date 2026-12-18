@@ -6,24 +6,74 @@ import {
 }
 
 // Values
+pub const AVERROR_NOT_INITIALIZED : Int32 = -1347179086
+
+pub fn averror_eagain() -> Int32
+
+pub fn averror_einval() -> Int32
+
+pub fn averror_enoent() -> Int32
+
+pub fn averror_enomem() -> Int32
+
+pub fn averror_enosys() -> Int32
+
+pub fn averror_eof() -> Int32
+
+pub fn averror_invaliddata() -> Int32
+
+pub fn backend_name() -> String
+
 pub fn check(Int32) -> Unit raise FFmpegError
 
 pub fn check_opt(Int32) -> String?
 
+pub fn classify_error(Int32) -> ErrorKind
+
 pub fn error_message(Int32) -> String
+
+pub fn is_again(Int32) -> Bool
+
+pub fn is_eof(Int32) -> Bool
+
+pub fn is_wasm_ready() -> Bool
 
 // Errors
 #derive(Eq, @debug.Debug)
 pub(all) suberror FFmpegError {
   FFmpegError(code~ : Int32, message~ : String)
 }
+pub fn FFmpegError::code(Self) -> Int32
 pub fn FFmpegError::equal(Self, Self) -> Bool
+pub fn FFmpegError::is_again(Self) -> Bool
+pub fn FFmpegError::is_eof(Self) -> Bool
+pub fn FFmpegError::kind(Self) -> ErrorKind
+pub fn FFmpegError::message(Self) -> String
 pub fn FFmpegError::not_equal(Self, Self) -> Bool
+pub fn FFmpegError::not_initialized(String) -> Self
 pub fn FFmpegError::output(Self, &Logger) -> Unit
 pub fn FFmpegError::to_string(Self) -> String
+pub fn FFmpegError::unsupported(String) -> Self
 pub impl Show for FFmpegError
 
 // Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum ErrorKind {
+  Eof
+  Again
+  InvalidArg
+  NoMemory
+  NotFound
+  InvalidData
+  NotInitialized
+  Unsupported
+  Other
+}
+pub fn ErrorKind::equal(Self, Self) -> Bool
+pub fn ErrorKind::not_equal(Self, Self) -> Bool
+pub fn ErrorKind::output(Self, &Logger) -> Unit
+pub fn ErrorKind::to_string(Self) -> String
+pub impl Show for ErrorKind
 
 // Type aliases
 

@@ -1,4 +1,15 @@
 {
   "package": "FfmpegRuntime",
-  "pkg_config": ["libavutil"]
+  "pkg_config": [
+    "libavutil"
+  ],
+  "static_libs": [
+    "avutil"
+  ],
+  "apple_frameworks": [
+    "CoreFoundation"
+  ],
+  "android_libs": [
+    "m"
+  ]
 }

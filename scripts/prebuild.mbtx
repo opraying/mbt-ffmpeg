@@ -10,35 +10,16 @@ import {
 ----
 // ffmpeg pre-build config script (moon.mod: "--moonbit-unstable-prebuild").
 //
-// moon compiles and runs this before every build/test, for this module and
-// for any module that depends on it. It prints one JSON object on stdout:
-//
-//   vars:         FFMPEG_HOST, FFMPEG_FOUND ("1"/"0"), and
-//                 FFMPEG_STUB_CC_FLAGS (pkg-config --cflags for every libav*
-//                 module, consumed as ${build.FFMPEG_STUB_CC_FLAGS} in
-//                 per-package moon.pkg stub-cc-flags).
-//   link_configs: one entry per package in generated/<Pkg>/link.json with
-//                 that package's `pkg-config --libs` flags. moon propagates
-//                 flags to every executable/test transitively importing the
-//                 package, so moon.pkg files carry NO link flags and NO
-//                 machine-local paths (no user-home paths, no fixed install prefixes).
-//
-// Discovery order for the libav* .pc directory (first containing
-// libavcodec.pc wins):
-//   1. $FFMPEG_PKG_CONFIG_PATH
-//   2. entries of $PKG_CONFIG_PATH
-//   3. `brew --prefix ffmpeg` + "/lib/pkgconfig"   (macOS)
-//   4. /opt/homebrew/opt/ffmpeg/lib/pkgconfig, /usr/local/opt/ffmpeg/lib/pkgconfig
-//   5. /opt/homebrew/lib/pkgconfig, /usr/local/lib/pkgconfig,
-//      /usr/lib/pkgconfig, /usr/lib/x86_64-linux-gnu/pkgconfig,
-//      /usr/lib/aarch64-linux-gnu/pkgconfig
-//   6. plain `pkg-config` default search path (Nix dev shells, system pkgs)
-// If nothing is found we emit FFMPEG_FOUND=0 with empty link_configs and a
-// warning on stderr; linking then fails loudly with undefined av_* symbols
-// instead of a cryptic prebuild crash (pure-logic packages still check).
-//
-// Host-only for now (darwin/linux). Windows is a silent no-op (future:
-// vcpkg/NuGet discovery), as is any non-native backend.
+// Supports:
+//   1. Non-native targets (js / wasm): emits empty native link_configs cleanly.
+//   2. Cross-platform targets via FFMPEG_TARGET (macos, macos-arm64, ios,
+//      ios-arm64, ios-sim, ios-sim-arm64, android-arm64, android-armv7,
+//      android-x86_64, linux) and/or FFMPEG_PREFIX / FFMPEG_VENDOR_DIR:
+//      resolves <prefix>/include + <prefix>/lib static/dynamic libraries
+//      plus platform frameworks (VideoToolbox, AudioToolbox, CoreMedia, ...)
+//      or Android system libs (-lz -lm).
+//   3. Default native host (unset FFMPEG_TARGET & FFMPEG_PREFIX): zero-config
+//      host pkg-config discovery (Homebrew, Nix, system libav*-dev).
 
 ///|
 fn env_or(name : String, default : String) -> String {
@@ -116,8 +97,29 @@ fn json_field(doc : Json, key : String) -> Json? {
 }
 
 ///|
+fn json_string_array(doc : Json, key : String) -> Array[String] {
+  match json_field(doc, key) {
+    Some(Array(xs)) =>
+      xs.map(fn(x) {
+        match x {
+          String(s) => s
+          other => other.stringify()
+        }
+      })
+    _ => []
+  }
+}
+
+///|
 async fn file_exists(p : String) -> Bool {
   try @fs.kind(p, follow_symlink=true) == Regular catch {
+    _ => false
+  }
+}
+
+///|
+async fn dir_exists(p : String) -> Bool {
+  try @fs.kind(p, follow_symlink=true) == Directory catch {
     _ => false
   }
 }
@@ -130,6 +132,7 @@ fn link_config(package_ : String, link_flags : String) -> Json {
 ///|
 fn emit(
   host : String,
+  target : String,
   found : Bool,
   stub_cc_flags : String,
   configs : Array[Json],
@@ -137,6 +140,7 @@ fn emit(
   let out : Json = {
     "vars": {
       "FFMPEG_HOST": Json::string(host),
+      "FFMPEG_TARGET": Json::string(target),
       "FFMPEG_FOUND": Json::string(if found { "1" } else { "0" }),
       "FFMPEG_STUB_CC_FLAGS": Json::string(stub_cc_flags),
     },
@@ -146,11 +150,17 @@ fn emit(
 }
 
 ///|
-///
-/// Per-package `pkg_config` modules come from `generated/<Pkg>/link.json`
-/// (written by FfmpegTools / check-tree.sh audits them).
-async fn load_link_docs(root : String) -> Array[(String, Array[String])] {
-  let docs = []
+priv struct LinkDoc {
+  pkg : String
+  pkg_config : Array[String]
+  static_libs : Array[String]
+  apple_frameworks : Array[String]
+  android_libs : Array[String]
+}
+
+///|
+async fn load_link_docs(root : String) -> Array[LinkDoc] {
+  let docs : Array[LinkDoc] = []
   let gen = join_path(root, "generated")
   let entries = @fs.readdir(gen, include_hidden=true) catch { _ => return docs }
   let sorted = entries.copy()
@@ -165,16 +175,7 @@ async fn load_link_docs(root : String) -> Array[(String, Array[String])] {
     } catch {
       _ => continue
     }
-    let modules = match json_field(doc, "pkg_config") {
-      Some(Array(xs)) =>
-        xs.map(fn(x) {
-          match x {
-            String(s) => s
-            other => other.stringify()
-          }
-        })
-      _ => []
-    }
+    let modules = json_string_array(doc, "pkg_config")
     if modules.length() == 0 {
       continue
     }
@@ -182,7 +183,10 @@ async fn load_link_docs(root : String) -> Array[(String, Array[String])] {
       Some(String(s)) if s != "" => s
       _ => entry
     }
-    docs.push((pkg, modules))
+    let static_libs = json_string_array(doc, "static_libs")
+    let apple_frameworks = json_string_array(doc, "apple_frameworks")
+    let android_libs = json_string_array(doc, "android_libs")
+    docs.push({ pkg, pkg_config: modules, static_libs, apple_frameworks, android_libs })
   }
   docs
 }
@@ -249,7 +253,6 @@ async fn brew_prefix() -> String? {
 }
 
 ///|
-/// First candidate directory containing libavcodec.pc, if any.
 async fn find_pc_dir() -> String? {
   let candidates : Array[String] = []
   let explicit = trim(env_or("FFMPEG_PKG_CONFIG_PATH", ""))
@@ -286,19 +289,12 @@ async fn find_pc_dir() -> String? {
 }
 
 ///|
-async fn pkg_config(
-  args : Array[String],
-  pc_path : String?,
-) -> String? {
+async fn pkg_config(args : Array[String], pc_path : String?) -> String? {
   let env : Map[String, String] = Map([])
   match pc_path {
     Some(dir) => {
       let cur = env_or("PKG_CONFIG_PATH", "")
-      env["PKG_CONFIG_PATH"] = if cur == "" {
-        dir
-      } else {
-        dir + ":" + cur
-      }
+      env["PKG_CONFIG_PATH"] = if cur == "" { dir } else { dir + ":" + cur }
     }
     None => ()
   }
@@ -328,17 +324,100 @@ fn filter_link_flags(out : String) -> String {
 }
 
 ///|
+fn normalize_target(raw : String) -> String {
+  match trim(raw).to_lower() {
+    "ios" => "ios-arm64"
+    "ios-sim" => "ios-sim-arm64"
+    "macos" | "darwin" => "macos-arm64"
+    "android" => "android-arm64"
+    other => other
+  }
+}
+
+///|
+fn is_apple_target(target : String) -> Bool {
+  target.has_prefix("macos") || target.has_prefix("ios") || target == "darwin"
+}
+
+///|
+fn is_android_target(target : String) -> Bool {
+  target.has_prefix("android")
+}
+
+///|
+async fn resolve_vendor_prefix(root : String, target : String) -> String? {
+  let explicit = trim(env_or("FFMPEG_PREFIX", ""))
+  if explicit != "" && dir_exists(join_path(explicit, "include")) {
+    return Some(explicit)
+  }
+  if target == "" {
+    return None
+  }
+  let vendor_dir = trim(env_or("FFMPEG_VENDOR_DIR", ""))
+  if vendor_dir != "" {
+    let cand = join_path(vendor_dir, target)
+    if dir_exists(join_path(cand, "include")) {
+      return Some(cand)
+    }
+  }
+  let local_cand = join_path(join_path(root, "vendor"), target)
+  if dir_exists(join_path(local_cand, "include")) {
+    return Some(local_cand)
+  }
+  None
+}
+
+///|
+fn build_prefix_link_flags(
+  prefix : String,
+  target : String,
+  doc : LinkDoc,
+) -> String {
+  let lib_dir = join_path(prefix, "lib")
+  let parts : Array[String] = ["-L" + lib_dir]
+  let libs = if doc.static_libs.length() > 0 {
+    doc.static_libs
+  } else {
+    doc.pkg_config.map(fn(m) {
+      if m.has_prefix("lib") { m[3:m.length()].to_owned() } else { m }
+    })
+  }
+  for lib in libs {
+    parts.push("-l" + lib)
+  }
+  if is_apple_target(target) {
+    parts.push("-lz")
+    parts.push("-lbz2")
+    parts.push("-liconv")
+    for fw in doc.apple_frameworks {
+      parts.push("-framework")
+      parts.push(fw)
+    }
+  } else if is_android_target(target) {
+    for slib in doc.android_libs {
+      parts.push("-l" + slib)
+    }
+    parts.push("-Wl,-z,max-page-size=16384")
+  } else {
+    parts.push("-lz")
+    parts.push("-lm")
+    parts.push("-lpthread")
+  }
+  parts.join(" ")
+}
+
+///|
 async fn run() -> Unit {
-  let backend = env_or("MOON_BACKEND", "")
-  if backend != "" && backend != "native" && backend != "llvm" {
-    emit("", false, "", [])
+  let backend = trim(env_or("MOON_BACKEND", "")).to_lower()
+  let raw_target = trim(env_or("FFMPEG_TARGET", "")).to_lower()
+  if (backend != "" && backend != "native" && backend != "llvm") ||
+    raw_target == "js" ||
+    raw_target == "wasm" {
+    emit(backend, if raw_target == "" { "js" } else { raw_target }, false, "", [])
     return
   }
   let platform = host_platform()
-  if platform == "win32" {
-    emit(platform, false, "", [])
-    return
-  }
+  let target = normalize_target(raw_target)
   let root = match @env.get_env_var("MOON_MOD") {
     Some(m) if m != "" => dirname(m)
     _ =>
@@ -348,41 +427,75 @@ async fn run() -> Unit {
       }
   }
   let root = @fs.realpath(root) catch { _ => root }
+  let docs = load_link_docs(root)
+
+  // Mode 1: explicit FFMPEG_PREFIX / FFMPEG_VENDOR_DIR / FFMPEG_TARGET vendor slice
+  match resolve_vendor_prefix(root, target) {
+    Some(prefix) => {
+      let eff_target = if target == "" { platform } else { target }
+      let inc_dir = join_path(prefix, "include")
+      let configs : Array[Json] = []
+      for doc in docs {
+        configs.push(
+          link_config(
+            "opraying/ffmpeg/\{doc.pkg}",
+            build_prefix_link_flags(prefix, eff_target, doc),
+          ),
+        )
+      }
+      let stub_flags = "-O2 -DNDEBUG -I" + inc_dir
+      emit(platform, eff_target, true, stub_flags, configs)
+      return
+    }
+    None =>
+      if target != "" && target != "macos-arm64" && target != "linux" {
+        log(
+          "FFMPEG_TARGET=\{target} requested but no prebuilt prefix found " +
+          "(set FFMPEG_PREFIX or run ./scripts/build-ffmpeg.sh \{target})",
+        )
+        emit(platform, target, false, "", [])
+        return
+      }
+  }
+
+  // Mode 2: default native host pkg-config discovery (zero-config local dev)
+  if platform == "win32" {
+    emit(platform, "win32", false, "", [])
+    return
+  }
   let pc_dir = find_pc_dir()
-  // Probe: even without a found directory, the default search path may work
-  // (Nix dev shells / system packages).
   let probe = pkg_config(["--exists", "libavcodec"], pc_dir)
   if probe is None {
     log(
       "libavcodec.pc not found via pkg-config; set FFMPEG_PKG_CONFIG_PATH " +
-      "(e.g. $(brew --prefix ffmpeg)/lib/pkgconfig) or install FFmpeg dev " +
-      "libraries. Packages will fail to link until then.",
+      "(e.g. $(brew --prefix ffmpeg)/lib/pkgconfig) or FFMPEG_PREFIX, or install " +
+      "FFmpeg dev libraries.",
     )
-    emit(platform, false, "", [])
+    emit(platform, platform, false, "", [])
     return
   }
-  let docs = load_link_docs(root)
-  let configs = []
+  let configs : Array[Json] = []
   let all_modules : Array[String] = []
-  for (pkg, modules) in docs {
-    for m in modules {
+  for doc in docs {
+    for m in doc.pkg_config {
       if !all_modules.contains(m) {
         all_modules.push(m)
       }
     }
-    match pkg_config(["--libs", ..modules], pc_dir) {
+    match pkg_config(["--libs", ..doc.pkg_config], pc_dir) {
       Some(out) =>
         configs.push(
-          link_config("opraying/ffmpeg/\{pkg}", filter_link_flags(out)),
+          link_config("opraying/ffmpeg/\{doc.pkg}", filter_link_flags(out)),
         )
-      None => log("pkg-config --libs \{modules.join(" ")} failed for \{pkg}")
+      None =>
+        log("pkg-config --libs \{doc.pkg_config.join(" ")} failed for \{doc.pkg}")
     }
   }
   let stub_flags = match pkg_config(["--cflags", ..all_modules], pc_dir) {
     Some(out) => "-O2 -DNDEBUG " + filter_link_flags(out)
     None => "-O2 -DNDEBUG"
   }
-  emit(platform, true, stub_flags, configs)
+  emit(platform, platform, true, stub_flags, configs)
 }
 
 ///|

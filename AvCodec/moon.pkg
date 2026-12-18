@@ -1,4 +1,4 @@
-// libavcodec facade. Link flags come from scripts/prebuild.mbtx
+// libavcodec facade (native + js). Link flags come from scripts/prebuild.mbtx
 // (generated/AvCodec/link.json); include flags from ${build.FFMPEG_STUB_CC_FLAGS}.
 import {
   "opraying/ffmpeg/FfmpegRuntime",
@@ -8,9 +8,15 @@ import {
 
 pkgtype(kind: "library")
 
-supported_targets = "native"
+supported_targets = "native+js"
 
 options(
   "native-stub": [ "glue.c" ],
   link: { "native": { "stub-cc-flags": "${build.FFMPEG_STUB_CC_FLAGS}" } },
+  targets: {
+    "avcodec_native.mbt": [ "native" ],
+    "avcodec_js.mbt": [ "js" ],
+    "avcodec_test.mbt": [ "native" ],
+    "avcodec_js_test.mbt": [ "js" ],
+  },
 )

@@ -1,4 +1,17 @@
 {
   "package": "SwScale",
-  "pkg_config": ["libswscale", "libavutil"]
+  "pkg_config": [
+    "libswscale",
+    "libavutil"
+  ],
+  "static_libs": [
+    "swscale",
+    "avutil"
+  ],
+  "apple_frameworks": [
+    "CoreFoundation"
+  ],
+  "android_libs": [
+    "m"
+  ]
 }

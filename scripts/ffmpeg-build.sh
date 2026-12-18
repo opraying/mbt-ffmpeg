@@ -1,26 +1,21 @@
 #!/usr/bin/env bash
-# Unified check, test, build, and run CLI for mbt-ffmpeg.
+# Unified check, test, build, and run CLI for mbt-ffmpeg (native + js).
 #
 # Usage:
-#   ./scripts/ffmpeg-build.sh check [Pkg ...]
-#   ./scripts/ffmpeg-build.sh test  [Pkg ...]
+#   ./scripts/ffmpeg-build.sh check [Pkg ...]     # native check (--deny-warn)
+#   ./scripts/ffmpeg-build.sh test  [Pkg ...]     # native test
+#   ./scripts/ffmpeg-build.sh check-js            # js check (--deny-warn)
+#   ./scripts/ffmpeg-build.sh test-js [Pkg ...]   # js test
 #   ./scripts/ffmpeg-build.sh run   <pkg_or_example> [-- args...]
 #   ./scripts/ffmpeg-build.sh probe [media-file]
-#   ./scripts/ffmpeg-build.sh generate   (header inventory; generator WIP)
-#
-# Builds must run inside the shared core workspace (or an ephemeral
-# <task>-<MMDD> workspace) — see AGENTS.md "Workspace & Temporary Files".
-# This script only forwards to a single `moon` process; it never loops
-# per-package check/test invocations.
+#   ./scripts/ffmpeg-build.sh generate
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 cd "${REPO_ROOT}"
 
-# Best-effort pkg-config discovery for direct `moon` runs outside the
-# prebuild hook (the hook itself re-discovers; see scripts/prebuild.mbtx).
-if [[ -z "${FFMPEG_PKG_CONFIG_PATH:-}" ]]; then
+if [[ -z "${FFMPEG_PKG_CONFIG_PATH:-}" && -z "${FFMPEG_PREFIX:-}" ]]; then
   if command -v brew >/dev/null 2>&1; then
     _ffmpeg_prefix="$(brew --prefix ffmpeg 2>/dev/null || true)"
     if [[ -n "${_ffmpeg_prefix}" && -d "${_ffmpeg_prefix}/lib/pkgconfig" ]]; then
@@ -29,7 +24,6 @@ if [[ -z "${FFMPEG_PKG_CONFIG_PATH:-}" ]]; then
   fi
 fi
 
-# Default package set for whole-module check/test (linkable on this host).
 ALL_PACKAGES="FfmpegRuntime AvUtil AvCodec AvFormat SwScale SwResample"
 
 usage() {
@@ -38,17 +32,13 @@ Usage:
   ./scripts/ffmpeg-build.sh <command> [args...]
 
 Commands:
-  check [Pkg ...]     One `moon check --deny-warn --target native` process
-                      over the whole module (or named packages via -p).
-  test [Pkg ...]      `moon test --target native` over named packages
-                      (default: all linkable packages).
-  run <path> [-- ..]  `moon run <path> --target native`.
-  probe [file]        Generate a 1s 880Hz WAV fixture with the system
-                      ffmpeg CLI (into scratchpad/) and run
-                      examples/probe against it.
-  generate            Print the libav* header inventory (function names per
-                      header) used to seed manifests. The FfmpegTools
-                      generator proper is a later milestone; see BUILD.md.
+  check [Pkg ...]     One 'moon check --deny-warn --target native' process
+  test [Pkg ...]      'moon test --target native' over named packages
+  check-js            One 'moon check --deny-warn --target js' process
+  test-js [Pkg ...]   'moon test --target js' over named packages
+  run <path> [-- ..]  'moon run <path> --target native'
+  probe [file]        Generate a 1s 880Hz WAV fixture and run examples/probe
+  generate            Print libav* header inventory
 EOF
 }
 
@@ -59,9 +49,6 @@ strip_pkg_prefix() {
   echo "${p}"
 }
 
-# `moon -p` filters are canonicalized relative to the MOON_WORK root, not
-# the repo root, so a bare package name fails from an out-of-repo
-# (ephemeral) workspace. Translate to a workspace-root-relative path.
 pkg_filter() {
   local pkg_name="$1"
   if [[ -n "${MOON_WORK:-}" ]]; then
@@ -90,8 +77,20 @@ cmd_test() {
   local pkgs
   if [[ $# -gt 0 ]]; then pkgs="$*"; else pkgs="$ALL_PACKAGES"; fi
   local args=()
-  for p in $pkgs; do args+=(-p "$(strip_pkg_prefix "$p")"); done
+  for p in $pkgs; do args+=(-p "opraying/ffmpeg/$(strip_pkg_prefix "$p")"); done
   moon test --target native "${args[@]}"
+}
+
+cmd_check_js() {
+  moon check --deny-warn --target js
+}
+
+cmd_test_js() {
+  local pkgs
+  if [[ $# -gt 0 ]]; then pkgs="$*"; else pkgs="$ALL_PACKAGES"; fi
+  local args=()
+  for p in $pkgs; do args+=(-p "opraying/ffmpeg/$(strip_pkg_prefix "$p")"); done
+  moon test --target js "${args[@]}"
 }
 
 cmd_run() {
@@ -108,8 +107,6 @@ cmd_probe() {
   fi
   ffmpeg -y -v error -f lavfi -i "sine=frequency=880:duration=1" \
     -c:a pcm_s16le "${fixture}"
-  # `moon run` executes from the workspace root, not the repo root:
-  # hand the probe an absolute path.
   case "${fixture}" in
     /*) ;;
     *) fixture="$(pwd)/${fixture}" ;;
@@ -137,6 +134,8 @@ CMD="$1"; shift
 case "${CMD}" in
   check) cmd_check "$@" ;;
   test) cmd_test "$@" ;;
+  check-js) cmd_check_js ;;
+  test-js) cmd_test_js "$@" ;;
   run) cmd_run "$@" ;;
   probe) cmd_probe "$@" ;;
   generate) cmd_generate "$@" ;;

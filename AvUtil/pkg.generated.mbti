@@ -58,15 +58,17 @@ pub fn Dictionary::set(Self, String, String) -> Unit raise @FfmpegRuntime.FFmpeg
 #alias(AVFrame)
 pub type Frame
 pub fn Frame::close(Self) -> Unit
+pub fn Frame::copy_plane_from(Self, Int32, Bytes) -> Unit raise @FfmpegRuntime.FFmpegError
 pub fn Frame::format(Self) -> Int32
 pub fn Frame::get_buffer(Self, Int32) -> Unit raise @FfmpegRuntime.FFmpegError
+pub fn Frame::has_plane(Self, Int32) -> Bool
 pub fn Frame::height(Self) -> Int32
 pub fn Frame::is_closed(Self) -> Bool
 pub fn Frame::is_writable(Self) -> Bool
 pub fn Frame::make_writable(Self) -> Unit raise @FfmpegRuntime.FFmpegError
 pub fn Frame::nb_samples(Self) -> Int32
 pub fn Frame::new() -> Self raise @FfmpegRuntime.FFmpegError
-pub fn Frame::plane_data(Self, Int32) -> FrameRawPtr
+pub fn Frame::plane_bytes(Self, Int32, Int32) -> Bytes?
 pub fn Frame::plane_linesize(Self, Int32) -> Int32
 pub fn Frame::ref_from(Self, Self) -> Unit raise @FfmpegRuntime.FFmpegError
 pub fn Frame::sample_rate(Self) -> Int32
@@ -78,17 +80,15 @@ pub fn Frame::set_width(Self, Int32) -> Unit
 pub fn Frame::unref(Self) -> Unit
 pub fn Frame::width(Self) -> Int32
 
-#external
-pub type FrameRawPtr
-pub fn FrameRawPtr::is_null(Self) -> Bool
-
 #derive(Eq, @debug.Debug)
 pub struct Rational {
   num : Int64
   den : Int64
 }
+pub fn Rational::equal(Self, Self) -> Bool
 pub fn Rational::is_valid(Self) -> Bool
 pub fn Rational::new(Int64, Int64) -> Self
+pub fn Rational::not_equal(Self, Self) -> Bool
 pub fn Rational::rescale(Self, Int64, Self) -> Int64
 
 // Type aliases

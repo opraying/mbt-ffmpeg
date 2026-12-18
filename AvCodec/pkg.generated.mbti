@@ -72,11 +72,7 @@ pub fn Packet::stream_index(Self) -> Int32
 pub fn Packet::unref(Self) -> Unit
 pub fn Packet::with_data(Bytes) -> Self raise @FfmpegRuntime.FFmpegError
 
-#external
-pub type PacketRawPtr
-pub fn PacketRawPtr::is_null(Self) -> Bool
-
-pub enum ReceiveOutcome {
+pub(all) enum ReceiveOutcome {
   Frame(@AvUtil.Frame)
   Eagain
   Eof
