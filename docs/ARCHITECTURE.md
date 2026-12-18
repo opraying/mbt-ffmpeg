@@ -51,6 +51,8 @@ libav* (system)        discovered by pkg-config, linked via prebuild
 | `SwrContext*` | `SwResample.Context` | `swr_free` |
 | `AVFilterGraph*` | `AvFilter.FilterGraph` | `avfilter_graph_free` |
 | `AVFilterContext*` | borrowed `FilterContext` view (graph-owned) | never freed on its own |
+| `AVBufferRef*` (`AVHWDeviceContext`) | `HwDeviceContext` | `av_buffer_unref` |
+| `AVBSFContext*` | `BitstreamFilter` | `av_bsf_free` |
 | `AVBufferRef*`, `AVDictionary*` | `Dictionary` | refcount unref / `av_dict_free` |
 | `const AVCodec*`, `const char*` | borrowed; never freed, copied out if stringified | — |
 
@@ -220,9 +222,10 @@ graphs) whose MoonBit closures need the usual upcall discipline.
 
 ## Platform notes
 
-- Multi-target module (`supported_targets = "native+js"` in `moon.mod`): native (macOS, iOS, Android, Linux) + Web/Wasm (`--target js`).
-- Windows discovery is a silent no-op today; set
-  `FFMPEG_PKG_CONFIG_PATH` (vcpkg/NuGet prefix) once available.
+- Multi-target module (`supported_targets = "native+js"` in `moon.mod`): native (macOS, iOS, Android, Linux, Windows) + Web/Wasm (`--target js`).
+- Windows: `FFMPEG_TARGET=windows-x86_64` / `windows-arm64` links a MinGW/Zig-CC
+  LGPL prefix (`-lws2_32 -lbcrypt …`). Host MSYS2 / vcpkg `.pc` files are used
+  when `FFMPEG_TARGET` is unset.
 - Licensing posture mirrors rust-ffmpeg: bindings Apache-2.0, FFmpeg
   LGPLv2.1+ (GPLv3 in `--enable-gpl` builds such as Homebrew's); the
   consumer owns that compliance surface.
@@ -235,6 +238,7 @@ graphs) whose MoonBit closures need the usual upcall discipline.
 | macOS native | Homebrew `ffmpeg` `.pc` | GitHub `macos-latest` CI |
 | `macos-arm64`, `ios-arm64`, `ios-sim-arm64` | `FFMPEG_TARGET` LGPL static + Apple frameworks | `scripts/build-ffmpeg.sh` |
 | `android-arm64`, `android-armv7`, `android-x86_64` | `FFMPEG_TARGET` LGPL static + `-lz -lm`, 16 KB ELF | `scripts/build-ffmpeg.sh` |
+| `windows-x86_64`, `windows-arm64` | `FFMPEG_TARGET` LGPL static + Win32 libs (`ws2_32`, `bcrypt`, …) | `scripts/build-ffmpeg.sh` (`zig cc` or `*-w64-mingw32-gcc`) |
 | Web / Wasm | Emscripten LGPL + `wasm/mbt_ffmpeg_wasm.c` | `--target js`; live handle tables for AvUtil/AvCodec/AvFormat/SwScale/SwResample/AvFilter/AvDevice |
 
 CI (`.github/workflows/ci.yml`) on Ubuntu 24.04 and macOS runs
@@ -273,11 +277,13 @@ cross-module acceptance program:
   (`<pkg>_js.mbt`) via `moon.pkg` `targets`.
 - **Native cross-targets**: `scripts/prebuild.mbtx` supports `FFMPEG_TARGET`
   (`macos-arm64`, `ios-arm64`, `ios-sim-arm64`, `android-arm64`,
-  `android-armv7`, `android-x86_64`, `linux`) and `FFMPEG_PREFIX` /
+  `android-armv7`, `android-x86_64`, `linux`, `windows-x86_64`,
+  `windows-arm64`) and `FFMPEG_PREFIX` /
   `FFMPEG_VENDOR_DIR`, linking LGPL static slices built by
   `scripts/build-ffmpeg.sh` plus Apple frameworks (`VideoToolbox`,
-  `AudioToolbox`, `CoreMedia`, `CoreVideo`, `Security`, `Foundation`)
-  or Android system libs (`-lz -lm` + 16KB page alignment). When unset on
+  `AudioToolbox`, `CoreMedia`, `CoreVideo`, `Security`, `Foundation`),
+  Android system libs (`-lz -lm` + 16KB page alignment), or Windows GNU
+  libs (`-lws2_32 -lbcrypt -lsecur32 -lole32 …`). When unset on
   a native host, zero-config host `pkg-config` discovery remains the default.
 - **Web / Wasm (`--target js`)**: `scripts/build-ffmpeg.sh wasm` builds LGPL
   `libav*.a` with Emscripten (`emconfigure`/`emmake`) and links

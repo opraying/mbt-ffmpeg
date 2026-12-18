@@ -4,9 +4,10 @@
 // libavutil (opraying/ffmpeg/AvUtil) — foundation layer (native + js).
 //
 // Shared pure-MoonBit types and constants (Rational, time bases, pixel
-// formats, sample formats, channel layouts, log levels) live here;
-// backend-specific Frame, Dictionary, AudioFifo, and libavutil C/Wasm
-// calls live in avutil_native.mbt and avutil_js.mbt.
+// formats, sample formats, channel layouts, log levels, hardware-device
+// type listing) live here; backend-specific Frame, Dictionary, AudioFifo,
+// HwDeviceContext, and libavutil C/Wasm calls live in avutil_native.mbt
+// and avutil_js.mbt.
 
 ///|
 /// `LIBAVUTIL_VERSION_INT` of the linked (or Wasm) libavutil.
@@ -1291,4 +1292,25 @@ pub fn sample_buffer_size(
 ) -> Int32 {
   let bps = SampleFormat::from_int(fmt).bytes_per_sample()
   bps * channels * nb_samples
+}
+
+///|
+/// `AV_HWDEVICE_TYPE_NONE` (0).
+pub const HWDEVICE_TYPE_NONE : Int32 = 0
+
+///|
+/// Registered hardware-device types (`av_hwdevice_iterate_types`).
+/// Empty when the backend has no libavutil (JS without Wasm).
+pub fn list_hw_device_types() -> Array[Int32] {
+  let out : Array[Int32] = []
+  let mut prev = HWDEVICE_TYPE_NONE
+  while true {
+    let next = hwdevice_iterate_types(prev)
+    if next == HWDEVICE_TYPE_NONE {
+      break
+    }
+    out.push(next)
+    prev = next
+  }
+  out
 }

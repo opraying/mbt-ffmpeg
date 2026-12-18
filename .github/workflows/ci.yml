@@ -87,8 +87,13 @@ jobs:
             -o scratchpad/mbt_ffmpeg_wasm.o
           node wasm/test-bridge.mjs
 
+      - name: AddressSanitizer C-ABI + pipeline
+        if: runner.os == 'Linux'
+        run: ./scripts/check-asan.sh
+
       - name: Shell script syntax check
         run: |
           bash -n scripts/build-ffmpeg.sh
           bash -n scripts/ffmpeg-build.sh
           bash -n scripts/ci.sh
+          bash -n scripts/check-asan.sh

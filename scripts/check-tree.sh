@@ -42,7 +42,11 @@ banned = re.compile(r"/Users/[A-Za-z0-9._-]+|/nix/store/")
 source_globs = ["**/*.mbt", "**/*.mbtx", "**/*.c", "**/*.h", "**/moon.pkg", "**/moon.mod"]
 for pattern in source_globs:
     for path in sorted(glob.glob(pattern, recursive=True)):
-        if path.startswith("scratchpad/") or "/_build/" in path:
+        if (
+            path.startswith("scratchpad/")
+            or path.startswith("_build/")
+            or "/_build/" in path
+        ):
             continue
         text = open(path, errors="ignore").read()
         for i, line in enumerate(text.splitlines(), 1):

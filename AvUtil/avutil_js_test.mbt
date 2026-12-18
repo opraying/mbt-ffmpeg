@@ -112,6 +112,22 @@ extern "js" fn js_install_avutil_mock() -> Unit =
   #|         if (c === 4 || c === 9 || c === 10 || c === 11) return 8;
   #|         return 0;
   #|       }
+  #|       case "mbt_wasm_hwdevice_find_type_by_name": {
+  #|         const s = readStr(a[0], a[1]);
+  #|         if (s === "cuda") return 2;
+  #|         if (s === "vaapi") return 3;
+  #|         if (s === "videotoolbox") return 7;
+  #|         if (s === "d3d11va") return 8;
+  #|         if (s === "mediacodec") return 11;
+  #|         if (s === "vulkan") return 12;
+  #|         return 0;
+  #|       }
+  #|       case "mbt_wasm_hwdevice_iterate_types":
+  #|         return (a[0] | 0) === 0 ? 2 : 0;
+  #|       case "mbt_wasm_hwdevice_create":
+  #|         return (a[0] | 0) <= 0 ? -22 : -5;
+  #|       case "mbt_wasm_hwdevice_close":
+  #|         return 0;
   #|       default:
   #|         throw new Error("mbt_ffmpeg_wasm export not found: _" + name);
   #|     }
@@ -126,6 +142,15 @@ extern "js" fn js_install_avutil_mock() -> Unit =
   #|     }
   #|     if (name === "mbt_wasm_pix_fmt_name") return pixName[a0] || "";
   #|     if (name === "mbt_wasm_sample_fmt_name") return sampName[a0] || "";
+  #|     if (name === "mbt_wasm_hwdevice_get_type_name") {
+  #|       if (a0 === 2) return "cuda";
+  #|       if (a0 === 3) return "vaapi";
+  #|       if (a0 === 7) return "videotoolbox";
+  #|       if (a0 === 8) return "d3d11va";
+  #|       if (a0 === 11) return "mediacodec";
+  #|       if (a0 === 12) return "vulkan";
+  #|       return "";
+  #|     }
   #|     return "";
   #|   };
   #|   globalThis.__mbt_ffmpeg_wasm_prev = prev;
@@ -213,5 +238,57 @@ test "AvUtil (js): mock bridge queries with alloc/free balance" {
     Some(msg) => abort(msg)
     None => ()
   }
+  assert_eq(leaks, 0)
+}
+
+///|
+test "AvUtil (js): HwDeviceContext without Wasm is empty / NotInitialized" {
+  ignore(js_finish_avutil_mock())
+  assert_eq(@AvUtil.list_hw_device_types().length(), 0)
+  assert_eq(
+    @AvUtil.hwdevice_find_type_by_name("cuda"),
+    @AvUtil.HWDEVICE_TYPE_NONE,
+  )
+  assert_eq(@AvUtil.hwdevice_get_type_name(2), "")
+  let err : @FfmpegRuntime.FFmpegError? = try {
+    let _ = @AvUtil.HwDeviceContext::create(2)
+    None
+  } catch {
+    e => Some(e)
+  }
+  match err {
+    Some(e) => assert_eq(e.kind(), @FfmpegRuntime.NotInitialized)
+    None => abort("create without Wasm must raise NotInitialized")
+  }
+}
+
+///|
+test "AvUtil (js): HwDeviceContext mock iterate and name round-trip" {
+  js_install_avutil_mock()
+  let types = @AvUtil.list_hw_device_types()
+  assert_true(types.length() >= 1)
+  assert_eq(@AvUtil.hwdevice_find_type_by_name("cuda"), 2)
+  assert_eq(@AvUtil.hwdevice_get_type_name(2), "cuda")
+  let none_err : @FfmpegRuntime.FFmpegError? = try {
+    let _ = @AvUtil.HwDeviceContext::create(0)
+    None
+  } catch {
+    e => Some(e)
+  }
+  match none_err {
+    Some(@FfmpegRuntime.FFmpegError(code~, ..)) => assert_eq(code, -22)
+    None => abort("create(0) must raise EINVAL")
+  }
+  let miss : @FfmpegRuntime.FFmpegError? = try {
+    let _ = @AvUtil.HwDeviceContext::create(2)
+    None
+  } catch {
+    e => Some(e)
+  }
+  match miss {
+    Some(@FfmpegRuntime.FFmpegError(code~, ..)) => assert_true(code < 0)
+    None => abort("mock cuda create must fail (no device)")
+  }
+  let leaks = js_finish_avutil_mock()
   assert_eq(leaks, 0)
 }

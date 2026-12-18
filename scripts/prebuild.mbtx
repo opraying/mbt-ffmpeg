@@ -24,7 +24,8 @@ import {
 //   1. Non-native targets (js / wasm): emits empty native link_configs cleanly.
 //   2. Cross-platform targets via FFMPEG_TARGET (macos, macos-arm64, ios,
 //      ios-arm64, ios-sim, ios-sim-arm64, android-arm64, android-armv7,
-//      android-x86_64, linux) and/or FFMPEG_PREFIX / FFMPEG_VENDOR_DIR:
+//      android-x86_64, linux, windows-x86_64, windows-arm64)
+//      and/or FFMPEG_PREFIX / FFMPEG_VENDOR_DIR:
 //      resolves <prefix>/include + <prefix>/lib static/dynamic libraries
 //      plus platform frameworks (VideoToolbox, AudioToolbox, CoreMedia, ...)
 //      or Android system libs (-lz -lm).
@@ -409,6 +410,8 @@ fn normalize_target(raw : String) -> String {
     "ios-sim" => "ios-sim-arm64"
     "macos" | "darwin" => "macos-arm64"
     "android" => "android-arm64"
+    "windows" | "win32" | "mingw" | "mingw32" | "windows-x64" => "windows-x86_64"
+    "windows-aarch64" => "windows-arm64"
     other => other
   }
 }
@@ -421,6 +424,14 @@ fn is_apple_target(target : String) -> Bool {
 ///|
 fn is_android_target(target : String) -> Bool {
   target.has_prefix("android")
+}
+
+///|
+fn is_windows_target(target : String) -> Bool {
+  target.has_prefix("windows") ||
+  target == "win32" ||
+  target == "mingw32" ||
+  target == "mingw"
 }
 
 ///|
@@ -477,6 +488,19 @@ fn build_prefix_link_flags(
       parts.push("-l" + slib)
     }
     parts.push("-Wl,-z,max-page-size=16384")
+  } else if is_windows_target(target) {
+    // MinGW / Zig-CC / MSVC-compatible GNU prefixes. FFmpeg's Windows
+    // static libs pull Win32 sockets, bcrypt, COM, and GDI.
+    parts.push("-lws2_32")
+    parts.push("-lbcrypt")
+    parts.push("-lsecur32")
+    parts.push("-lstrmiids")
+    parts.push("-lole32")
+    parts.push("-luuid")
+    parts.push("-luser32")
+    parts.push("-ladvapi32")
+    parts.push("-lshell32")
+    parts.push("-lgdi32")
   } else {
     parts.push("-lz")
     parts.push("-lm")
@@ -537,11 +561,8 @@ async fn run() -> Unit {
       }
   }
 
-  // Mode 2: default native host pkg-config discovery (zero-config local dev)
-  if platform == "win32" {
-    emit(platform, "win32", false, "", [])
-    return
-  }
+  // Mode 2: default native host pkg-config discovery (zero-config local
+  // dev, including MSYS2 / vcpkg on Windows when .pc files exist).
   let pc_dir = find_pc_dir()
   let probe = pkg_config(["--exists", "libavcodec"], pc_dir)
   if probe is None {

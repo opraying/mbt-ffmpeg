@@ -35,6 +35,20 @@ extern "js" fn js_avutil_call2(name : String, a0 : Int32, a1 : Int32) -> Int32 =
   #| }
 
 ///|
+extern "js" fn js_avutil_call3(
+  name : String,
+  a0 : Int32,
+  a1 : Int32,
+  a2 : Int32,
+) -> Int32 =
+  #| (name, a0, a1, a2) => {
+  #|   const b = globalThis.__mbt_ffmpeg_wasm;
+  #|   if (!b || !b.ready || typeof b.call !== "function") return -1347179086;
+  #|   try { return b.call(name, a0 | 0, a1 | 0, a2 | 0) | 0; }
+  #|   catch { return -1347179086; }
+  #| }
+
+///|
 extern "js" fn js_avutil_call_string0(name : String) -> String =
   #| (name) => {
   #|   const b = globalThis.__mbt_ffmpeg_wasm;
@@ -1187,4 +1201,99 @@ pub fn AudioFifo::reset(self : AudioFifo) -> Unit {
       fifo_plane_count(self.sample_fmt, self.channels),
     )
   }
+}
+
+///|
+pub struct HwDeviceContext {
+  priv mut closed : Bool
+  priv mut handle : Int32
+}
+
+///|
+pub fn hwdevice_find_type_by_name(name : String) -> Int32 {
+  match
+    with_name_bytes(name, fn(ptr, len) {
+      js_avutil_call2("mbt_wasm_hwdevice_find_type_by_name", ptr, len)
+    }) {
+    Some(code) =>
+      if code == @FfmpegRuntime.AVERROR_NOT_INITIALIZED {
+        HWDEVICE_TYPE_NONE
+      } else {
+        code
+      }
+    None => HWDEVICE_TYPE_NONE
+  }
+}
+
+///|
+pub fn hwdevice_get_type_name(device_type : Int32) -> String {
+  if @FfmpegRuntime.is_wasm_ready() {
+    js_avutil_call_string1("mbt_wasm_hwdevice_get_type_name", device_type)
+  } else {
+    ""
+  }
+}
+
+///|
+pub fn hwdevice_iterate_types(prev : Int32) -> Int32 {
+  if @FfmpegRuntime.is_wasm_ready() {
+    let next = js_avutil_call1("mbt_wasm_hwdevice_iterate_types", prev)
+    if next == @FfmpegRuntime.AVERROR_NOT_INITIALIZED {
+      HWDEVICE_TYPE_NONE
+    } else {
+      next
+    }
+  } else {
+    HWDEVICE_TYPE_NONE
+  }
+}
+
+///|
+pub fn HwDeviceContext::create(
+  device_type : Int32,
+  device~ : String = "",
+) -> HwDeviceContext raise @FfmpegRuntime.FFmpegError {
+  if !@FfmpegRuntime.is_wasm_ready() {
+    raise @FfmpegRuntime.FFmpegError::not_initialized(
+      "AvUtil::HwDeviceContext::create",
+    )
+  }
+  if device_type <= 0 {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  let encoded = @utf8.encode(device)
+  let ptr = if encoded.length() == 0 {
+    0
+  } else {
+    @FfmpegRuntime.wasm_alloc_bytes(encoded)
+  }
+  if encoded.length() > 0 && ptr == 0 {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_enomem())
+  }
+  let rc = js_avutil_call3(
+    "mbt_wasm_hwdevice_create",
+    device_type,
+    ptr,
+    encoded.length(),
+  )
+  if ptr != 0 {
+    @FfmpegRuntime.wasm_free(ptr)
+  }
+  if rc <= 0 {
+    let code = if rc < 0 { rc } else { @FfmpegRuntime.averror_enomem() }
+    @FfmpegRuntime.check(code)
+  }
+  { closed: false, handle: rc, }
+}
+
+///|
+pub fn HwDeviceContext::close(self : HwDeviceContext) -> Unit {
+  if self.closed {
+    return
+  }
+  if self.handle > 0 && @FfmpegRuntime.is_wasm_ready() {
+    ignore(js_avutil_call1("mbt_wasm_hwdevice_close", self.handle))
+  }
+  self.handle = 0
+  self.closed = true
 }

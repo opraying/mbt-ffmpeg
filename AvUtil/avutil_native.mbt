@@ -990,3 +990,91 @@ pub fn AudioFifo::drain(
 pub fn AudioFifo::reset(self : AudioFifo) -> Unit {
   mbt_avutil_fifo_reset(self)
 }
+
+// ------------------------------------------------------------------
+// HwDeviceContext: owning AVBufferRef* (AVHWDeviceContext)
+// ------------------------------------------------------------------
+
+///|
+/// GC-tracked handle owning an `AVBufferRef*` (`AVHWDeviceContext`).
+/// Not `#external`: the Class-A finalizer calls `av_buffer_unref`.
+pub type HwDeviceContext
+
+///|
+#external
+priv type NullableHwDeviceContext
+
+///|
+#borrow(name)
+extern "C" fn mbt_avutil_hwdevice_find_type_by_name(name : Bytes) -> Int32 = "mbt_avutil_hwdevice_find_type_by_name"
+
+///|
+extern "C" fn mbt_avutil_hwdevice_get_type_name(device_type : Int32) -> Bytes = "mbt_avutil_hwdevice_get_type_name"
+
+///|
+extern "C" fn mbt_avutil_hwdevice_iterate_types(prev : Int32) -> Int32 = "mbt_avutil_hwdevice_iterate_types"
+
+///|
+#borrow(device, errbuf)
+extern "C" fn mbt_avutil_hwdevice_create(
+  device_type : Int32,
+  device : Bytes,
+  errbuf : FixedArray[Int32],
+) -> NullableHwDeviceContext = "mbt_avutil_hwdevice_create"
+
+///|
+#borrow(p)
+extern "C" fn mbt_ffmpeg_hwdevice_is_null(p : NullableHwDeviceContext) -> Int32 = "mbt_ffmpeg_hwdevice_is_null"
+
+///|
+#borrow(p)
+extern "C" fn mbt_ffmpeg_assume_hwdevice(
+  p : NullableHwDeviceContext,
+) -> HwDeviceContext = "mbt_ffmpeg_assume_hwdevice"
+
+///|
+#borrow(ctx)
+extern "C" fn mbt_avutil_hwdevice_close(ctx : HwDeviceContext) -> Unit = "mbt_avutil_hwdevice_close"
+
+///|
+/// `av_hwdevice_find_type_by_name`. Returns `HWDEVICE_TYPE_NONE` when
+/// the name is unknown or not compiled into this libavutil.
+pub fn hwdevice_find_type_by_name(name : String) -> Int32 {
+  mbt_avutil_hwdevice_find_type_by_name(@utf8.encode(name))
+}
+
+///|
+/// `av_hwdevice_get_type_name`. Empty string for `NONE` / unknown.
+pub fn hwdevice_get_type_name(device_type : Int32) -> String {
+  @utf8.decode_lossy(mbt_avutil_hwdevice_get_type_name(device_type))
+}
+
+///|
+/// `av_hwdevice_iterate_types`.
+pub fn hwdevice_iterate_types(prev : Int32) -> Int32 {
+  mbt_avutil_hwdevice_iterate_types(prev)
+}
+
+///|
+/// `av_hwdevice_ctx_create`. `device` is the optional device string
+/// (VAAPI render node, CUDA index, …); empty uses the implementation
+/// default. Missing hardware on headless CI raises `FFmpegError`.
+pub fn HwDeviceContext::create(
+  device_type : Int32,
+  device~ : String = "",
+) -> HwDeviceContext raise @FfmpegRuntime.FFmpegError {
+  let errbuf : FixedArray[Int32] = FixedArray::make(1, 0)
+  let p = mbt_avutil_hwdevice_create(device_type, @utf8.encode(device), errbuf)
+  if mbt_ffmpeg_hwdevice_is_null(p) != 0 {
+    let code = errbuf[0]
+    let code = if code == 0 { @FfmpegRuntime.averror_einval() } else { code }
+    raise @FfmpegRuntime.FFmpegError(code~, message=error_message(code))
+  }
+  mbt_ffmpeg_assume_hwdevice(p)
+}
+
+///|
+/// Explicit, idempotent close (`av_buffer_unref`).
+pub fn HwDeviceContext::close(self : HwDeviceContext) -> Unit {
+  mbt_avutil_hwdevice_close(self)
+}

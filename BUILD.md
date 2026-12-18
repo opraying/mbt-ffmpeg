@@ -45,6 +45,8 @@ member subset or parallel-session work use a named ephemeral workspace
 ./scripts/ffmpeg-build.sh run examples/probe -- /path/to/media.wav
 ./scripts/ffmpeg-build.sh generate              # header inventory (generator WIP)
 ./scripts/check-tree.sh                         # link.json / path hygiene
+./scripts/check-asan.sh                         # ASan/LSan (or Valgrind) C-ABI + pipeline
+./scripts/build-ffmpeg.sh windows-x86_64        # LGPL MinGW/Zig-CC prefix
 moon fmt                                        # format touched files
 moon info --target native                       # refresh pkg.generated.mbti
 ```

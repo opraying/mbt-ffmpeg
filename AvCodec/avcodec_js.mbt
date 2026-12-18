@@ -36,6 +36,23 @@ extern "js" fn js_wasm_call4(
   #| }
 
 ///|
+extern "js" fn js_wasm_call7(
+  name : String,
+  a0 : Int32,
+  a1 : Int32,
+  a2 : Int32,
+  a3 : Int32,
+  a4 : Int32,
+  a5 : Int32,
+  a6 : Int32,
+) -> Int32 =
+  #| (name, a0, a1, a2, a3, a4, a5, a6) => {
+  #|   const b = globalThis.__mbt_ffmpeg_wasm;
+  #|   if (!b || !b.ready || typeof b.call !== "function") return -1347179086;
+  #|   return b.call(name, a0 | 0, a1 | 0, a2 | 0, a3 | 0, a4 | 0, a5 | 0, a6 | 0) | 0;
+  #| }
+
+///|
 extern "js" fn js_wasm_call_string1(name : String, a0 : Int32) -> String =
   #| (name, a0) => {
   #|   const b = globalThis.__mbt_ffmpeg_wasm;
@@ -896,7 +913,9 @@ pub fn Packet::flags(self : Packet) -> Int32 {
 }
 
 ///|
-fn require_packet_open(target : Packet) -> Unit raise @FfmpegRuntime.FFmpegError {
+fn require_packet_open(
+  target : Packet,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
   if target.closed {
     @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
   }
@@ -1661,4 +1680,182 @@ pub fn parameters_from_context(
   par.channels = ctx.channels
   par.bit_rate = ctx.bit_rate
   par
+}
+
+///|
+fn wasm_alloc_str(s : String) -> (Int32, Int32) {
+  if s.is_empty() {
+    return (0, 0)
+  }
+  let bytes = @utf8.encode(s)
+  (@FfmpegRuntime.wasm_alloc_bytes(bytes), bytes.length())
+}
+
+///|
+fn wasm_free_ptr(ptr : Int32) -> Unit {
+  if ptr != 0 {
+    @FfmpegRuntime.wasm_free(ptr)
+  }
+}
+
+///|
+fn require_wasm(op : String) -> Unit raise @FfmpegRuntime.FFmpegError {
+  if !wasm_ready() {
+    raise @FfmpegRuntime.FFmpegError::not_initialized(op)
+  }
+}
+
+///|
+pub struct BitstreamFilter {
+  priv mut closed : Bool
+  priv mut handle : Int32
+}
+
+///|
+pub fn BitstreamFilter::exists(name : String) -> Bool {
+  if !wasm_ready() {
+    return false
+  }
+  let (ptr, len) = wasm_alloc_str(name)
+  let rc = @FfmpegRuntime.wasm_call2("mbt_wasm_bsf_exists", ptr, len)
+  wasm_free_ptr(ptr)
+  rc == 1
+}
+
+///|
+pub fn BitstreamFilter::new(
+  name : String,
+) -> BitstreamFilter raise @FfmpegRuntime.FFmpegError {
+  require_wasm("AvCodec::BitstreamFilter::new")
+  if name.is_empty() {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  let (ptr, len) = wasm_alloc_str(name)
+  if ptr == 0 {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_enomem())
+  }
+  let rc = @FfmpegRuntime.wasm_call2("mbt_wasm_bsf_new", ptr, len)
+  wasm_free_ptr(ptr)
+  { closed: false, handle: wasm_check_handle(rc), }
+}
+
+///|
+pub fn BitstreamFilter::set_input_parameters(
+  self : BitstreamFilter,
+  params : CodecParameters,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  if self.closed || params.is_closed() {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  require_wasm("AvCodec::BitstreamFilter::set_input_parameters")
+  if !wasm_live_handle(self.handle) {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  let extra = params.extradata()
+  let ptr = if extra.length() == 0 {
+    0
+  } else {
+    @FfmpegRuntime.wasm_alloc_bytes(extra)
+  }
+  if extra.length() > 0 && ptr == 0 {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_enomem())
+  }
+  let rc = js_wasm_call7(
+    "mbt_wasm_bsf_set_par_in",
+    self.handle,
+    params.codec_id(),
+    params.width(),
+    params.height(),
+    params.format(),
+    ptr,
+    extra.length(),
+  )
+  wasm_free_ptr(ptr)
+  @FfmpegRuntime.check(rc)
+}
+
+///|
+pub fn BitstreamFilter::init(
+  self : BitstreamFilter,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  if self.closed {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  require_wasm("AvCodec::BitstreamFilter::init")
+  if !wasm_live_handle(self.handle) {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  @FfmpegRuntime.check(
+    @FfmpegRuntime.wasm_call1("mbt_wasm_bsf_init", self.handle),
+  )
+}
+
+///|
+pub fn BitstreamFilter::send_packet(
+  self : BitstreamFilter,
+  pkt : Packet,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  if self.closed || pkt.is_closed() {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  require_wasm("AvCodec::BitstreamFilter::send_packet")
+  if !wasm_live_handle(self.handle) {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  let ph = wasm_upload_packet(pkt)
+  let rc = @FfmpegRuntime.wasm_call2(
+    "mbt_wasm_bsf_send_packet",
+    self.handle,
+    ph,
+  )
+  wasm_close_slot("mbt_wasm_packet_close", ph)
+  @FfmpegRuntime.check(rc)
+}
+
+///|
+pub fn BitstreamFilter::receive_packet(
+  self : BitstreamFilter,
+) -> ReceivePacketOutcome raise @FfmpegRuntime.FFmpegError {
+  if self.closed {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  require_wasm("AvCodec::BitstreamFilter::receive_packet")
+  if !wasm_live_handle(self.handle) {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  let rc = @FfmpegRuntime.wasm_call1("mbt_wasm_bsf_receive_packet", self.handle)
+  if rc == @FfmpegRuntime.averror_eagain() {
+    return ReceivePacketOutcome::Eagain
+  }
+  if rc == @FfmpegRuntime.averror_eof() {
+    return ReceivePacketOutcome::Eof
+  }
+  @FfmpegRuntime.check(rc)
+  let ph = @FfmpegRuntime.wasm_call0("mbt_wasm_last_handle")
+  ReceivePacketOutcome::Packet(wasm_download_packet(ph))
+}
+
+///|
+pub fn BitstreamFilter::flush(
+  self : BitstreamFilter,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  if self.closed {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  require_wasm("AvCodec::BitstreamFilter::flush")
+  if !wasm_live_handle(self.handle) {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  @FfmpegRuntime.check(
+    @FfmpegRuntime.wasm_call1("mbt_wasm_bsf_flush", self.handle),
+  )
+}
+
+///|
+pub fn BitstreamFilter::close(self : BitstreamFilter) -> Unit {
+  if wasm_live_handle(self.handle) {
+    wasm_close_slot("mbt_wasm_bsf_close", self.handle)
+  }
+  self.handle = 0
+  self.closed = true
 }

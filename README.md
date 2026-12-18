@@ -3,12 +3,12 @@
 Cross-platform MoonBit bindings for [FFmpeg](https://ffmpeg.org)'s libav\* C
 libraries (`libavutil`, `libavcodec`, `libavformat`, `libavfilter`,
 `libavdevice`, `libswscale`, `libswresample`) — supporting **native** (macOS,
-iOS, Android, Linux) and **Web/Wasm** via the MoonBit `js` target
+iOS, Android, Linux, Windows) and **Web/Wasm** via the MoonBit `js` target
 (`supported_targets = "native+js"`).
 
 - **Native (macOS / Linux host)**: zero-config `pkg-config` discovery via
   `scripts/prebuild.mbtx` (Homebrew `ffmpeg`, `libav*-dev`, or Nix).
-- **Native cross-targets (macOS arm64, iOS, iOS Simulator, Android arm64/armv7/x86_64)**:
+- **Native cross-targets (macOS arm64, iOS, iOS Simulator, Android arm64/armv7/x86_64, Windows x86_64/arm64)**:
   set `FFMPEG_TARGET=<target>` (or `FFMPEG_PREFIX`) pointing at an LGPL static
   slice built by `./scripts/build-ffmpeg.sh <target>`.
 - **Web / Wasm (`--target js`)**: pure-MoonBit types (`FFmpegError`, `ErrorKind`,
@@ -53,9 +53,9 @@ On `--target js` without the Wasm bridge, C-backed steps raise
 | Package | Wraps | Targets | Status |
 | --- | --- | --- | --- |
 | `opraying/ffmpeg/FfmpegRuntime` | shared runtime (`FFmpegError`, `ErrorKind`, C helpers, JS/Wasm bridge) | `native+js` | accepted |
-| `opraying/ffmpeg/AvUtil` | `libavutil` (`Frame` with safe `Bytes` planes, `Rational`, `Dictionary`, rescale) | `native+js` | accepted |
-| `opraying/ffmpeg/AvCodec` | `libavcodec` (`Codec`, `CodecContext`, `Packet`, `CodecParameters`, decode **and** encode) | `native+js` | accepted |
-| `opraying/ffmpeg/AvFormat` | `libavformat` (`FormatContext`, `open_input` / `open_input_bytes`, mux via `open_output_bytes` including **MP4 / Matroska (MKV)** with `set_stream_video` / `copy_codec_parameters`, `read_packet`) | `native+js` | accepted |
+| `opraying/ffmpeg/AvUtil` | `libavutil` (`Frame` with safe `Bytes` planes, `Rational`, `Dictionary`, `HwDeviceContext`, rescale) | `native+js` | accepted |
+| `opraying/ffmpeg/AvCodec` | `libavcodec` (`Codec`, `CodecContext`, `Packet`, `CodecParameters`, `BitstreamFilter`, decode **and** encode) | `native+js` | accepted |
+| `opraying/ffmpeg/AvFormat` | `libavformat` (`InputContext`/`OutputContext`, `open_path` / `open_input_bytes` / `open_output_bytes`, **MP4 / Matroska (MKV)** `set_stream_video` / `copy_codec_parameters`, `set_timeout_ms`, `read_packet`) | `native+js` | accepted |
 | `opraying/ffmpeg/SwScale` | `libswscale` (`SwsContext`, whole-frame / slice / packed scaling and pixel conversion) | `native+js` | accepted |
 | `opraying/ffmpeg/SwResample` | `libswresample` (`Context`, `swr_alloc_set_opts2` convert/flush, 4.5+ / FFmpeg 6.1 on Ubuntu 24.04) | `native+js` | accepted |
 | `opraying/ffmpeg/AvFilter` | `libavfilter` (`FilterGraph`, `buffersrc`/`buffersink`, `video_pipeline` / `audio_pipeline`) | `native+js` | accepted |
@@ -74,6 +74,7 @@ handle-table C-ABI exports in `wasm/mbt_ffmpeg_wasm.c`.
 | Linux native (Ubuntu 24.04 = FFmpeg 6.1, libswresample 4.x) | `pkg-config` via `libav*-dev` | `moon check --deny-warn --target native` + `moon test --target native` |
 | macOS native (Homebrew FFmpeg) | `pkg-config` / `brew --prefix ffmpeg` | same as Linux; GitHub `macos-latest` |
 | iOS / iOS Simulator / Android | `FFMPEG_TARGET` + `./scripts/build-ffmpeg.sh <target>` LGPL static slice | `mx` packaging (`opraying/xtool`) |
+| Windows x86_64 / ARM64 | `FFMPEG_TARGET=windows-x86_64` / `windows-arm64` + `zig cc` or MinGW | `./scripts/build-ffmpeg.sh windows-x86_64` |
 | Web / Wasm (`--target js`) | Emscripten LGPL module + `wasm/bridge.mjs` | `moon check --deny-warn --target js` + `moon test --target js` |
 
 CI (`.github/workflows/ci.yml`) runs Ubuntu 24.04 **and** macOS: tree

@@ -60,7 +60,7 @@ extern "js" fn js_install_avformat_handle_mock() -> Unit =
   #|           kind: "fmt_in", streams: 1, codecId: 65536, mediaType: 1,
   #|           codecName: "pcm_s16le", formatName: "wav", duration: 100000n,
   #|           tbNum: 1, tbDen: 44100, nbFrames: 4n, avgNum: 0, avgDen: 1,
-  #|           meta: [["title", "tone"]], packetsLeft: 1,
+  #|           meta: [["title", "tone"]], packetsLeft: 1, width: 0, height: 0,
   #|         });
   #|       }
   #|       case "mbt_wasm_close_input": slots.delete(a[0] | 0); return 0;
@@ -149,7 +149,10 @@ extern "js" fn js_install_avformat_handle_mock() -> Unit =
   #|         const s = outOf(slots.get(a[0] | 0));
   #|         if (!s) return EINVAL;
   #|         const idx = s.streams.length;
-  #|         s.streams.push({ codecId: a[1] | 0, tbNum: 1, tbDen: 1, rate: 0, ch: 0 });
+  #|         s.streams.push({
+  #|           codecId: a[1] | 0, tbNum: 1, tbDen: 1, rate: 0, ch: 0,
+  #|           width: 0, height: 0, pixFmt: -1, extra: null,
+  #|         });
   #|         return idx;
   #|       }
   #|       case "mbt_wasm_copy_parameters": {
@@ -172,6 +175,78 @@ extern "js" fn js_install_avformat_handle_mock() -> Unit =
   #|         const st = s && s.streams[a[1] | 0];
   #|         if (!st || (a[2] | 0) <= 0 || (a[3] | 0) <= 0) return EINVAL;
   #|         st.rate = a[2] | 0; st.ch = a[3] | 0; return 0;
+  #|       }
+  #|       case "mbt_wasm_set_stream_video": {
+  #|         const s = outOf(slots.get(a[0] | 0));
+  #|         const st = s && s.streams[a[1] | 0];
+  #|         if (!st || (a[3] | 0) <= 0 || (a[4] | 0) <= 0 || (a[6] | 0) <= 0 || (a[7] | 0) <= 0) return EINVAL;
+  #|         st.codecId = a[2] | 0; st.width = a[3] | 0; st.height = a[4] | 0;
+  #|         st.pixFmt = a[5] | 0; st.tbNum = a[6] | 0; st.tbDen = a[7] | 0; return 0;
+  #|       }
+  #|       case "mbt_wasm_set_stream_extradata": {
+  #|         const s = outOf(slots.get(a[0] | 0));
+  #|         const st = s && s.streams[a[1] | 0];
+  #|         if (!st || (a[3] | 0) < 0) return EINVAL;
+  #|         const src = heap.get(a[2] | 0);
+  #|         st.extra = src ? src.slice(0, a[3] | 0) : new Uint8Array(a[3] | 0);
+  #|         return 0;
+  #|       }
+  #|       case "mbt_wasm_copy_codec_parameters": {
+  #|         const s = outOf(slots.get(a[0] | 0));
+  #|         const st = s && s.streams[a[1] | 0];
+  #|         if (!st) return EINVAL;
+  #|         if ((a[2] | 0) > 0) st.codecId = a[2] | 0;
+  #|         if ((a[3] | 0) > 0) st.width = a[3] | 0;
+  #|         if ((a[4] | 0) > 0) st.height = a[4] | 0;
+  #|         st.pixFmt = a[5] | 0;
+  #|         return 0;
+  #|       }
+  #|       case "mbt_wasm_fmt_stream_width":
+  #|       case "mbt_wasm_fmt_output_stream_width": {
+  #|         const s = inOf(slots.get(a[0] | 0)) || outOf(slots.get(a[0] | 0));
+  #|         if (!s) return 0;
+  #|         if (s.kind === "fmt_out") {
+  #|           const st = s.streams[a[1] | 0];
+  #|           return st ? (st.width | 0) : 0;
+  #|         }
+  #|         return (s.width | 0);
+  #|       }
+  #|       case "mbt_wasm_fmt_stream_height":
+  #|       case "mbt_wasm_fmt_output_stream_height": {
+  #|         const s = inOf(slots.get(a[0] | 0)) || outOf(slots.get(a[0] | 0));
+  #|         if (!s) return 0;
+  #|         if (s.kind === "fmt_out") {
+  #|           const st = s.streams[a[1] | 0];
+  #|           return st ? (st.height | 0) : 0;
+  #|         }
+  #|         return (s.height | 0);
+  #|       }
+  #|       case "mbt_wasm_open_input_path": {
+  #|         const p = readStr(a[0], a[1]);
+  #|         if (!p) return EINVAL;
+  #|         return allocSlot({
+  #|           kind: "fmt_in", streams: 1, codecId: 65536, mediaType: 1,
+  #|           codecName: "pcm_s16le", formatName: "wav", duration: 100000n,
+  #|           tbNum: 1, tbDen: 44100, nbFrames: 4n, avgNum: 0, avgDen: 1,
+  #|           meta: [["title", "tone"]], packetsLeft: 1, width: 0, height: 0,
+  #|         });
+  #|       }
+  #|       case "mbt_wasm_open_output_path": {
+  #|         const p = readStr(a[0], a[1]);
+  #|         if (!p) return EINVAL;
+  #|         const fmt = readStr(a[2], a[3]) || "wav";
+  #|         return allocSlot({
+  #|           kind: "fmt_out", formatName: fmt, streams: [],
+  #|           header: false, trailer: false, packets: 0, path: p,
+  #|         });
+  #|       }
+  #|       case "mbt_wasm_set_timeout_ms": {
+  #|         const s = inOf(slots.get(a[0] | 0));
+  #|         if (!s) return EINVAL;
+  #|         const ms = joinI64(a[1], a[2]);
+  #|         if (ms < 0n) return EINVAL;
+  #|         s.timeoutMs = ms;
+  #|         return 0;
   #|       }
   #|       case "mbt_wasm_write_header": {
   #|         const s = outOf(slots.get(a[0] | 0));
@@ -564,5 +639,48 @@ test "AvFormat (js): set_stream_video validation and mock bridge" {
     None => abort("set_stream_video after close must raise")
   }
   assert_eq(out.stream_width(0), None)
+  js_reset_ffmpeg_wasm()
+}
+
+///|
+test "AvFormat (js): open_path reports Unsupported without Wasm" {
+  js_reset_ffmpeg_wasm()
+  let err_in : @FfmpegRuntime.FFmpegError? = try {
+    let _ = @AvFormat.InputContext::open_path("tone.wav")
+    None
+  } catch {
+    e => Some(e)
+  }
+  match err_in {
+    Some(e) => assert_eq(e.kind(), @FfmpegRuntime.Unsupported)
+    None => abort("expected Unsupported from InputContext::open_path")
+  }
+  let err_out : @FfmpegRuntime.FFmpegError? = try {
+    let _ = @AvFormat.OutputContext::open_path("out.wav", format_name="wav")
+    None
+  } catch {
+    e => Some(e)
+  }
+  match err_out {
+    Some(e) => assert_eq(e.kind(), @FfmpegRuntime.Unsupported)
+    None => abort("expected Unsupported from OutputContext::open_path")
+  }
+}
+
+///|
+test "AvFormat (js): open_path and set_timeout_ms via mock MEMFS" {
+  js_reset_ffmpeg_wasm()
+  js_install_avformat_handle_mock()
+  let ctx = @AvFormat.InputContext::open_path("/tmp/tone.wav")
+  ctx.set_timeout_ms(1500L)
+  assert_eq(ctx.stream_count(), 1)
+  assert_eq(ctx.stream_codec_name(0), Some("pcm_s16le"))
+  ctx.close()
+  let out = @AvFormat.OutputContext::open_path(
+    "/tmp/out.wav",
+    format_name="wav",
+  )
+  assert_eq(out.format_name(), Some("wav"))
+  out.close()
   js_reset_ffmpeg_wasm()
 }
