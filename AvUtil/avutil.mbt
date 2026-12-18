@@ -9,6 +9,12 @@
 // calls live in avutil_native.mbt and avutil_js.mbt.
 
 ///|
+/// `LIBAVUTIL_VERSION_INT` of the linked (or Wasm) libavutil.
+pub fn version() -> UInt32 {
+  avutil_version()
+}
+
+///|
 /// Major version component of LIBAVUTIL_VERSION_INT.
 pub fn version_major() -> UInt32 {
   let v = avutil_version()
@@ -36,6 +42,12 @@ pub fn configuration_string() -> String {
 }
 
 ///|
+/// license() decoded as a MoonBit String.
+pub fn license_string() -> String {
+  @utf8.decode_lossy(license())
+}
+
+///|
 /// AV_TIME_BASE: microsecond time base used by AVFormatContext durations.
 pub const AV_TIME_BASE : Int32 = 1_000_000
 
@@ -52,10 +64,15 @@ pub const AV_TIME_BASE_Q_DEN : Int64 = 1_000_000L
 pub const AV_NOPTS_VALUE : Int64 = -9223372036854775808L
 
 ///|
-/// error_message passthrough (av_strerror lives in libavutil; the
-/// implementation is shared via FfmpegRuntime).
+/// error_message passthrough (`av_strerror` / `mbt_wasm_strerror` when
+/// the Wasm bridge is live; otherwise FfmpegRuntime).
 pub fn error_message(code : Int32) -> String {
-  @FfmpegRuntime.error_message(code)
+  let live = avutil_strerror_live(code)
+  if !live.is_empty() {
+    live
+  } else {
+    @FfmpegRuntime.error_message(code)
+  }
 }
 
 ///|
@@ -654,6 +671,23 @@ fn pix_fmt_name_of(code : Int32) -> String {
 ///|
 /// `av_get_pix_fmt`: look up a pixel format by (lowercase) name.
 pub fn PixelFormat::from_name(name : String) -> PixelFormat? {
+  match pix_fmt_from_name_live(name) {
+    Some(code) =>
+      if code == AV_PIX_FMT_NONE {
+        if name == "none" {
+          Some(PixelFormat::from_int(AV_PIX_FMT_NONE))
+        } else {
+          None
+        }
+      } else {
+        Some(PixelFormat::from_int(code))
+      }
+    None => pix_fmt_from_name_table(name)
+  }
+}
+
+///|
+fn pix_fmt_from_name_table(name : String) -> PixelFormat? {
   if name == "none" {
     Some(PixelFormat::from_int(AV_PIX_FMT_NONE))
   } else if name == "yuv420p" {
@@ -690,7 +724,12 @@ pub fn PixelFormat::from_name(name : String) -> PixelFormat? {
 ///|
 /// `av_get_pix_fmt_name`. Empty string when unknown.
 pub fn PixelFormat::name(self : PixelFormat) -> String {
-  pix_fmt_name_of(self.code)
+  let live = pix_fmt_name_live(self.code)
+  if !live.is_empty() {
+    live
+  } else {
+    pix_fmt_name_of(self.code)
+  }
 }
 
 ///|
@@ -788,6 +827,23 @@ pub fn SampleFormat::to_int(self : SampleFormat) -> Int32 {
 ///|
 /// `av_get_sample_fmt`: look up a sample format by name.
 pub fn SampleFormat::from_name(name : String) -> SampleFormat? {
+  match sample_fmt_from_name_live(name) {
+    Some(code) =>
+      if code == AV_SAMPLE_FMT_NONE {
+        if name == "none" {
+          Some(SampleFormat::from_int(AV_SAMPLE_FMT_NONE))
+        } else {
+          None
+        }
+      } else {
+        Some(SampleFormat::from_int(code))
+      }
+    None => sample_fmt_from_name_table(name)
+  }
+}
+
+///|
+fn sample_fmt_from_name_table(name : String) -> SampleFormat? {
   if name == "u8" {
     Some(SampleFormat::from_int(AV_SAMPLE_FMT_U8))
   } else if name == "s16" {
@@ -822,31 +878,40 @@ pub fn SampleFormat::from_name(name : String) -> SampleFormat? {
 ///|
 /// `av_get_sample_fmt_name`. Empty string when unknown.
 pub fn SampleFormat::name(self : SampleFormat) -> String {
-  if self.code == AV_SAMPLE_FMT_U8 {
+  let live = sample_fmt_name_live(self.code)
+  if !live.is_empty() {
+    return live
+  }
+  sample_fmt_name_of(self.code)
+}
+
+///|
+fn sample_fmt_name_of(code : Int32) -> String {
+  if code == AV_SAMPLE_FMT_U8 {
     "u8"
-  } else if self.code == AV_SAMPLE_FMT_S16 {
+  } else if code == AV_SAMPLE_FMT_S16 {
     "s16"
-  } else if self.code == AV_SAMPLE_FMT_S32 {
+  } else if code == AV_SAMPLE_FMT_S32 {
     "s32"
-  } else if self.code == AV_SAMPLE_FMT_FLT {
+  } else if code == AV_SAMPLE_FMT_FLT {
     "flt"
-  } else if self.code == AV_SAMPLE_FMT_DBL {
+  } else if code == AV_SAMPLE_FMT_DBL {
     "dbl"
-  } else if self.code == AV_SAMPLE_FMT_U8P {
+  } else if code == AV_SAMPLE_FMT_U8P {
     "u8p"
-  } else if self.code == AV_SAMPLE_FMT_S16P {
+  } else if code == AV_SAMPLE_FMT_S16P {
     "s16p"
-  } else if self.code == AV_SAMPLE_FMT_S32P {
+  } else if code == AV_SAMPLE_FMT_S32P {
     "s32p"
-  } else if self.code == AV_SAMPLE_FMT_FLTP {
+  } else if code == AV_SAMPLE_FMT_FLTP {
     "fltp"
-  } else if self.code == AV_SAMPLE_FMT_DBLP {
+  } else if code == AV_SAMPLE_FMT_DBLP {
     "dblp"
-  } else if self.code == AV_SAMPLE_FMT_S64 {
+  } else if code == AV_SAMPLE_FMT_S64 {
     "s64"
-  } else if self.code == AV_SAMPLE_FMT_S64P {
+  } else if code == AV_SAMPLE_FMT_S64P {
     "s64p"
-  } else if self.code == AV_SAMPLE_FMT_NONE {
+  } else if code == AV_SAMPLE_FMT_NONE {
     "none"
   } else {
     ""
@@ -856,6 +921,10 @@ pub fn SampleFormat::name(self : SampleFormat) -> String {
 ///|
 /// `av_get_bytes_per_sample`.
 pub fn SampleFormat::bytes_per_sample(self : SampleFormat) -> Int32 {
+  match sample_fmt_bytes_live(self.code) {
+    Some(n) => return n
+    None => ()
+  }
   if self.code == AV_SAMPLE_FMT_U8 || self.code == AV_SAMPLE_FMT_U8P {
     1
   } else if self.code == AV_SAMPLE_FMT_S16 || self.code == AV_SAMPLE_FMT_S16P {

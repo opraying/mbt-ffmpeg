@@ -4,6 +4,8 @@
 test "AvUtil (native): version components are sane" {
   assert_true(@AvUtil.version_major() >= 56U)
   assert_true(@AvUtil.version_major() != 0U)
+  assert_true(@AvUtil.version() != 0U)
+  assert_false(@AvUtil.license_string().is_empty())
 }
 
 ///|
