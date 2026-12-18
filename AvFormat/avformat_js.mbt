@@ -1,18 +1,187 @@
 ///|
 // JS/Wasm backend for opraying/ffmpeg/AvFormat.
 //
-// C-backed operations talk to `globalThis.__mbt_ffmpeg_wasm` via
-// `@FfmpegRuntime.wasm_call*` / `wasm_alloc_bytes`. The shipped Wasm
-// module currently exports `mbt_wasm_avformat_version` and
-// `mbt_wasm_probe_buffer` (used by `open_input_bytes`); live demux /
-// mux / seek handles are not yet in `wasm/mbt_ffmpeg_wasm.c`, so those
-// APIs raise `FFmpegError::not_initialized` even when the bridge is
-// loaded. Path `open_input` is not available on the JS target — use
-// `open_input_bytes`.
+// When `globalThis.__mbt_ffmpeg_wasm.ready` is true, demux/mux operations
+// dispatch through the `mbt_wasm_*` handle-table C-ABI (positive int32
+// slots stored on FormatContext / FormatOutputContext). Temporary packet
+// and string buffers are freed before return. Path `open_input` /
+// `open_output_path` are not available on the JS target. When the
+// bridge is not ready, fallible C-backed APIs raise NotInitialized
+// after local validation (empty buffers still raise EINVAL).
+
+///|
+extern "js" fn js_wasm_call3(
+  name : String,
+  a0 : Int32,
+  a1 : Int32,
+  a2 : Int32,
+) -> Int32 =
+  #| (name, a0, a1, a2) => {
+  #|   const b = globalThis.__mbt_ffmpeg_wasm;
+  #|   if (!b || !b.ready || typeof b.call !== "function") return -1347179086;
+  #|   return b.call(name, a0 | 0, a1 | 0, a2 | 0) | 0;
+  #| }
+
+///|
+extern "js" fn js_wasm_call4(
+  name : String,
+  a0 : Int32,
+  a1 : Int32,
+  a2 : Int32,
+  a3 : Int32,
+) -> Int32 =
+  #| (name, a0, a1, a2, a3) => {
+  #|   const b = globalThis.__mbt_ffmpeg_wasm;
+  #|   if (!b || !b.ready || typeof b.call !== "function") return -1347179086;
+  #|   return b.call(name, a0 | 0, a1 | 0, a2 | 0, a3 | 0) | 0;
+  #| }
+
+///|
+extern "js" fn js_wasm_call5(
+  name : String,
+  a0 : Int32,
+  a1 : Int32,
+  a2 : Int32,
+  a3 : Int32,
+  a4 : Int32,
+) -> Int32 =
+  #| (name, a0, a1, a2, a3, a4) => {
+  #|   const b = globalThis.__mbt_ffmpeg_wasm;
+  #|   if (!b || !b.ready || typeof b.call !== "function") return -1347179086;
+  #|   return b.call(name, a0 | 0, a1 | 0, a2 | 0, a3 | 0, a4 | 0) | 0;
+  #| }
+
+///|
+extern "js" fn js_wasm_call_string1(name : String, a0 : Int32) -> String =
+  #| (name, a0) => {
+  #|   const b = globalThis.__mbt_ffmpeg_wasm;
+  #|   if (!b || !b.ready || typeof b.callString !== "function") return "";
+  #|   return String(b.callString(name, a0 | 0));
+  #| }
+
+///|
+extern "js" fn js_wasm_call_string2(
+  name : String,
+  a0 : Int32,
+  a1 : Int32,
+) -> String =
+  #| (name, a0, a1) => {
+  #|   const b = globalThis.__mbt_ffmpeg_wasm;
+  #|   if (!b || !b.ready || typeof b.callString !== "function") return "";
+  #|   return String(b.callString(name, a0 | 0, a1 | 0));
+  #| }
+
+///|
+extern "js" fn js_wasm_call_string3(
+  name : String,
+  a0 : Int32,
+  a1 : Int32,
+  a2 : Int32,
+) -> String =
+  #| (name, a0, a1, a2) => {
+  #|   const b = globalThis.__mbt_ffmpeg_wasm;
+  #|   if (!b || !b.ready || typeof b.callString !== "function") return "";
+  #|   return String(b.callString(name, a0 | 0, a1 | 0, a2 | 0));
+  #| }
+
+///|
+extern "js" fn js_wasm_call_string4(
+  name : String,
+  a0 : Int32,
+  a1 : Int32,
+  a2 : Int32,
+  a3 : Int32,
+) -> String =
+  #| (name, a0, a1, a2, a3) => {
+  #|   const b = globalThis.__mbt_ffmpeg_wasm;
+  #|   if (!b || !b.ready || typeof b.callString !== "function") return "";
+  #|   return String(b.callString(name, a0 | 0, a1 | 0, a2 | 0, a3 | 0));
+  #| }
+
+///|
+extern "js" fn js_i64_lo(v : Int64) -> Int32 =
+  #| (v) => Number(BigInt(v) & 0xffffffffn) | 0
+
+///|
+extern "js" fn js_i64_hi(v : Int64) -> Int32 =
+  #| (v) => Number((BigInt(v) >> 32n) & 0xffffffffn) | 0
+
+///|
+extern "js" fn js_i64_join(lo : Int32, hi : Int32) -> Int64 =
+  #| (lo, hi) => BigInt.asIntN(64, (BigInt(hi | 0) << 32n) | BigInt((lo | 0) >>> 0))
+
+///|
+fn wasm_ready() -> Bool {
+  @FfmpegRuntime.is_wasm_ready()
+}
+
+///|
+fn wasm_live_handle(handle : Int32) -> Bool {
+  handle > 0 && wasm_ready()
+}
+
+///|
+fn require_wasm(op : String) -> Unit raise @FfmpegRuntime.FFmpegError {
+  if !wasm_ready() {
+    raise @FfmpegRuntime.FFmpegError::not_initialized(op)
+  }
+}
+
+///|
+fn wasm_check_handle(rc : Int32) -> Int32 raise @FfmpegRuntime.FFmpegError {
+  if rc <= 0 {
+    let code = if rc < 0 { rc } else { @FfmpegRuntime.averror_enomem() }
+    @FfmpegRuntime.check(code)
+  }
+  rc
+}
+
+///|
+fn wasm_last_i64() -> Int64 {
+  js_i64_join(
+    @FfmpegRuntime.wasm_call0("mbt_wasm_last_i64_lo"),
+    @FfmpegRuntime.wasm_call0("mbt_wasm_last_i64_hi"),
+  )
+}
+
+///|
+fn wasm_close_slot(c_name : String, handle : Int32) -> Unit {
+  if handle > 0 {
+    ignore(@FfmpegRuntime.wasm_call1(c_name, handle))
+  }
+}
+
+///|
+fn wasm_take_blob(n : Int32) -> Bytes {
+  if n <= 0 {
+    return Bytes::make(0, b'\x00')
+  }
+  let ptr = @FfmpegRuntime.wasm_call0("mbt_wasm_last_blob_ptr")
+  let len = @FfmpegRuntime.wasm_call0("mbt_wasm_last_blob_len")
+  let out = @FfmpegRuntime.wasm_read_bytes(ptr, len)
+  ignore(@FfmpegRuntime.wasm_call0("mbt_wasm_last_blob_free"))
+  out
+}
+
+///|
+fn wasm_alloc_str(s : String) -> (Int32, Int32) {
+  if s.is_empty() {
+    return (0, 0)
+  }
+  let bytes = @utf8.encode(s)
+  (@FfmpegRuntime.wasm_alloc_bytes(bytes), bytes.length())
+}
+
+///|
+fn wasm_free_ptr(ptr : Int32) -> Unit {
+  if ptr != 0 {
+    @FfmpegRuntime.wasm_free(ptr)
+  }
+}
 
 ///|
 fn avformat_version() -> UInt32 {
-  if @FfmpegRuntime.is_wasm_ready() {
+  if wasm_ready() {
     @FfmpegRuntime.wasm_call0("mbt_wasm_avformat_version").reinterpret_as_uint()
   } else {
     0U
@@ -20,21 +189,15 @@ fn avformat_version() -> UInt32 {
 }
 
 ///|
-fn require_wasm(op : String) -> Unit raise @FfmpegRuntime.FFmpegError {
-  if !@FfmpegRuntime.is_wasm_ready() {
-    raise @FfmpegRuntime.FFmpegError::not_initialized(op)
-  }
-}
-
-///|
 pub struct FormatContext {
   priv mut closed : Bool
-  priv mut probed_streams : Int32
+  priv mut handle : Int32
 }
 
 ///|
 pub struct FormatOutputContext {
   priv mut closed : Bool
+  priv mut handle : Int32
 }
 
 ///|
@@ -49,7 +212,6 @@ pub fn open_input_bytes(
   data : Bytes,
   format_hint~ : String = "",
 ) -> FormatContext raise @FfmpegRuntime.FFmpegError {
-  let _ = format_hint
   require_wasm("AvFormat::open_input_bytes")
   if data.length() == 0 {
     @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
@@ -58,25 +220,24 @@ pub fn open_input_bytes(
   if ptr == 0 {
     @FfmpegRuntime.check(@FfmpegRuntime.averror_enomem())
   }
-  let rc = @FfmpegRuntime.wasm_call2(
-    "mbt_wasm_probe_buffer",
+  let (hptr, hlen) = wasm_alloc_str(format_hint)
+  let rc = js_wasm_call4(
+    "mbt_wasm_open_input_bytes",
     ptr,
     data.length(),
+    hptr,
+    hlen,
   )
-  @FfmpegRuntime.wasm_free(ptr)
-  if rc < 0 {
-    @FfmpegRuntime.check(rc)
-  }
-  { closed: false, probed_streams: rc, }
+  wasm_free_ptr(ptr)
+  wasm_free_ptr(hptr)
+  { closed: false, handle: wasm_check_handle(rc), }
 }
 
 ///|
 pub fn open_output_path(
   _path : Bytes,
 ) -> FormatOutputContext raise @FfmpegRuntime.FFmpegError {
-  // Construct so the type is inhabited on js; there is no path-mux wasm
-  // export yet, so callers still get NotInitialized.
-  let ctx : FormatOutputContext = { closed: false, }
+  let ctx : FormatOutputContext = { closed: false, handle: 0, }
   ctx.close()
   raise @FfmpegRuntime.FFmpegError::not_initialized(
     "AvFormat::open_output_path",
@@ -85,142 +246,353 @@ pub fn open_output_path(
 
 ///|
 pub fn open_output_bytes(
-  _format_name : String,
+  format_name : String,
 ) -> FormatOutputContext raise @FfmpegRuntime.FFmpegError {
-  let ctx : FormatOutputContext = { closed: false, }
-  ctx.close()
-  raise @FfmpegRuntime.FFmpegError::not_initialized(
-    "AvFormat::open_output_bytes",
-  )
+  require_wasm("AvFormat::open_output_bytes")
+  let (ptr, len) = wasm_alloc_str(format_name)
+  if format_name.length() > 0 && ptr == 0 {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_enomem())
+  }
+  let rc = @FfmpegRuntime.wasm_call2("mbt_wasm_open_output_bytes", ptr, len)
+  wasm_free_ptr(ptr)
+  { closed: false, handle: wasm_check_handle(rc), }
 }
 
 ///|
 pub fn FormatContext::close(self : FormatContext) -> Unit {
+  if wasm_live_handle(self.handle) {
+    wasm_close_slot("mbt_wasm_close_input", self.handle)
+  }
+  self.handle = 0
   self.closed = true
-  self.probed_streams = 0
 }
 
 ///|
 pub fn FormatContext::stream_count(self : FormatContext) -> Int32 {
-  if self.closed {
+  if self.closed || !wasm_live_handle(self.handle) {
     0
   } else {
-    self.probed_streams
+    @FfmpegRuntime.wasm_call1("mbt_wasm_fmt_stream_count", self.handle)
   }
 }
 
 ///|
 pub fn FormatContext::format_name(self : FormatContext) -> String? {
-  let _ = self
-  None
+  if self.closed || !wasm_live_handle(self.handle) {
+    return None
+  }
+  let s = js_wasm_call_string1("mbt_wasm_fmt_format_name", self.handle)
+  if s.is_empty() {
+    None
+  } else {
+    Some(s)
+  }
 }
 
 ///|
 pub fn FormatContext::stream_codec_name(
   self : FormatContext,
-  _index : Int32,
+  index : Int32,
 ) -> String? {
-  let _ = self
-  None
+  if self.closed || !wasm_live_handle(self.handle) {
+    return None
+  }
+  let s = js_wasm_call_string2(
+    "mbt_wasm_fmt_stream_codec_name",
+    self.handle,
+    index,
+  )
+  if s.is_empty() {
+    None
+  } else {
+    Some(s)
+  }
 }
 
 ///|
 pub fn FormatContext::stream_codec_id(
   self : FormatContext,
-  _index : Int32,
+  index : Int32,
 ) -> Int32? {
-  let _ = self
-  None
+  if self.closed || !wasm_live_handle(self.handle) {
+    return None
+  }
+  let id = @FfmpegRuntime.wasm_call2(
+    "mbt_wasm_fmt_stream_codec_id",
+    self.handle,
+    index,
+  )
+  if id <= 0 {
+    None
+  } else {
+    Some(id)
+  }
 }
 
 ///|
 pub fn FormatContext::stream_media_type(
   self : FormatContext,
-  _index : Int32,
+  index : Int32,
 ) -> Int32? {
-  let _ = self
-  None
+  if self.closed || !wasm_live_handle(self.handle) {
+    return None
+  }
+  let t = @FfmpegRuntime.wasm_call2(
+    "mbt_wasm_fmt_stream_media_type",
+    self.handle,
+    index,
+  )
+  if t == -1000 {
+    None
+  } else {
+    Some(t)
+  }
 }
 
 ///|
 pub fn FormatContext::stream_duration(
   self : FormatContext,
-  _index : Int32,
+  index : Int32,
 ) -> Int64? {
-  let _ = self
-  None
+  if self.closed || !wasm_live_handle(self.handle) {
+    return None
+  }
+  let rc = @FfmpegRuntime.wasm_call2(
+    "mbt_wasm_fmt_stream_duration",
+    self.handle,
+    index,
+  )
+  if rc < 0 {
+    return None
+  }
+  let d = wasm_last_i64()
+  if d < 0L {
+    None
+  } else {
+    Some(d)
+  }
 }
 
 ///|
 pub fn FormatContext::duration(self : FormatContext) -> Int64? {
-  let _ = self
-  None
+  if self.closed || !wasm_live_handle(self.handle) {
+    return None
+  }
+  let rc = @FfmpegRuntime.wasm_call1("mbt_wasm_fmt_duration", self.handle)
+  if rc < 0 {
+    return None
+  }
+  let d = wasm_last_i64()
+  if d < 0L {
+    None
+  } else {
+    Some(d)
+  }
 }
 
 ///|
 pub fn FormatContext::stream_time_base(
   self : FormatContext,
-  _index : Int32,
+  index : Int32,
 ) -> @AvUtil.Rational? {
-  let _ = self
-  None
+  if self.closed || !wasm_live_handle(self.handle) {
+    return None
+  }
+  let num = @FfmpegRuntime.wasm_call2(
+    "mbt_wasm_fmt_stream_time_base_num",
+    self.handle,
+    index,
+  )
+  let den = @FfmpegRuntime.wasm_call2(
+    "mbt_wasm_fmt_stream_time_base_den",
+    self.handle,
+    index,
+  )
+  if den == 0 {
+    None
+  } else {
+    Some(@AvUtil.Rational::new(num.to_int64(), den.to_int64()))
+  }
 }
 
 ///|
 pub fn FormatContext::stream_nb_frames(
   self : FormatContext,
-  _index : Int32,
+  index : Int32,
 ) -> Int64? {
-  let _ = self
-  None
+  if self.closed || !wasm_live_handle(self.handle) {
+    return None
+  }
+  let rc = @FfmpegRuntime.wasm_call2(
+    "mbt_wasm_fmt_stream_nb_frames",
+    self.handle,
+    index,
+  )
+  if rc < 0 {
+    None
+  } else {
+    Some(wasm_last_i64())
+  }
 }
 
 ///|
 pub fn FormatContext::stream_avg_frame_rate(
   self : FormatContext,
-  _index : Int32,
+  index : Int32,
 ) -> @AvUtil.Rational? {
-  let _ = self
-  None
+  if self.closed || !wasm_live_handle(self.handle) {
+    return None
+  }
+  let num = @FfmpegRuntime.wasm_call2(
+    "mbt_wasm_fmt_stream_avg_frame_rate_num",
+    self.handle,
+    index,
+  )
+  let den = @FfmpegRuntime.wasm_call2(
+    "mbt_wasm_fmt_stream_avg_frame_rate_den",
+    self.handle,
+    index,
+  )
+  if den == 0 {
+    None
+  } else {
+    Some(@AvUtil.Rational::new(num.to_int64(), den.to_int64()))
+  }
 }
 
 ///|
 pub fn FormatContext::stream_metadata_get(
   self : FormatContext,
-  _index : Int32,
-  _key : String,
+  index : Int32,
+  key : String,
 ) -> String? {
-  let _ = self
-  None
+  if self.closed || !wasm_live_handle(self.handle) {
+    return None
+  }
+  let (kptr, klen) = wasm_alloc_str(key)
+  let s = js_wasm_call_string4(
+    "mbt_wasm_fmt_stream_metadata_get",
+    self.handle,
+    index,
+    kptr,
+    klen,
+  )
+  wasm_free_ptr(kptr)
+  if s.is_empty() {
+    None
+  } else {
+    Some(s)
+  }
 }
 
 ///|
 pub fn FormatContext::stream_metadata(
   self : FormatContext,
-  _index : Int32,
+  index : Int32,
 ) -> @AvUtil.Dictionary {
-  let _ = self
-  @AvUtil.Dictionary::new()
+  let dict = @AvUtil.Dictionary::new()
+  if self.closed || !wasm_live_handle(self.handle) {
+    return dict
+  }
+  let n = @FfmpegRuntime.wasm_call2(
+    "mbt_wasm_fmt_stream_metadata_count",
+    self.handle,
+    index,
+  )
+  if n <= 0 {
+    return dict
+  }
+  for i in 0..<n.to_int() {
+    let key = js_wasm_call_string3(
+      "mbt_wasm_fmt_stream_metadata_key",
+      self.handle,
+      index,
+      i,
+    )
+    let value = js_wasm_call_string3(
+      "mbt_wasm_fmt_stream_metadata_value",
+      self.handle,
+      index,
+      i,
+    )
+    if !key.is_empty() {
+      dict.set(key, value) catch {
+        _ => ()
+      }
+    }
+  }
+  dict
 }
 
 ///|
 pub fn FormatContext::find_best_stream(
   self : FormatContext,
-  _media_type : Int32,
+  media_type : Int32,
 ) -> Int32? {
-  let _ = self
-  None
+  if self.closed || !wasm_live_handle(self.handle) {
+    return None
+  }
+  let idx = @FfmpegRuntime.wasm_call2(
+    "mbt_wasm_fmt_find_best_stream",
+    self.handle,
+    media_type,
+  )
+  if idx < 0 {
+    None
+  } else {
+    Some(idx)
+  }
 }
 
 ///|
 pub fn FormatContext::seek_frame(
   self : FormatContext,
-  _stream_index : Int32,
-  _timestamp : Int64,
-  _flags : Int32,
+  stream_index : Int32,
+  timestamp : Int64,
+  flags : Int32,
 ) -> Unit raise @FfmpegRuntime.FFmpegError {
-  let _ = self
-  raise @FfmpegRuntime.FFmpegError::not_initialized("AvFormat::seek_frame")
+  if self.closed {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  require_wasm("AvFormat::seek_frame")
+  if !wasm_live_handle(self.handle) {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  @FfmpegRuntime.check(
+    js_wasm_call5(
+      "mbt_wasm_seek_frame",
+      self.handle,
+      stream_index,
+      js_i64_lo(timestamp),
+      js_i64_hi(timestamp),
+      flags,
+    ),
+  )
+}
+
+///|
+fn wasm_download_packet(
+  h : Int32,
+) -> @AvCodec.Packet raise @FfmpegRuntime.FFmpegError {
+  let pkt = @AvCodec.Packet::new()
+  let n = @FfmpegRuntime.wasm_call1("mbt_wasm_packet_copy_data", h)
+  if n < 0 {
+    wasm_close_slot("mbt_wasm_packet_close", h)
+    @FfmpegRuntime.check(n)
+  }
+  if n > 0 {
+    pkt.set_data(wasm_take_blob(n))
+  }
+  pkt.set_stream_index(
+    @FfmpegRuntime.wasm_call1("mbt_wasm_packet_stream_index", h),
+  )
+  pkt.set_flags(@FfmpegRuntime.wasm_call1("mbt_wasm_packet_flags", h))
+  ignore(@FfmpegRuntime.wasm_call1("mbt_wasm_packet_pts", h))
+  pkt.set_pts(wasm_last_i64())
+  ignore(@FfmpegRuntime.wasm_call1("mbt_wasm_packet_dts", h))
+  pkt.set_dts(wasm_last_i64())
+  wasm_close_slot("mbt_wasm_packet_close", h)
+  pkt
 }
 
 ///|
@@ -230,81 +602,146 @@ pub fn FormatContext::read_packet(
   if self.closed {
     return None
   }
-  raise @FfmpegRuntime.FFmpegError::not_initialized("AvFormat::read_packet")
+  require_wasm("AvFormat::read_packet")
+  if !wasm_live_handle(self.handle) {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  let rc = @FfmpegRuntime.wasm_call1("mbt_wasm_read_packet", self.handle)
+  if rc == @FfmpegRuntime.averror_eof() {
+    return None
+  }
+  @FfmpegRuntime.check(rc)
+  let ph = @FfmpegRuntime.wasm_call0("mbt_wasm_last_handle")
+  Some(wasm_download_packet(ph))
 }
 
 ///|
 pub fn FormatOutputContext::close(self : FormatOutputContext) -> Unit {
+  if wasm_live_handle(self.handle) {
+    wasm_close_slot("mbt_wasm_close_output", self.handle)
+  }
+  self.handle = 0
   self.closed = true
 }
 
 ///|
 pub fn FormatOutputContext::stream_count(self : FormatOutputContext) -> Int32 {
-  if self.closed {
+  if self.closed || !wasm_live_handle(self.handle) {
     0
   } else {
-    0
+    @FfmpegRuntime.wasm_call1("mbt_wasm_fmt_output_stream_count", self.handle)
   }
 }
 
 ///|
 pub fn FormatOutputContext::format_name(self : FormatOutputContext) -> String? {
-  let _ = self
-  None
+  if self.closed || !wasm_live_handle(self.handle) {
+    return None
+  }
+  let s = js_wasm_call_string1("mbt_wasm_fmt_output_format_name", self.handle)
+  if s.is_empty() {
+    None
+  } else {
+    Some(s)
+  }
+}
+
+///|
+fn require_output_open(
+  self : FormatOutputContext,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  if self.closed || !wasm_live_handle(self.handle) {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
 }
 
 ///|
 pub fn FormatOutputContext::add_stream(
   self : FormatOutputContext,
-  _codec_id : Int32,
+  codec_id : Int32,
 ) -> Int32 raise @FfmpegRuntime.FFmpegError {
   if self.closed {
     @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
   }
-  raise @FfmpegRuntime.FFmpegError::not_initialized("AvFormat::add_stream")
+  require_wasm("AvFormat::add_stream")
+  require_output_open(self)
+  let idx = @FfmpegRuntime.wasm_call2(
+    "mbt_wasm_add_stream",
+    self.handle,
+    codec_id,
+  )
+  @FfmpegRuntime.check(idx)
+  idx
 }
 
 ///|
 pub fn FormatOutputContext::copy_parameters_from(
   self : FormatOutputContext,
-  _dst_index : Int32,
-  _src : FormatContext,
-  _src_index : Int32,
+  dst_index : Int32,
+  src : FormatContext,
+  src_index : Int32,
 ) -> Unit raise @FfmpegRuntime.FFmpegError {
   if self.closed {
     @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
   }
-  raise @FfmpegRuntime.FFmpegError::not_initialized(
-    "AvFormat::copy_parameters_from",
+  require_wasm("AvFormat::copy_parameters_from")
+  require_output_open(self)
+  if src.closed || !wasm_live_handle(src.handle) {
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  @FfmpegRuntime.check(
+    js_wasm_call4(
+      "mbt_wasm_copy_parameters",
+      self.handle,
+      dst_index,
+      src.handle,
+      src_index,
+    ),
   )
 }
 
 ///|
 pub fn FormatOutputContext::set_stream_time_base(
   self : FormatOutputContext,
-  _index : Int32,
-  _time_base : @AvUtil.Rational,
+  index : Int32,
+  time_base : @AvUtil.Rational,
 ) -> Unit raise @FfmpegRuntime.FFmpegError {
   if self.closed {
     @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
   }
-  raise @FfmpegRuntime.FFmpegError::not_initialized(
-    "AvFormat::set_stream_time_base",
+  require_wasm("AvFormat::set_stream_time_base")
+  require_output_open(self)
+  @FfmpegRuntime.check(
+    js_wasm_call4(
+      "mbt_wasm_set_stream_time_base",
+      self.handle,
+      index,
+      time_base.num.to_int(),
+      time_base.den.to_int(),
+    ),
   )
 }
 
 ///|
 pub fn FormatOutputContext::set_stream_audio(
   self : FormatOutputContext,
-  _index : Int32,
-  _sample_rate : Int32,
-  _channels : Int32,
+  index : Int32,
+  sample_rate : Int32,
+  channels : Int32,
 ) -> Unit raise @FfmpegRuntime.FFmpegError {
   if self.closed {
     @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
   }
-  raise @FfmpegRuntime.FFmpegError::not_initialized(
-    "AvFormat::set_stream_audio",
+  require_wasm("AvFormat::set_stream_audio")
+  require_output_open(self)
+  @FfmpegRuntime.check(
+    js_wasm_call4(
+      "mbt_wasm_set_stream_audio",
+      self.handle,
+      index,
+      sample_rate,
+      channels,
+    ),
   )
 }
 
@@ -315,31 +752,95 @@ pub fn FormatOutputContext::write_header(
   if self.closed {
     @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
   }
-  raise @FfmpegRuntime.FFmpegError::not_initialized("AvFormat::write_header")
+  require_wasm("AvFormat::write_header")
+  require_output_open(self)
+  @FfmpegRuntime.check(
+    @FfmpegRuntime.wasm_call1("mbt_wasm_write_header", self.handle),
+  )
+}
+
+///|
+fn wasm_upload_packet(
+  pkt : @AvCodec.Packet,
+) -> Int32 raise @FfmpegRuntime.FFmpegError {
+  let h = wasm_check_handle(@FfmpegRuntime.wasm_call0("mbt_wasm_packet_new"))
+  let data = pkt.data()
+  let ptr = if data.length() == 0 {
+    0
+  } else {
+    @FfmpegRuntime.wasm_alloc_bytes(data)
+  }
+  if data.length() > 0 && ptr == 0 {
+    wasm_close_slot("mbt_wasm_packet_close", h)
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_enomem())
+  }
+  let rc = js_wasm_call3("mbt_wasm_packet_set_data", h, ptr, data.length())
+  wasm_free_ptr(ptr)
+  if rc < 0 {
+    wasm_close_slot("mbt_wasm_packet_close", h)
+    @FfmpegRuntime.check(rc)
+  }
+  ignore(
+    @FfmpegRuntime.wasm_call2(
+      "mbt_wasm_packet_set_stream_index",
+      h,
+      pkt.stream_index(),
+    ),
+  )
+  ignore(@FfmpegRuntime.wasm_call2("mbt_wasm_packet_set_flags", h, pkt.flags()))
+  ignore(
+    js_wasm_call3(
+      "mbt_wasm_packet_set_pts",
+      h,
+      js_i64_lo(pkt.pts()),
+      js_i64_hi(pkt.pts()),
+    ),
+  )
+  ignore(
+    js_wasm_call3(
+      "mbt_wasm_packet_set_dts",
+      h,
+      js_i64_lo(pkt.dts()),
+      js_i64_hi(pkt.dts()),
+    ),
+  )
+  h
 }
 
 ///|
 pub fn FormatOutputContext::write_packet(
   self : FormatOutputContext,
-  _pkt : @AvCodec.Packet,
+  pkt : @AvCodec.Packet,
 ) -> Unit raise @FfmpegRuntime.FFmpegError {
   if self.closed {
     @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
   }
-  raise @FfmpegRuntime.FFmpegError::not_initialized("AvFormat::write_packet")
+  require_wasm("AvFormat::write_packet")
+  require_output_open(self)
+  let ph = wasm_upload_packet(pkt)
+  let rc = @FfmpegRuntime.wasm_call2("mbt_wasm_write_packet", self.handle, ph)
+  wasm_close_slot("mbt_wasm_packet_close", ph)
+  @FfmpegRuntime.check(rc)
 }
 
 ///|
 pub fn FormatOutputContext::interleaved_write_frame(
   self : FormatOutputContext,
-  _pkt : @AvCodec.Packet,
+  pkt : @AvCodec.Packet,
 ) -> Unit raise @FfmpegRuntime.FFmpegError {
   if self.closed {
     @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
   }
-  raise @FfmpegRuntime.FFmpegError::not_initialized(
-    "AvFormat::interleaved_write_frame",
+  require_wasm("AvFormat::interleaved_write_frame")
+  require_output_open(self)
+  let ph = wasm_upload_packet(pkt)
+  let rc = @FfmpegRuntime.wasm_call2(
+    "mbt_wasm_interleaved_write_frame",
+    self.handle,
+    ph,
   )
+  wasm_close_slot("mbt_wasm_packet_close", ph)
+  @FfmpegRuntime.check(rc)
 }
 
 ///|
@@ -349,7 +850,11 @@ pub fn FormatOutputContext::write_trailer(
   if self.closed {
     @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
   }
-  raise @FfmpegRuntime.FFmpegError::not_initialized("AvFormat::write_trailer")
+  require_wasm("AvFormat::write_trailer")
+  require_output_open(self)
+  @FfmpegRuntime.check(
+    @FfmpegRuntime.wasm_call1("mbt_wasm_write_trailer", self.handle),
+  )
 }
 
 ///|
@@ -359,5 +864,11 @@ pub fn FormatOutputContext::finalize(
   if self.closed {
     @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
   }
-  raise @FfmpegRuntime.FFmpegError::not_initialized("AvFormat::finalize")
+  require_wasm("AvFormat::finalize")
+  require_output_open(self)
+  let n = @FfmpegRuntime.wasm_call1("mbt_wasm_finalize_output", self.handle)
+  self.handle = 0
+  self.closed = true
+  @FfmpegRuntime.check(n)
+  wasm_take_blob(n)
 }

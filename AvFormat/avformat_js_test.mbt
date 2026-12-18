@@ -1,32 +1,311 @@
 // port-status: accepted
 
 ///|
-extern "js" fn js_install_avformat_probe_mock() -> Unit =
+extern "js" fn js_install_avformat_handle_mock() -> Unit =
   #| () => {
-  #|   globalThis.__mbt_ffmpeg_wasm = {
-  #|     ready: true,
-  #|     allocBytes: (bytes) => {
-  #|       const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
-  #|       return u8.length === 0 ? 0 : 1;
-  #|     },
-  #|     readBytes: () => new Uint8Array(0),
-  #|     free: () => {},
-  #|     errorMessage: (code) => "mock error " + code,
-  #|     call: (name, ...args) => {
-  #|       if (name === "mbt_wasm_avformat_version") return (60 << 16) | (16 << 8) | 100;
-  #|       if (name === "mbt_wasm_probe_buffer") {
-  #|         const len = (args[1] | 0);
-  #|         return len > 0 ? 1 : -22;
+  #|   const prev = globalThis.__mbt_ffmpeg_wasm;
+  #|   const heap = new Map();
+  #|   const live = new Set();
+  #|   const slots = new Map();
+  #|   let bump = 16;
+  #|   let nextH = 1;
+  #|   let lastHandle = 0;
+  #|   let lastI64 = 0n;
+  #|   let blobPtr = 0;
+  #|   let blobLen = 0;
+  #|   const EOF = -541478725;
+  #|   const EINVAL = -22;
+  #|   const NOPTS = -9223372036854775808n;
+  #|   function allocBytes(bytes) {
+  #|     const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  #|     if (u8.length === 0) return 0;
+  #|     const ptr = bump;
+  #|     bump += u8.length + 8;
+  #|     heap.set(ptr, u8.slice());
+  #|     live.add(ptr);
+  #|     return ptr;
+  #|   }
+  #|   function readBytes(ptr, len) {
+  #|     const u8 = heap.get(ptr | 0) || new Uint8Array(0);
+  #|     return u8.slice(0, len | 0);
+  #|   }
+  #|   function free(ptr) {
+  #|     ptr |= 0;
+  #|     if (!ptr) return;
+  #|     live.delete(ptr);
+  #|     heap.delete(ptr);
+  #|   }
+  #|   function readStr(ptr, len) {
+  #|     const u8 = heap.get(ptr | 0);
+  #|     if (!u8) return "";
+  #|     return new TextDecoder().decode(u8.subarray(0, len | 0));
+  #|   }
+  #|   function allocSlot(obj) {
+  #|     const id = nextH++;
+  #|     slots.set(id, obj);
+  #|     return id;
+  #|   }
+  #|   function joinI64(lo, hi) {
+  #|     return BigInt.asIntN(64, (BigInt(hi | 0) << 32n) | BigInt((lo | 0) >>> 0));
+  #|   }
+  #|   function inOf(s) { return s && s.kind === "fmt_in" ? s : null; }
+  #|   function outOf(s) { return s && s.kind === "fmt_out" ? s : null; }
+  #|   function pktOf(s) { return s && s.kind === "packet" ? s : null; }
+  #|   function call(name, ...a) {
+  #|     switch (name) {
+  #|       case "mbt_wasm_avformat_version": return (60 << 16) | (16 << 8) | 100;
+  #|       case "mbt_wasm_open_input_bytes": {
+  #|         if ((a[1] | 0) <= 0) return EINVAL;
+  #|         return allocSlot({
+  #|           kind: "fmt_in", streams: 1, codecId: 65536, mediaType: 1,
+  #|           codecName: "pcm_s16le", formatName: "wav", duration: 100000n,
+  #|           tbNum: 1, tbDen: 44100, nbFrames: 4n, avgNum: 0, avgDen: 1,
+  #|           meta: [["title", "tone"]], packetsLeft: 1,
+  #|         });
   #|       }
-  #|       return -1347179086;
-  #|     },
-  #|     callString: () => "",
+  #|       case "mbt_wasm_close_input": slots.delete(a[0] | 0); return 0;
+  #|       case "mbt_wasm_fmt_stream_count": {
+  #|         const s = inOf(slots.get(a[0] | 0)); return s ? s.streams : 0;
+  #|       }
+  #|       case "mbt_wasm_fmt_stream_codec_id": {
+  #|         const s = inOf(slots.get(a[0] | 0));
+  #|         if (!s || (a[1] | 0) !== 0) return -1;
+  #|         return s.codecId;
+  #|       }
+  #|       case "mbt_wasm_fmt_stream_media_type": {
+  #|         const s = inOf(slots.get(a[0] | 0));
+  #|         if (!s || (a[1] | 0) !== 0) return -1000;
+  #|         return s.mediaType;
+  #|       }
+  #|       case "mbt_wasm_fmt_stream_duration": {
+  #|         const s = inOf(slots.get(a[0] | 0));
+  #|         if (!s || (a[1] | 0) !== 0) return EINVAL;
+  #|         lastI64 = s.duration; return 0;
+  #|       }
+  #|       case "mbt_wasm_fmt_duration": {
+  #|         const s = inOf(slots.get(a[0] | 0));
+  #|         if (!s) return EINVAL;
+  #|         lastI64 = s.duration; return 0;
+  #|       }
+  #|       case "mbt_wasm_fmt_stream_time_base_num": {
+  #|         const s = inOf(slots.get(a[0] | 0));
+  #|         return s && (a[1] | 0) === 0 ? s.tbNum : 0;
+  #|       }
+  #|       case "mbt_wasm_fmt_stream_time_base_den": {
+  #|         const s = inOf(slots.get(a[0] | 0));
+  #|         return s && (a[1] | 0) === 0 ? s.tbDen : 0;
+  #|       }
+  #|       case "mbt_wasm_fmt_stream_nb_frames": {
+  #|         const s = inOf(slots.get(a[0] | 0));
+  #|         if (!s || (a[1] | 0) !== 0) return EINVAL;
+  #|         lastI64 = s.nbFrames; return 0;
+  #|       }
+  #|       case "mbt_wasm_fmt_stream_avg_frame_rate_num": {
+  #|         const s = inOf(slots.get(a[0] | 0));
+  #|         return s && (a[1] | 0) === 0 ? s.avgNum : 0;
+  #|       }
+  #|       case "mbt_wasm_fmt_stream_avg_frame_rate_den": {
+  #|         const s = inOf(slots.get(a[0] | 0));
+  #|         return s && (a[1] | 0) === 0 ? s.avgDen : 1;
+  #|       }
+  #|       case "mbt_wasm_fmt_stream_metadata_count": {
+  #|         const s = inOf(slots.get(a[0] | 0));
+  #|         return s && (a[1] | 0) === 0 ? s.meta.length : 0;
+  #|       }
+  #|       case "mbt_wasm_fmt_find_best_stream": {
+  #|         const s = inOf(slots.get(a[0] | 0));
+  #|         if (!s) return EINVAL;
+  #|         return (a[1] | 0) === 1 ? 0 : -2;
+  #|       }
+  #|       case "mbt_wasm_seek_frame": {
+  #|         const s = inOf(slots.get(a[0] | 0));
+  #|         return s ? 0 : EINVAL;
+  #|       }
+  #|       case "mbt_wasm_read_packet": {
+  #|         const s = inOf(slots.get(a[0] | 0));
+  #|         if (!s) return EINVAL;
+  #|         lastHandle = 0;
+  #|         if (s.packetsLeft <= 0) return EOF;
+  #|         s.packetsLeft--;
+  #|         lastHandle = allocSlot({
+  #|           kind: "packet", data: new Uint8Array([0, 0, 1, 0]),
+  #|           pts: 0n, dts: 0n, streamIndex: 0, flags: 1,
+  #|         });
+  #|         return 0;
+  #|       }
+  #|       case "mbt_wasm_open_output_bytes": {
+  #|         const fmt = readStr(a[0], a[1]) || "wav";
+  #|         return allocSlot({
+  #|           kind: "fmt_out", formatName: fmt, streams: [],
+  #|           header: false, trailer: false, packets: 0,
+  #|         });
+  #|       }
+  #|       case "mbt_wasm_close_output": slots.delete(a[0] | 0); return 0;
+  #|       case "mbt_wasm_fmt_output_stream_count": {
+  #|         const s = outOf(slots.get(a[0] | 0));
+  #|         return s ? s.streams.length : 0;
+  #|       }
+  #|       case "mbt_wasm_add_stream": {
+  #|         const s = outOf(slots.get(a[0] | 0));
+  #|         if (!s) return EINVAL;
+  #|         const idx = s.streams.length;
+  #|         s.streams.push({ codecId: a[1] | 0, tbNum: 1, tbDen: 1, rate: 0, ch: 0 });
+  #|         return idx;
+  #|       }
+  #|       case "mbt_wasm_copy_parameters": {
+  #|         const d = outOf(slots.get(a[0] | 0));
+  #|         const s = inOf(slots.get(a[2] | 0));
+  #|         if (!d || !s) return EINVAL;
+  #|         const st = d.streams[a[1] | 0];
+  #|         if (!st || (a[3] | 0) !== 0) return EINVAL;
+  #|         st.codecId = s.codecId; st.tbNum = s.tbNum; st.tbDen = s.tbDen;
+  #|         return 0;
+  #|       }
+  #|       case "mbt_wasm_set_stream_time_base": {
+  #|         const s = outOf(slots.get(a[0] | 0));
+  #|         const st = s && s.streams[a[1] | 0];
+  #|         if (!st || (a[3] | 0) === 0) return EINVAL;
+  #|         st.tbNum = a[2] | 0; st.tbDen = a[3] | 0; return 0;
+  #|       }
+  #|       case "mbt_wasm_set_stream_audio": {
+  #|         const s = outOf(slots.get(a[0] | 0));
+  #|         const st = s && s.streams[a[1] | 0];
+  #|         if (!st || (a[2] | 0) <= 0 || (a[3] | 0) <= 0) return EINVAL;
+  #|         st.rate = a[2] | 0; st.ch = a[3] | 0; return 0;
+  #|       }
+  #|       case "mbt_wasm_write_header": {
+  #|         const s = outOf(slots.get(a[0] | 0));
+  #|         if (!s) return EINVAL;
+  #|         s.header = true; return 0;
+  #|       }
+  #|       case "mbt_wasm_write_packet":
+  #|       case "mbt_wasm_interleaved_write_frame": {
+  #|         const s = outOf(slots.get(a[0] | 0));
+  #|         const p = pktOf(slots.get(a[1] | 0));
+  #|         if (!s || !p || !s.header || s.trailer) return EINVAL;
+  #|         s.packets++; return 0;
+  #|       }
+  #|       case "mbt_wasm_write_trailer": {
+  #|         const s = outOf(slots.get(a[0] | 0));
+  #|         if (!s || !s.header) return EINVAL;
+  #|         s.trailer = true; return 0;
+  #|       }
+  #|       case "mbt_wasm_finalize_output": {
+  #|         const s = outOf(slots.get(a[0] | 0));
+  #|         if (!s) return EINVAL;
+  #|         const payload = new Uint8Array([82, 73, 70, 70]);
+  #|         blobPtr = allocBytes(payload);
+  #|         blobLen = payload.length;
+  #|         slots.delete(a[0] | 0);
+  #|         return blobLen;
+  #|       }
+  #|       case "mbt_wasm_packet_new":
+  #|         return allocSlot({ kind: "packet", data: new Uint8Array(0), pts: NOPTS, dts: NOPTS, streamIndex: 0, flags: 0 });
+  #|       case "mbt_wasm_packet_close": slots.delete(a[0] | 0); return 0;
+  #|       case "mbt_wasm_packet_stream_index": {
+  #|         const p = pktOf(slots.get(a[0] | 0)); return p ? p.streamIndex : 0;
+  #|       }
+  #|       case "mbt_wasm_packet_flags": {
+  #|         const p = pktOf(slots.get(a[0] | 0)); return p ? p.flags : 0;
+  #|       }
+  #|       case "mbt_wasm_packet_pts": {
+  #|         const p = pktOf(slots.get(a[0] | 0)); lastI64 = p ? p.pts : NOPTS; return 0;
+  #|       }
+  #|       case "mbt_wasm_packet_dts": {
+  #|         const p = pktOf(slots.get(a[0] | 0)); lastI64 = p ? p.dts : NOPTS; return 0;
+  #|       }
+  #|       case "mbt_wasm_packet_set_stream_index": {
+  #|         const p = pktOf(slots.get(a[0] | 0)); if (!p) return EINVAL; p.streamIndex = a[1] | 0; return 0;
+  #|       }
+  #|       case "mbt_wasm_packet_set_flags": {
+  #|         const p = pktOf(slots.get(a[0] | 0)); if (!p) return EINVAL; p.flags = a[1] | 0; return 0;
+  #|       }
+  #|       case "mbt_wasm_packet_set_pts": {
+  #|         const p = pktOf(slots.get(a[0] | 0)); if (!p) return EINVAL; p.pts = joinI64(a[1], a[2]); return 0;
+  #|       }
+  #|       case "mbt_wasm_packet_set_dts": {
+  #|         const p = pktOf(slots.get(a[0] | 0)); if (!p) return EINVAL; p.dts = joinI64(a[1], a[2]); return 0;
+  #|       }
+  #|       case "mbt_wasm_packet_set_data": {
+  #|         const p = pktOf(slots.get(a[0] | 0));
+  #|         if (!p || (a[2] | 0) < 0) return EINVAL;
+  #|         const src = heap.get(a[1] | 0);
+  #|         const len = a[2] | 0;
+  #|         p.data = src ? src.slice(0, len) : new Uint8Array(len);
+  #|         return 0;
+  #|       }
+  #|       case "mbt_wasm_packet_copy_data": {
+  #|         const p = pktOf(slots.get(a[0] | 0));
+  #|         if (!p) return EINVAL;
+  #|         if (!p.data.length) { blobPtr = 0; blobLen = 0; return 0; }
+  #|         blobPtr = allocBytes(p.data);
+  #|         blobLen = p.data.length;
+  #|         return blobLen;
+  #|       }
+  #|       case "mbt_wasm_last_blob_ptr": return blobPtr;
+  #|       case "mbt_wasm_last_blob_len": return blobLen;
+  #|       case "mbt_wasm_last_blob_free":
+  #|         if (blobPtr) free(blobPtr);
+  #|         blobPtr = 0; blobLen = 0; return 0;
+  #|       case "mbt_wasm_last_handle": return lastHandle;
+  #|       case "mbt_wasm_last_i64_lo": return Number(lastI64 & 0xffffffffn) | 0;
+  #|       case "mbt_wasm_last_i64_hi": return Number((lastI64 >> 32n) & 0xffffffffn) | 0;
+  #|       default: return -1347179086;
+  #|     }
+  #|   }
+  #|   function callString(name, ...a) {
+  #|     if (name === "mbt_wasm_fmt_format_name") {
+  #|       const s = inOf(slots.get(a[0] | 0)); return s ? s.formatName : "";
+  #|     }
+  #|     if (name === "mbt_wasm_fmt_output_format_name") {
+  #|       const s = outOf(slots.get(a[0] | 0)); return s ? s.formatName : "";
+  #|     }
+  #|     if (name === "mbt_wasm_fmt_stream_codec_name") {
+  #|       const s = inOf(slots.get(a[0] | 0));
+  #|       return s && (a[1] | 0) === 0 ? s.codecName : "";
+  #|     }
+  #|     if (name === "mbt_wasm_fmt_stream_metadata_key") {
+  #|       const s = inOf(slots.get(a[0] | 0));
+  #|       const e = s && s.meta[a[2] | 0];
+  #|       return e ? e[0] : "";
+  #|     }
+  #|     if (name === "mbt_wasm_fmt_stream_metadata_value") {
+  #|       const s = inOf(slots.get(a[0] | 0));
+  #|       const e = s && s.meta[a[2] | 0];
+  #|       return e ? e[1] : "";
+  #|     }
+  #|     if (name === "mbt_wasm_fmt_stream_metadata_get") {
+  #|       const s = inOf(slots.get(a[0] | 0));
+  #|       const key = readStr(a[2], a[3]);
+  #|       const e = s && s.meta.find((kv) => kv[0] === key);
+  #|       return e ? e[1] : "";
+  #|     }
+  #|     return "";
+  #|   }
+  #|   globalThis.__mbt_ffmpeg_wasm = {
+  #|     ready: true, allocBytes, readBytes, free,
+  #|     errorMessage: (c) => "mock error " + c,
+  #|     call, callString,
+  #|     _test: { prev, live, slots },
   #|   };
   #| }
 
 ///|
+extern "js" fn js_avformat_leak_count() -> Int32 =
+  #| () => {
+  #|   const b = globalThis.__mbt_ffmpeg_wasm;
+  #|   if (!b || !b._test) return -1;
+  #|   return (b._test.live.size + b._test.slots.size) | 0;
+  #| }
+
+///|
 extern "js" fn js_reset_ffmpeg_wasm() -> Unit =
-  #| () => { delete globalThis.__mbt_ffmpeg_wasm; }
+  #| () => {
+  #|   const b = globalThis.__mbt_ffmpeg_wasm;
+  #|   const prev = b && b._test ? b._test.prev : undefined;
+  #|   if (prev === undefined) delete globalThis.__mbt_ffmpeg_wasm;
+  #|   else globalThis.__mbt_ffmpeg_wasm = prev;
+  #| }
 
 ///|
 test "AvFormat (js): media type and seek flag constants" {
@@ -95,29 +374,9 @@ test "AvFormat (js): mux APIs report NotInitialized when Wasm not loaded" {
 }
 
 ///|
-test "AvFormat (js): mock probe_buffer drives open_input_bytes" {
+test "AvFormat (js): empty open_input_bytes is EINVAL even with a mock bridge" {
   js_reset_ffmpeg_wasm()
-  js_install_avformat_probe_mock()
-  assert_eq(@AvFormat.version_major(), 60U)
-  let ctx = @AvFormat.open_input_bytes(b"\x52\x49\x46\x46")
-  assert_eq(ctx.stream_count(), 1)
-  assert_eq(ctx.format_name(), None)
-  assert_eq(ctx.find_best_stream(@AvFormat.AVMEDIA_TYPE_AUDIO), None)
-  let meta = ctx.stream_metadata(0)
-  assert_eq(meta.count(), 0)
-  meta.close()
-  let seek_err : @FfmpegRuntime.FFmpegError? = try {
-    ctx.seek_frame(0, 0L, 0)
-    None
-  } catch {
-    e => Some(e)
-  }
-  match seek_err {
-    Some(e) => assert_eq(e.kind(), @FfmpegRuntime.NotInitialized)
-    None => abort("seek_frame has no wasm handle export")
-  }
-  ctx.close()
-  assert_eq(ctx.stream_count(), 0)
+  js_install_avformat_handle_mock()
   let empty_err : @FfmpegRuntime.FFmpegError? = try {
     let _ = @AvFormat.open_input_bytes(Bytes::make(0, b'\x00'))
     None
@@ -129,5 +388,63 @@ test "AvFormat (js): mock probe_buffer drives open_input_bytes" {
       assert_eq(code, @FfmpegRuntime.averror_einval())
     None => abort("empty buffer must raise EINVAL even with a mock bridge")
   }
+  js_reset_ffmpeg_wasm()
+}
+
+///|
+test "AvFormat (js): mock handle-table demux/mux dispatch, zero leaks" {
+  js_reset_ffmpeg_wasm()
+  js_install_avformat_handle_mock()
+  assert_eq(@AvFormat.version_major(), 60U)
+  let ctx = @AvFormat.open_input_bytes(b"\x52\x49\x46\x46", format_hint="wav")
+  assert_eq(ctx.stream_count(), 1)
+  assert_eq(ctx.format_name(), Some("wav"))
+  assert_eq(ctx.stream_codec_name(0), Some("pcm_s16le"))
+  assert_eq(ctx.stream_codec_id(0), Some(65536))
+  assert_eq(ctx.stream_media_type(0), Some(@AvFormat.AVMEDIA_TYPE_AUDIO))
+  assert_eq(ctx.find_best_stream(@AvFormat.AVMEDIA_TYPE_AUDIO), Some(0))
+  assert_eq(ctx.find_best_stream(@AvFormat.AVMEDIA_TYPE_VIDEO), None)
+  match ctx.stream_time_base(0) {
+    Some(tb) => {
+      assert_eq(tb.num, 1L)
+      assert_eq(tb.den, 44100L)
+    }
+    None => abort("expected time base")
+  }
+  assert_eq(ctx.duration(), Some(100000L))
+  assert_eq(ctx.stream_metadata_get(0, "title"), Some("tone"))
+  let meta = ctx.stream_metadata(0)
+  assert_eq(meta.count(), 1)
+  meta.close()
+  ctx.seek_frame(0, 0L, 0)
+  match ctx.read_packet() {
+    Some(pkt) => {
+      assert_eq(pkt.stream_index(), 0)
+      assert_true(pkt.size() > 0)
+      pkt.close()
+    }
+    None => abort("expected demuxed packet")
+  }
+  assert_true(ctx.read_packet() is None)
+  ctx.close()
+  ctx.close()
+
+  let out = @AvFormat.open_output_bytes("wav")
+  assert_eq(out.format_name(), Some("wav"))
+  let idx = out.add_stream(@AvCodec.AV_CODEC_ID_PCM_S16LE)
+  assert_eq(idx, 0)
+  assert_eq(out.stream_count(), 1)
+  out.set_stream_time_base(idx, @AvUtil.Rational::new(1L, 44100L))
+  out.set_stream_audio(idx, 44100, 1)
+  out.write_header()
+  let pkt = @AvCodec.Packet::with_data(b"\x00\x00\x01\x00")
+  pkt.set_stream_index(0)
+  out.write_packet(pkt)
+  out.interleaved_write_frame(pkt)
+  pkt.close()
+  out.write_trailer()
+  let blob = out.finalize()
+  assert_eq(blob, b"RIFF")
+  assert_eq(js_avformat_leak_count(), 0)
   js_reset_ffmpeg_wasm()
 }

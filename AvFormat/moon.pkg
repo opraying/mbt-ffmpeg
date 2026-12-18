@@ -4,16 +4,8 @@ import {
   "opraying/ffmpeg/FfmpegRuntime",
   "opraying/ffmpeg/AvCodec",
   "opraying/ffmpeg/AvUtil",
-}
-
-#cfg(target="native")
-import {
   "moonbitlang/core/encoding/utf8",
 }
-
-import {
-  "moonbitlang/core/encoding/utf8",
-} for "test"
 
 pkgtype(kind: "library")
 

@@ -1,15 +1,117 @@
 ///|
 // JS/Wasm backend for opraying/ffmpeg/AvCodec.
 //
-// Packet / CodecParameters / CodecContext configuration are in-memory.
-// C-backed operations delegate to globalThis.__mbt_ffmpeg_wasm when the
-// bridge is ready, and raise FFmpegError::not_initialized otherwise.
-// pcm_s16le encode/decode is implemented as a pure-JS passthrough so
-// the send/receive overlay can be tested without Wasm.
+// When `globalThis.__mbt_ffmpeg_wasm.ready` is true, codec operations
+// dispatch through the `mbt_wasm_*` handle-table C-ABI (positive int32
+// slots on CodecContext; temporary packet/frame slots are closed before
+// return). When the bridge is not ready, Packet / CodecParameters /
+// CodecContext configuration stay in-memory and pcm_s16le encode/decode
+// is a pure-JS passthrough; other C-backed codecs raise NotInitialized.
+
+///|
+extern "js" fn js_wasm_call3(
+  name : String,
+  a0 : Int32,
+  a1 : Int32,
+  a2 : Int32,
+) -> Int32 =
+  #| (name, a0, a1, a2) => {
+  #|   const b = globalThis.__mbt_ffmpeg_wasm;
+  #|   if (!b || !b.ready || typeof b.call !== "function") return -1347179086;
+  #|   return b.call(name, a0 | 0, a1 | 0, a2 | 0) | 0;
+  #| }
+
+///|
+extern "js" fn js_wasm_call4(
+  name : String,
+  a0 : Int32,
+  a1 : Int32,
+  a2 : Int32,
+  a3 : Int32,
+) -> Int32 =
+  #| (name, a0, a1, a2, a3) => {
+  #|   const b = globalThis.__mbt_ffmpeg_wasm;
+  #|   if (!b || !b.ready || typeof b.call !== "function") return -1347179086;
+  #|   return b.call(name, a0 | 0, a1 | 0, a2 | 0, a3 | 0) | 0;
+  #| }
+
+///|
+extern "js" fn js_wasm_call_string1(name : String, a0 : Int32) -> String =
+  #| (name, a0) => {
+  #|   const b = globalThis.__mbt_ffmpeg_wasm;
+  #|   if (!b || !b.ready || typeof b.callString !== "function") return "";
+  #|   return String(b.callString(name, a0 | 0));
+  #| }
+
+///|
+extern "js" fn js_i64_lo(v : Int64) -> Int32 =
+  #| (v) => Number(BigInt(v) & 0xffffffffn) | 0
+
+///|
+extern "js" fn js_i64_hi(v : Int64) -> Int32 =
+  #| (v) => Number((BigInt(v) >> 32n) & 0xffffffffn) | 0
+
+///|
+extern "js" fn js_i64_join(lo : Int32, hi : Int32) -> Int64 =
+  #| (lo, hi) => BigInt.asIntN(64, (BigInt(hi | 0) << 32n) | BigInt((lo | 0) >>> 0))
+
+///|
+extern "js" fn js_u64_lo(v : UInt64) -> Int32 =
+  #| (v) => Number(BigInt(v) & 0xffffffffn) | 0
+
+///|
+extern "js" fn js_u64_hi(v : UInt64) -> Int32 =
+  #| (v) => Number((BigInt(v) >> 32n) & 0xffffffffn) | 0
+
+///|
+fn wasm_ready() -> Bool {
+  @FfmpegRuntime.is_wasm_ready()
+}
+
+///|
+fn wasm_live_handle(handle : Int32) -> Bool {
+  handle > 0 && wasm_ready()
+}
+
+///|
+fn wasm_check_handle(rc : Int32) -> Int32 raise @FfmpegRuntime.FFmpegError {
+  if rc <= 0 {
+    let code = if rc < 0 { rc } else { @FfmpegRuntime.averror_enomem() }
+    @FfmpegRuntime.check(code)
+  }
+  rc
+}
+
+///|
+fn wasm_last_i64() -> Int64 {
+  js_i64_join(
+    @FfmpegRuntime.wasm_call0("mbt_wasm_last_i64_lo"),
+    @FfmpegRuntime.wasm_call0("mbt_wasm_last_i64_hi"),
+  )
+}
+
+///|
+fn wasm_close_slot(c_name : String, handle : Int32) -> Unit {
+  if handle > 0 {
+    ignore(@FfmpegRuntime.wasm_call1(c_name, handle))
+  }
+}
+
+///|
+fn wasm_take_blob(n : Int32) -> Bytes {
+  if n <= 0 {
+    return Bytes::make(0, b'\x00')
+  }
+  let ptr = @FfmpegRuntime.wasm_call0("mbt_wasm_last_blob_ptr")
+  let len = @FfmpegRuntime.wasm_call0("mbt_wasm_last_blob_len")
+  let out = @FfmpegRuntime.wasm_read_bytes(ptr, len)
+  ignore(@FfmpegRuntime.wasm_call0("mbt_wasm_last_blob_free"))
+  out
+}
 
 ///|
 fn avcodec_version() -> UInt32 {
-  if @FfmpegRuntime.is_wasm_ready() {
+  if wasm_ready() {
     @FfmpegRuntime.wasm_call0("mbt_wasm_avcodec_version").reinterpret_as_uint()
   } else {
     0U
@@ -18,6 +120,12 @@ fn avcodec_version() -> UInt32 {
 
 ///|
 pub fn codec_name(codec_id : Int32) -> String {
+  if wasm_ready() {
+    let s = js_wasm_call_string1("mbt_wasm_avcodec_name", codec_id)
+    if !s.is_empty() {
+      return s
+    }
+  }
   if codec_id == AV_CODEC_ID_PCM_S16LE {
     "pcm_s16le"
   } else if codec_id == AV_CODEC_ID_AAC {
@@ -89,6 +197,7 @@ pub fn encoder_exists(name : Bytes) -> Bool {
 pub struct Codec {
   priv id : Int32
   priv name : String
+  priv encoder : Bool
 }
 
 ///|
@@ -98,7 +207,7 @@ fn well_known_decoder(codec_id : Int32) -> Codec? {
     codec_id == AV_CODEC_ID_MPEG4 ||
     codec_id == AV_CODEC_ID_H264 ||
     codec_id == AV_CODEC_ID_RAWVIDEO {
-    Some({ id: codec_id, name: codec_name(codec_id), })
+    Some({ id: codec_id, name: codec_name(codec_id), encoder: false, })
   } else {
     None
   }
@@ -109,22 +218,54 @@ fn well_known_encoder(codec_id : Int32) -> Codec? {
   if codec_id == AV_CODEC_ID_PCM_S16LE ||
     codec_id == AV_CODEC_ID_MPEG4 ||
     codec_id == AV_CODEC_ID_RAWVIDEO {
-    Some({ id: codec_id, name: codec_name(codec_id), })
+    Some({ id: codec_id, name: codec_name(codec_id), encoder: true, })
   } else {
     None
   }
 }
 
 ///|
+fn find_codec_by_name(name : Bytes, encoder~ : Bool) -> Codec? {
+  if name_has_nul(name) {
+    return None
+  }
+  if wasm_ready() {
+    let ptr = @FfmpegRuntime.wasm_alloc_bytes(name)
+    if ptr == 0 {
+      return None
+    }
+    let c_name = if encoder {
+      "mbt_wasm_avcodec_find_encoder_by_name"
+    } else {
+      "mbt_wasm_avcodec_find_decoder_by_name"
+    }
+    let id = @FfmpegRuntime.wasm_call2(c_name, ptr, name.length())
+    @FfmpegRuntime.wasm_free(ptr)
+    if id <= 0 {
+      None
+    } else {
+      Some({ id, name: @utf8.decode_lossy(name), encoder, })
+    }
+  } else {
+    let id = codec_id_from_name(@utf8.decode_lossy(name))
+    if encoder {
+      well_known_encoder(id)
+    } else {
+      well_known_decoder(id)
+    }
+  }
+}
+
+///|
 pub fn find_decoder(codec_id : Int32) -> Codec? {
-  if @FfmpegRuntime.is_wasm_ready() {
+  if wasm_ready() {
     let rc = @FfmpegRuntime.wasm_call1(
       "mbt_wasm_avcodec_find_decoder", codec_id,
     )
     if rc == 0 {
       None
     } else {
-      Some({ id: codec_id, name: codec_name(codec_id), })
+      Some({ id: codec_id, name: codec_name(codec_id), encoder: false, })
     }
   } else {
     well_known_decoder(codec_id)
@@ -133,36 +274,20 @@ pub fn find_decoder(codec_id : Int32) -> Codec? {
 
 ///|
 pub fn find_decoder_by_name(name : Bytes) -> Codec? {
-  if name_has_nul(name) {
-    return None
-  }
-  if @FfmpegRuntime.is_wasm_ready() {
-    let ptr = @FfmpegRuntime.wasm_alloc_bytes(name)
-    if ptr == 0 {
-      return None
-    }
-    let id = @FfmpegRuntime.wasm_call2(
-      "mbt_wasm_avcodec_find_decoder_by_name",
-      ptr,
-      name.length(),
-    )
-    @FfmpegRuntime.wasm_free(ptr)
-    if id <= 0 {
-      None
-    } else {
-      Some({ id, name: @utf8.decode_lossy(name), })
-    }
-  } else {
-    well_known_decoder(codec_id_from_name(@utf8.decode_lossy(name)))
-  }
+  find_codec_by_name(name, encoder=false)
 }
 
 ///|
 pub fn find_encoder(codec_id : Int32) -> Codec? {
-  if @FfmpegRuntime.is_wasm_ready() {
-    // No dedicated encoder export on the Wasm bridge yet; well-known
-    // software encoders still resolve so the public API is usable.
-    well_known_encoder(codec_id)
+  if wasm_ready() {
+    let rc = @FfmpegRuntime.wasm_call1(
+      "mbt_wasm_avcodec_find_encoder", codec_id,
+    )
+    if rc == 0 {
+      None
+    } else {
+      Some({ id: codec_id, name: codec_name(codec_id), encoder: true, })
+    }
   } else {
     well_known_encoder(codec_id)
   }
@@ -170,10 +295,7 @@ pub fn find_encoder(codec_id : Int32) -> Codec? {
 
 ///|
 pub fn find_encoder_by_name(name : Bytes) -> Codec? {
-  if name_has_nul(name) {
-    return None
-  }
-  well_known_encoder(codec_id_from_name(@utf8.decode_lossy(name)))
+  find_codec_by_name(name, encoder=true)
 }
 
 ///|
@@ -195,6 +317,7 @@ pub fn Codec::codec_type(self : Codec) -> Int32 {
 pub struct CodecContext {
   priv mut closed : Bool
   priv mut opened : Bool
+  priv mut handle : Int32
   priv mut codec_id : Int32
   priv mut codec_type : Int32
   priv mut width : Int32
@@ -219,6 +342,7 @@ fn empty_context(codec : Codec) -> CodecContext {
   {
     closed: false,
     opened: false,
+    handle: 0,
     codec_id: codec.id,
     codec_type: codec_type_of(codec.id),
     width: 0,
@@ -236,6 +360,17 @@ fn empty_context(codec : Codec) -> CodecContext {
     pending_packet: None,
     pending_frame: None,
     eof_sent: false,
+  }
+}
+
+///|
+fn wasm_sync(
+  self : CodecContext,
+  c_name : String,
+  v : Int32,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
+  if wasm_live_handle(self.handle) {
+    @FfmpegRuntime.check(@FfmpegRuntime.wasm_call2(c_name, self.handle, v))
   }
 }
 
@@ -259,8 +394,17 @@ fn require_open(self : CodecContext) -> Unit raise @FfmpegRuntime.FFmpegError {
 pub fn CodecContext::new(
   codec : Codec,
 ) -> CodecContext raise @FfmpegRuntime.FFmpegError {
-  @FfmpegRuntime.check(0)
-  empty_context(codec)
+  let ctx = empty_context(codec)
+  if wasm_ready() {
+    let encoder = if codec.encoder { 1 } else { 0 }
+    let h = @FfmpegRuntime.wasm_call2(
+      "mbt_wasm_avcodec_alloc_context",
+      codec.id,
+      encoder,
+    )
+    ctx.handle = wasm_check_handle(h)
+  }
+  ctx
 }
 
 ///|
@@ -274,6 +418,11 @@ pub fn CodecContext::open_with_options(
   }
   self.codec_id = codec.id
   self.codec_type = codec_type_of(codec.id)
+  if wasm_live_handle(self.handle) {
+    @FfmpegRuntime.check(
+      @FfmpegRuntime.wasm_call1("mbt_wasm_avcodec_open", self.handle),
+    )
+  }
   self.opened = true
 }
 
@@ -295,6 +444,10 @@ pub fn CodecContext::open(
 
 ///|
 pub fn CodecContext::close(self : CodecContext) -> Unit {
+  if wasm_live_handle(self.handle) {
+    wasm_close_slot("mbt_wasm_avcodec_close", self.handle)
+  }
+  self.handle = 0
   self.closed = true
   self.opened = false
   self.pending_packet = None
@@ -303,7 +456,14 @@ pub fn CodecContext::close(self : CodecContext) -> Unit {
 
 ///|
 pub fn CodecContext::is_open(self : CodecContext) -> Bool {
-  !self.closed && self.opened
+  if self.closed {
+    return false
+  }
+  if wasm_live_handle(self.handle) {
+    return @FfmpegRuntime.wasm_call1("mbt_wasm_avcodec_is_open", self.handle) !=
+      0
+  }
+  self.opened
 }
 
 ///|
@@ -338,6 +498,7 @@ pub fn CodecContext::set_sample_rate(
   if rate <= 0 {
     @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
   }
+  wasm_sync(self, "mbt_wasm_avcodec_set_sample_rate", rate)
   self.sample_rate = rate
 }
 
@@ -350,6 +511,7 @@ pub fn CodecContext::set_channels(
   if channels <= 0 {
     @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
   }
+  wasm_sync(self, "mbt_wasm_avcodec_set_channels", channels)
   self.channels = channels
   if channels == 1 {
     self.channel_layout = CHANNEL_LAYOUT_MONO
@@ -366,6 +528,16 @@ pub fn CodecContext::set_channel_layout(
   require_writable(self)
   if mask == 0UL {
     @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  if wasm_live_handle(self.handle) {
+    @FfmpegRuntime.check(
+      js_wasm_call3(
+        "mbt_wasm_avcodec_set_channel_layout",
+        self.handle,
+        js_u64_lo(mask),
+        js_u64_hi(mask),
+      ),
+    )
   }
   self.channel_layout = mask
   if mask == CHANNEL_LAYOUT_MONO {
@@ -384,6 +556,7 @@ pub fn CodecContext::set_width(
   if v <= 0 {
     @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
   }
+  wasm_sync(self, "mbt_wasm_avcodec_set_width", v)
   self.width = v
 }
 
@@ -396,6 +569,7 @@ pub fn CodecContext::set_height(
   if v <= 0 {
     @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
   }
+  wasm_sync(self, "mbt_wasm_avcodec_set_height", v)
   self.height = v
 }
 
@@ -405,6 +579,7 @@ pub fn CodecContext::set_pix_fmt(
   v : Int32,
 ) -> Unit raise @FfmpegRuntime.FFmpegError {
   require_writable(self)
+  wasm_sync(self, "mbt_wasm_avcodec_set_pix_fmt", v)
   self.pix_fmt = v
 }
 
@@ -414,6 +589,7 @@ pub fn CodecContext::set_sample_fmt(
   v : Int32,
 ) -> Unit raise @FfmpegRuntime.FFmpegError {
   require_writable(self)
+  wasm_sync(self, "mbt_wasm_avcodec_set_sample_fmt", v)
   self.sample_fmt = v
 }
 
@@ -425,6 +601,16 @@ pub fn CodecContext::set_bit_rate(
   require_writable(self)
   if v < 0L {
     @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  if wasm_live_handle(self.handle) {
+    @FfmpegRuntime.check(
+      js_wasm_call3(
+        "mbt_wasm_avcodec_set_bit_rate",
+        self.handle,
+        js_i64_lo(v),
+        js_i64_hi(v),
+      ),
+    )
   }
   self.bit_rate = v
 }
@@ -438,6 +624,7 @@ pub fn CodecContext::set_gop_size(
   if v < 0 {
     @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
   }
+  wasm_sync(self, "mbt_wasm_avcodec_set_gop_size", v)
   self.gop_size = v
 }
 
@@ -450,6 +637,7 @@ pub fn CodecContext::set_max_b_frames(
   if v < 0 {
     @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
   }
+  wasm_sync(self, "mbt_wasm_avcodec_set_max_b_frames", v)
   self.max_b_frames = v
 }
 
@@ -461,6 +649,16 @@ pub fn CodecContext::set_time_base(
   require_writable(self)
   if tb.den == 0L {
     @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+  }
+  if wasm_live_handle(self.handle) {
+    @FfmpegRuntime.check(
+      js_wasm_call3(
+        "mbt_wasm_avcodec_set_time_base",
+        self.handle,
+        tb.num.to_int(),
+        tb.den.to_int(),
+      ),
+    )
   }
   self.time_base_num = tb.num
   self.time_base_den = tb.den
@@ -570,6 +768,11 @@ pub fn CodecContext::flush_buffers(
   self : CodecContext,
 ) -> Unit raise @FfmpegRuntime.FFmpegError {
   require_open(self)
+  if wasm_live_handle(self.handle) {
+    @FfmpegRuntime.check(
+      @FfmpegRuntime.wasm_call1("mbt_wasm_avcodec_flush_buffers", self.handle),
+    )
+  }
   self.pending_packet = None
   self.pending_frame = None
   self.eof_sent = false
@@ -793,6 +996,198 @@ fn pcm_bytes_per_sample(channels : Int32) -> Int32 {
 }
 
 ///|
+fn wasm_upload_packet(pkt : Packet) -> Int32 raise @FfmpegRuntime.FFmpegError {
+  let h = wasm_check_handle(@FfmpegRuntime.wasm_call0("mbt_wasm_packet_new"))
+  let data = pkt.data()
+  let ptr = if data.length() == 0 {
+    0
+  } else {
+    @FfmpegRuntime.wasm_alloc_bytes(data)
+  }
+  if data.length() > 0 && ptr == 0 {
+    wasm_close_slot("mbt_wasm_packet_close", h)
+    @FfmpegRuntime.check(@FfmpegRuntime.averror_enomem())
+  }
+  let rc = js_wasm_call3("mbt_wasm_packet_set_data", h, ptr, data.length())
+  if ptr != 0 {
+    @FfmpegRuntime.wasm_free(ptr)
+  }
+  if rc < 0 {
+    wasm_close_slot("mbt_wasm_packet_close", h)
+    @FfmpegRuntime.check(rc)
+  }
+  ignore(
+    @FfmpegRuntime.wasm_call2(
+      "mbt_wasm_packet_set_stream_index",
+      h,
+      pkt.stream_index(),
+    ),
+  )
+  ignore(@FfmpegRuntime.wasm_call2("mbt_wasm_packet_set_flags", h, pkt.flags()))
+  ignore(
+    js_wasm_call3(
+      "mbt_wasm_packet_set_pts",
+      h,
+      js_i64_lo(pkt.pts()),
+      js_i64_hi(pkt.pts()),
+    ),
+  )
+  ignore(
+    js_wasm_call3(
+      "mbt_wasm_packet_set_dts",
+      h,
+      js_i64_lo(pkt.dts()),
+      js_i64_hi(pkt.dts()),
+    ),
+  )
+  h
+}
+
+///|
+fn wasm_download_packet(h : Int32) -> Packet raise @FfmpegRuntime.FFmpegError {
+  let pkt = Packet::new()
+  let n = @FfmpegRuntime.wasm_call1("mbt_wasm_packet_copy_data", h)
+  if n < 0 {
+    wasm_close_slot("mbt_wasm_packet_close", h)
+    @FfmpegRuntime.check(n)
+  }
+  if n > 0 {
+    pkt.set_data(wasm_take_blob(n))
+  }
+  pkt.set_stream_index(
+    @FfmpegRuntime.wasm_call1("mbt_wasm_packet_stream_index", h),
+  )
+  pkt.set_flags(@FfmpegRuntime.wasm_call1("mbt_wasm_packet_flags", h))
+  ignore(@FfmpegRuntime.wasm_call1("mbt_wasm_packet_pts", h))
+  pkt.set_pts(wasm_last_i64())
+  ignore(@FfmpegRuntime.wasm_call1("mbt_wasm_packet_dts", h))
+  pkt.set_dts(wasm_last_i64())
+  wasm_close_slot("mbt_wasm_packet_close", h)
+  pkt
+}
+
+///|
+fn wasm_upload_frame(
+  frame : @AvUtil.Frame,
+) -> Int32 raise @FfmpegRuntime.FFmpegError {
+  let h = wasm_check_handle(@FfmpegRuntime.wasm_call0("mbt_wasm_frame_new"))
+  ignore(
+    @FfmpegRuntime.wasm_call2("mbt_wasm_frame_set_width", h, frame.width()),
+  )
+  ignore(
+    @FfmpegRuntime.wasm_call2("mbt_wasm_frame_set_height", h, frame.height()),
+  )
+  ignore(
+    @FfmpegRuntime.wasm_call2("mbt_wasm_frame_set_format", h, frame.format()),
+  )
+  ignore(
+    @FfmpegRuntime.wasm_call2(
+      "mbt_wasm_frame_set_nb_samples",
+      h,
+      frame.nb_samples(),
+    ),
+  )
+  ignore(
+    @FfmpegRuntime.wasm_call2(
+      "mbt_wasm_frame_set_sample_rate",
+      h,
+      frame.sample_rate(),
+    ),
+  )
+  let needs_buf = (frame.width() > 0 && frame.height() > 0) ||
+    frame.nb_samples() > 0
+  if needs_buf {
+    let rc = @FfmpegRuntime.wasm_call2("mbt_wasm_frame_get_buffer", h, 0)
+    if rc < 0 {
+      wasm_close_slot("mbt_wasm_frame_close", h)
+      @FfmpegRuntime.check(rc)
+    }
+  }
+  for i in 0..<8 {
+    if frame.has_plane(i) {
+      match frame.plane_bytes(i, 2147483647) {
+        Some(buf) =>
+          if buf.length() > 0 {
+            let ptr = @FfmpegRuntime.wasm_alloc_bytes(buf)
+            if ptr == 0 {
+              wasm_close_slot("mbt_wasm_frame_close", h)
+              @FfmpegRuntime.check(@FfmpegRuntime.averror_enomem())
+            }
+            let rc = js_wasm_call4(
+              "mbt_wasm_frame_copy_plane_from",
+              h,
+              i,
+              ptr,
+              buf.length(),
+            )
+            @FfmpegRuntime.wasm_free(ptr)
+            if rc < 0 {
+              wasm_close_slot("mbt_wasm_frame_close", h)
+              @FfmpegRuntime.check(rc)
+            }
+          }
+        None => ()
+      }
+    }
+  }
+  h
+}
+
+///|
+fn wasm_download_frame(
+  h : Int32,
+) -> @AvUtil.Frame raise @FfmpegRuntime.FFmpegError {
+  let frame = @AvUtil.Frame::new()
+  let w = @FfmpegRuntime.wasm_call1("mbt_wasm_frame_width", h)
+  let ht = @FfmpegRuntime.wasm_call1("mbt_wasm_frame_height", h)
+  let fmt = @FfmpegRuntime.wasm_call1("mbt_wasm_frame_format", h)
+  let ns = @FfmpegRuntime.wasm_call1("mbt_wasm_frame_nb_samples", h)
+  let sr = @FfmpegRuntime.wasm_call1("mbt_wasm_frame_sample_rate", h)
+  frame.set_width(w)
+  frame.set_height(ht)
+  frame.set_format(fmt)
+  frame.set_nb_samples(ns)
+  frame.set_sample_rate(sr)
+  if (w > 0 && ht > 0 && fmt != @AvUtil.PIX_FMT_NONE) || ns > 0 {
+    frame.get_buffer(0)
+  }
+  for i in 0..<8 {
+    if @FfmpegRuntime.wasm_call2("mbt_wasm_frame_has_plane", h, i) != 0 {
+      let n = @FfmpegRuntime.wasm_call2("mbt_wasm_frame_plane_size", h, i)
+      if n > 0 {
+        let scratch = Bytes::make(n.to_int(), b'\x00')
+        let ptr = @FfmpegRuntime.wasm_alloc_bytes(scratch)
+        if ptr == 0 {
+          wasm_close_slot("mbt_wasm_frame_close", h)
+          @FfmpegRuntime.check(@FfmpegRuntime.averror_enomem())
+        }
+        let copied = js_wasm_call4("mbt_wasm_frame_copy_plane_to", h, i, ptr, n)
+        let take = if copied > 0 { copied } else { n }
+        let data = @FfmpegRuntime.wasm_read_bytes(ptr, take)
+        @FfmpegRuntime.wasm_free(ptr)
+        frame.copy_plane_from(i, data)
+      }
+    }
+  }
+  wasm_close_slot("mbt_wasm_frame_close", h)
+  frame
+}
+
+///|
+fn wasm_map_receive(rc : Int32) -> Int32 raise @FfmpegRuntime.FFmpegError {
+  if rc >= 0 {
+    1
+  } else if rc == @FfmpegRuntime.averror_eagain() {
+    0
+  } else if rc == @FfmpegRuntime.averror_eof() {
+    -1
+  } else {
+    @FfmpegRuntime.check(rc)
+    0
+  }
+}
+
+///|
 pub fn send_packet(
   ctx : CodecContext,
   pkt : Packet?,
@@ -806,6 +1201,32 @@ pub fn CodecContext::send_packet(
   pkt : Packet?,
 ) -> Unit raise @FfmpegRuntime.FFmpegError {
   require_open(self)
+  if wasm_live_handle(self.handle) {
+    match pkt {
+      None =>
+        @FfmpegRuntime.check(
+          @FfmpegRuntime.wasm_call2(
+            "mbt_wasm_avcodec_send_packet",
+            self.handle,
+            0,
+          ),
+        )
+      Some(p) => {
+        if p.is_closed() {
+          @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+        }
+        let ph = wasm_upload_packet(p)
+        let rc = @FfmpegRuntime.wasm_call2(
+          "mbt_wasm_avcodec_send_packet",
+          self.handle,
+          ph,
+        )
+        wasm_close_slot("mbt_wasm_packet_close", ph)
+        @FfmpegRuntime.check(rc)
+      }
+    }
+    return
+  }
   if !is_pcm(self.codec_id) {
     raise @FfmpegRuntime.FFmpegError::not_initialized("AvCodec::send_packet")
   }
@@ -843,22 +1264,37 @@ pub fn CodecContext::receive_frame_outcome(
   self : CodecContext,
 ) -> ReceiveOutcome raise @FfmpegRuntime.FFmpegError {
   require_open(self)
-  if !is_pcm(self.codec_id) {
-    raise @FfmpegRuntime.FFmpegError::not_initialized(
-      "AvCodec::receive_frame_outcome",
+  if wasm_live_handle(self.handle) {
+    let rc = @FfmpegRuntime.wasm_call1(
+      "mbt_wasm_avcodec_receive_frame",
+      self.handle,
     )
-  }
-  match self.pending_frame {
-    Some(frame) => {
-      self.pending_frame = None
-      ReceiveOutcome::Frame(frame)
-    }
-    None =>
-      if self.eof_sent {
-        ReceiveOutcome::Eof
-      } else {
-        ReceiveOutcome::Eagain
+    match wasm_map_receive(rc) {
+      1 => {
+        let fh = @FfmpegRuntime.wasm_call0("mbt_wasm_last_handle")
+        ReceiveOutcome::Frame(wasm_download_frame(fh))
       }
+      -1 => ReceiveOutcome::Eof
+      _ => ReceiveOutcome::Eagain
+    }
+  } else {
+    if !is_pcm(self.codec_id) {
+      raise @FfmpegRuntime.FFmpegError::not_initialized(
+        "AvCodec::receive_frame_outcome",
+      )
+    }
+    match self.pending_frame {
+      Some(frame) => {
+        self.pending_frame = None
+        ReceiveOutcome::Frame(frame)
+      }
+      None =>
+        if self.eof_sent {
+          ReceiveOutcome::Eof
+        } else {
+          ReceiveOutcome::Eagain
+        }
+    }
   }
 }
 
@@ -900,6 +1336,32 @@ pub fn CodecContext::send_frame(
   frame : @AvUtil.Frame?,
 ) -> Unit raise @FfmpegRuntime.FFmpegError {
   require_open(self)
+  if wasm_live_handle(self.handle) {
+    match frame {
+      None =>
+        @FfmpegRuntime.check(
+          @FfmpegRuntime.wasm_call2(
+            "mbt_wasm_avcodec_send_frame",
+            self.handle,
+            0,
+          ),
+        )
+      Some(f) => {
+        if f.is_closed() {
+          @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
+        }
+        let fh = wasm_upload_frame(f)
+        let rc = @FfmpegRuntime.wasm_call2(
+          "mbt_wasm_avcodec_send_frame",
+          self.handle,
+          fh,
+        )
+        wasm_close_slot("mbt_wasm_frame_close", fh)
+        @FfmpegRuntime.check(rc)
+      }
+    }
+    return
+  }
   if !is_pcm(self.codec_id) {
     raise @FfmpegRuntime.FFmpegError::not_initialized("AvCodec::send_frame")
   }
@@ -936,22 +1398,37 @@ pub fn CodecContext::receive_packet_outcome(
   self : CodecContext,
 ) -> ReceivePacketOutcome raise @FfmpegRuntime.FFmpegError {
   require_open(self)
-  if !is_pcm(self.codec_id) {
-    raise @FfmpegRuntime.FFmpegError::not_initialized(
-      "AvCodec::receive_packet_outcome",
+  if wasm_live_handle(self.handle) {
+    let rc = @FfmpegRuntime.wasm_call1(
+      "mbt_wasm_avcodec_receive_packet",
+      self.handle,
     )
-  }
-  match self.pending_packet {
-    Some(pkt) => {
-      self.pending_packet = None
-      ReceivePacketOutcome::Packet(pkt)
-    }
-    None =>
-      if self.eof_sent {
-        ReceivePacketOutcome::Eof
-      } else {
-        ReceivePacketOutcome::Eagain
+    match wasm_map_receive(rc) {
+      1 => {
+        let ph = @FfmpegRuntime.wasm_call0("mbt_wasm_last_handle")
+        ReceivePacketOutcome::Packet(wasm_download_packet(ph))
       }
+      -1 => ReceivePacketOutcome::Eof
+      _ => ReceivePacketOutcome::Eagain
+    }
+  } else {
+    if !is_pcm(self.codec_id) {
+      raise @FfmpegRuntime.FFmpegError::not_initialized(
+        "AvCodec::receive_packet_outcome",
+      )
+    }
+    match self.pending_packet {
+      Some(pkt) => {
+        self.pending_packet = None
+        ReceivePacketOutcome::Packet(pkt)
+      }
+      None =>
+        if self.eof_sent {
+          ReceivePacketOutcome::Eof
+        } else {
+          ReceivePacketOutcome::Eagain
+        }
+    }
   }
 }
 
@@ -1137,6 +1614,30 @@ pub fn CodecContext::from_parameters(
   self.sample_rate = params.sample_rate
   self.channels = params.channels
   self.bit_rate = params.bit_rate
+  if wasm_live_handle(self.handle) {
+    if params.width > 0 {
+      wasm_sync(self, "mbt_wasm_avcodec_set_width", params.width)
+    }
+    if params.height > 0 {
+      wasm_sync(self, "mbt_wasm_avcodec_set_height", params.height)
+    }
+    wasm_sync(self, "mbt_wasm_avcodec_set_pix_fmt", params.format)
+    wasm_sync(self, "mbt_wasm_avcodec_set_sample_fmt", params.format)
+    if params.sample_rate > 0 {
+      wasm_sync(self, "mbt_wasm_avcodec_set_sample_rate", params.sample_rate)
+    }
+    if params.channels > 0 {
+      wasm_sync(self, "mbt_wasm_avcodec_set_channels", params.channels)
+    }
+    @FfmpegRuntime.check(
+      js_wasm_call3(
+        "mbt_wasm_avcodec_set_bit_rate",
+        self.handle,
+        js_i64_lo(params.bit_rate),
+        js_i64_hi(params.bit_rate),
+      ),
+    )
+  }
 }
 
 ///|
