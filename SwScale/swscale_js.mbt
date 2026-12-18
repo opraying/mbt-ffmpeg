@@ -111,14 +111,14 @@ fn require_wasm(op : String) -> Unit raise @FfmpegRuntime.FFmpegError {
 
 ///|
 fn require_open(
-  self : SwsContext,
+  target : SwsContext,
   op : String,
 ) -> Unit raise @FfmpegRuntime.FFmpegError {
-  if self.closed {
+  if target.closed {
     @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
   }
   require_wasm(op)
-  if self.handle <= 0 {
+  if target.handle <= 0 {
     raise @FfmpegRuntime.FFmpegError::not_initialized(op)
   }
 }
@@ -286,32 +286,32 @@ fn download_frame(
 
 ///|
 fn ensure_dst_buffer(
-  self : SwsContext,
+  target : SwsContext,
   dst : @AvUtil.Frame,
 ) -> Unit raise @FfmpegRuntime.FFmpegError {
   if !dst.has_plane(0) {
-    dst.set_width(self.dst_w)
-    dst.set_height(self.dst_h)
-    dst.set_format(self.dst_format)
+    dst.set_width(target.dst_w)
+    dst.set_height(target.dst_h)
+    dst.set_format(target.dst_format)
     dst.get_buffer(0)
   }
 }
 
 ///|
 fn scale_via_wasm(
-  self : SwsContext,
+  target : SwsContext,
   src : @AvUtil.Frame,
   dst : @AvUtil.Frame,
 ) -> Unit raise @FfmpegRuntime.FFmpegError {
   if !src.has_plane(0) {
     @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
   }
-  ensure_dst_buffer(self, dst)
+  ensure_dst_buffer(target, dst)
   let src_h = upload_frame(src)
   errdefer frame_close_slot(src_h)
   let dst_h = upload_frame(dst)
   errdefer frame_close_slot(dst_h)
-  let rc = js_sws_call3("mbt_wasm_sws_scale", self.handle, src_h, dst_h)
+  let rc = js_sws_call3("mbt_wasm_sws_scale", target.handle, src_h, dst_h)
   if rc >= 0 {
     download_frame(dst_h, dst)
   }

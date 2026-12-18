@@ -3,6 +3,10 @@
 # tree invariants + native check/test (all 7 libav* packages + FfmpegRuntime)
 # + probe + pipeline + js check/test + Wasm C-ABI compile + bridge drift.
 set -euo pipefail
+
+if [ "$(uname -s)" = "Darwin" ] && [ -d /opt/homebrew/lib/pkgconfig ]; then
+  export PKG_CONFIG_PATH="/opt/homebrew/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
+fi
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 ./scripts/check-tree.sh

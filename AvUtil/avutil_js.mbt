@@ -1071,9 +1071,9 @@ pub fn AudioFifo::realloc(
 }
 
 ///|
-fn fifo_grow(self : AudioFifo, needed : Int32) -> Unit {
-  if needed > self.capacity {
-    self.capacity = needed
+fn fifo_grow(fifo : AudioFifo, needed : Int32) -> Unit {
+  if needed > fifo.capacity {
+    fifo.capacity = needed
   }
 }
 
@@ -1111,42 +1111,42 @@ pub fn AudioFifo::write_bytes(
 
 ///|
 fn fifo_take(
-  self : AudioFifo,
+  fifo : AudioFifo,
   nb_samples : Int32,
   consume : Bool,
 ) -> Bytes raise @FfmpegRuntime.FFmpegError {
-  if self.closed || nb_samples < 0 {
+  if fifo.closed || nb_samples < 0 {
     @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
   }
-  let n = if nb_samples > self.stored { self.stored } else { nb_samples }
+  let n = if nb_samples > fifo.stored { fifo.stored } else { nb_samples }
   if n == 0 {
     return Bytes::make(0, b'\x00')
   }
-  let planar = SampleFormat::from_int(self.sample_fmt).is_planar()
-  let bps = fifo_bps(self.sample_fmt)
+  let planar = SampleFormat::from_int(fifo.sample_fmt).is_planar()
+  let bps = fifo_bps(fifo.sample_fmt)
   if planar {
     let plane_n = (n * bps).to_int()
-    let total = plane_n * self.channels.to_int()
+    let total = plane_n * fifo.channels.to_int()
     let out = Bytes::makei(total, fn(i) {
       let c = i / plane_n
       let off = i % plane_n
-      self.planes[c][off]
+      fifo.planes[c][off]
     })
     if consume {
-      for c in 0..<self.channels.to_int() {
-        let rest = self.planes[c].length() - plane_n
-        self.planes[c] = bytes_slice(self.planes[c], plane_n, rest)
+      for c in 0..<fifo.channels.to_int() {
+        let rest = fifo.planes[c].length() - plane_n
+        fifo.planes[c] = bytes_slice(fifo.planes[c], plane_n, rest)
       }
-      self.stored = self.stored - n
+      fifo.stored = fifo.stored - n
     }
     out
   } else {
-    let nbytes = (n * bps * self.channels).to_int()
-    let out = bytes_slice(self.planes[0], 0, nbytes)
+    let nbytes = (n * bps * fifo.channels).to_int()
+    let out = bytes_slice(fifo.planes[0], 0, nbytes)
     if consume {
-      let rest = self.planes[0].length() - nbytes
-      self.planes[0] = bytes_slice(self.planes[0], nbytes, rest)
-      self.stored = self.stored - n
+      let rest = fifo.planes[0].length() - nbytes
+      fifo.planes[0] = bytes_slice(fifo.planes[0], nbytes, rest)
+      fifo.stored = fifo.stored - n
     }
     out
   }

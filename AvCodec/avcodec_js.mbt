@@ -365,27 +365,27 @@ fn empty_context(codec : Codec) -> CodecContext {
 
 ///|
 fn wasm_sync(
-  self : CodecContext,
+  target : CodecContext,
   c_name : String,
   v : Int32,
 ) -> Unit raise @FfmpegRuntime.FFmpegError {
-  if wasm_live_handle(self.handle) {
-    @FfmpegRuntime.check(@FfmpegRuntime.wasm_call2(c_name, self.handle, v))
+  if wasm_live_handle(target.handle) {
+    @FfmpegRuntime.check(@FfmpegRuntime.wasm_call2(c_name, target.handle, v))
   }
 }
 
 ///|
 fn require_writable(
-  self : CodecContext,
+  target : CodecContext,
 ) -> Unit raise @FfmpegRuntime.FFmpegError {
-  if self.closed || self.opened {
+  if target.closed || target.opened {
     @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
   }
 }
 
 ///|
-fn require_open(self : CodecContext) -> Unit raise @FfmpegRuntime.FFmpegError {
-  if self.closed || !self.opened {
+fn require_open(target : CodecContext) -> Unit raise @FfmpegRuntime.FFmpegError {
+  if target.closed || !target.opened {
     @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
   }
 }
@@ -896,8 +896,8 @@ pub fn Packet::flags(self : Packet) -> Int32 {
 }
 
 ///|
-fn require_packet_open(self : Packet) -> Unit raise @FfmpegRuntime.FFmpegError {
-  if self.closed {
+fn require_packet_open(target : Packet) -> Unit raise @FfmpegRuntime.FFmpegError {
+  if target.closed {
     @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
   }
 }

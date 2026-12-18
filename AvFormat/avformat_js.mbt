@@ -702,9 +702,9 @@ pub fn FormatOutputContext::format_name(self : FormatOutputContext) -> String? {
 
 ///|
 fn require_output_open(
-  self : FormatOutputContext,
+  target : FormatOutputContext,
 ) -> Unit raise @FfmpegRuntime.FFmpegError {
-  if self.closed || !wasm_live_handle(self.handle) {
+  if target.closed || !wasm_live_handle(target.handle) {
     @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
   }
 }

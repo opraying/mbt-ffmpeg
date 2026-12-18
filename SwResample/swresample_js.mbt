@@ -135,14 +135,14 @@ fn require_wasm(op : String) -> Unit raise @FfmpegRuntime.FFmpegError {
 
 ///|
 fn require_open(
-  self : Context,
+  target : Context,
   op : String,
 ) -> Unit raise @FfmpegRuntime.FFmpegError {
-  if self.closed {
+  if target.closed {
     @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
   }
   require_wasm(op)
-  if self.handle <= 0 {
+  if target.handle <= 0 {
     raise @FfmpegRuntime.FFmpegError::not_initialized(op)
   }
 }
