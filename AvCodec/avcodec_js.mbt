@@ -806,7 +806,7 @@ pub struct Packet {
   priv mut stream_index : Int32
   priv mut flags : Int32
   priv mut wasm_handle : Int32
-  priv mut wasm_gen : Int
+  priv mut wasm_gen : Int32
   priv mut wasm_dirty : Bool
   priv mut side_data : Array[(Int32, Bytes)]
   priv mut wasm_size : Int32
@@ -1129,8 +1129,7 @@ pub fn Packet::wasm_adopt(
   let pkt = Packet::new()
   let sz = js_pkt_call1_opt("mbt_wasm_packet_size", handle)
   pkt.stream_index = @FfmpegRuntime.wasm_call1(
-    "mbt_wasm_packet_stream_index",
-    handle,
+    "mbt_wasm_packet_stream_index", handle,
   )
   pkt.flags = @FfmpegRuntime.wasm_call1("mbt_wasm_packet_flags", handle)
   ignore(@FfmpegRuntime.wasm_call1("mbt_wasm_packet_pts", handle))
@@ -1213,7 +1212,10 @@ fn pcm_bytes_per_sample(channels : Int32) -> Int32 {
 }
 
 ///|
-fn wasm_fill_packet(h : Int32, pkt : Packet) -> Unit raise @FfmpegRuntime.FFmpegError {
+fn wasm_fill_packet(
+  h : Int32,
+  pkt : Packet,
+) -> Unit raise @FfmpegRuntime.FFmpegError {
   let data = pkt.data()
   let ptr = if data.length() == 0 {
     0
@@ -1223,7 +1225,12 @@ fn wasm_fill_packet(h : Int32, pkt : Packet) -> Unit raise @FfmpegRuntime.FFmpeg
   if data.length() > 0 && ptr == 0 {
     @FfmpegRuntime.check(@FfmpegRuntime.averror_enomem())
   }
-  let rc = @FfmpegRuntime.wasm_call3("mbt_wasm_packet_set_data", h, ptr, data.length())
+  let rc = @FfmpegRuntime.wasm_call3(
+    "mbt_wasm_packet_set_data",
+    h,
+    ptr,
+    data.length(),
+  )
   @FfmpegRuntime.wasm_scratch_release(ptr)
   if rc < 0 {
     @FfmpegRuntime.check(rc)
@@ -1925,7 +1932,6 @@ pub fn BitstreamFilter::close(self : BitstreamFilter) -> Unit {
   self.closed = true
 }
 
-
 ///|
 pub fn CodecContext::set_hw_device_ctx(
   self : CodecContext,
@@ -1977,7 +1983,10 @@ pub fn CodecContext::hw_frames_ctx(
   if self.closed || self.handle <= 0 || !@FfmpegRuntime.is_wasm_ready() {
     return None
   }
-  let h = @FfmpegRuntime.wasm_call1("mbt_wasm_avcodec_hw_frames_ctx", self.handle)
+  let h = @FfmpegRuntime.wasm_call1(
+    "mbt_wasm_avcodec_hw_frames_ctx",
+    self.handle,
+  )
   if h <= 0 {
     None
   } else {
@@ -1991,10 +2000,17 @@ pub fn Packet::side_data_types(self : Packet) -> Array[Int32] {
     return []
   }
   if self.has_live_wasm() && @FfmpegRuntime.is_wasm_ready() {
-    let n = @FfmpegRuntime.wasm_call1("mbt_wasm_packet_side_data_count", self.wasm_handle)
+    let n = @FfmpegRuntime.wasm_call1(
+      "mbt_wasm_packet_side_data_count",
+      self.wasm_handle,
+    )
     let out : Array[Int32] = []
     for i = 0; i < n; i = i + 1 {
-      let t = @FfmpegRuntime.wasm_call2("mbt_wasm_packet_side_data_type_at", self.wasm_handle, i)
+      let t = @FfmpegRuntime.wasm_call2(
+        "mbt_wasm_packet_side_data_type_at",
+        self.wasm_handle,
+        i,
+      )
       if t >= 0 {
         out.push(t)
       }
@@ -2014,7 +2030,11 @@ pub fn Packet::side_data(self : Packet, data_type : Int32) -> Bytes? {
     return None
   }
   if self.has_live_wasm() && @FfmpegRuntime.is_wasm_ready() {
-    let rc = @FfmpegRuntime.wasm_call2("mbt_wasm_packet_side_data_get", self.wasm_handle, data_type)
+    let rc = @FfmpegRuntime.wasm_call2(
+      "mbt_wasm_packet_side_data_get",
+      self.wasm_handle,
+      data_type,
+    )
     if rc <= 0 {
       return None
     }
@@ -2046,11 +2066,21 @@ pub fn Packet::add_side_data(
     @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
   }
   if self.has_live_wasm() && @FfmpegRuntime.is_wasm_ready() {
-    let ptr = if data.length() == 0 { 0 } else { @FfmpegRuntime.wasm_alloc_bytes(data) }
+    let ptr = if data.length() == 0 {
+      0
+    } else {
+      @FfmpegRuntime.wasm_alloc_bytes(data)
+    }
     if data.length() > 0 && ptr == 0 {
       @FfmpegRuntime.check(@FfmpegRuntime.averror_enomem())
     }
-    let rc = @FfmpegRuntime.wasm_call4("mbt_wasm_packet_add_side_data", self.wasm_handle, data_type, ptr, data.length())
+    let rc = @FfmpegRuntime.wasm_call4(
+      "mbt_wasm_packet_add_side_data",
+      self.wasm_handle,
+      data_type,
+      ptr,
+      data.length(),
+    )
     if ptr != 0 {
       @FfmpegRuntime.wasm_free(ptr)
     }
@@ -2076,7 +2106,11 @@ pub fn CodecContext::decode_subtitle(
   }
   if self.handle > 0 && @FfmpegRuntime.is_wasm_ready() {
     let (ph, fresh) = pkt.wasm_borrow_handle()
-    let rc = @FfmpegRuntime.wasm_call2("mbt_wasm_avcodec_decode_subtitle", self.handle, ph)
+    let rc = @FfmpegRuntime.wasm_call2(
+      "mbt_wasm_avcodec_decode_subtitle",
+      self.handle,
+      ph,
+    )
     if fresh {
       wasm_close_slot("mbt_wasm_packet_close", ph)
     }
@@ -2104,15 +2138,33 @@ pub fn CodecContext::decode_subtitle(
   let s = @utf8.decode_lossy(data)
   let is_ass = self.codec_id == AV_CODEC_ID_ASS
   let rect : SubtitleRect = {
-    rect_type: if is_ass { SUBTITLE_ASS } else { SUBTITLE_TEXT },
-    text: if is_ass { "" } else { s },
-    ass: if is_ass { s } else { "" },
+    rect_type: if is_ass {
+      SUBTITLE_ASS
+    } else {
+      SUBTITLE_TEXT
+    },
+    text: if is_ass {
+      ""
+    } else {
+      s
+    },
+    ass: if is_ass {
+      s
+    } else {
+      ""
+    },
     x: 0,
     y: 0,
     w: 0,
     h: 0,
   }
-  Some({ format: 1, start_display_time: 0U, end_display_time: 0U, pts: pkt.pts(), rects: [rect] })
+  Some({
+    format: 1,
+    start_display_time: 0U,
+    end_display_time: 0U,
+    pts: pkt.pts(),
+    rects: [rect],
+  })
 }
 
 ///|
@@ -2126,11 +2178,21 @@ pub fn CodecContext::encode_subtitle(
   }
   if self.handle > 0 && @FfmpegRuntime.is_wasm_ready() {
     let payload = serialize_subtitle(sub)
-    let ptr = if payload.length() == 0 { 0 } else { @FfmpegRuntime.wasm_alloc_bytes(payload) }
+    let ptr = if payload.length() == 0 {
+      0
+    } else {
+      @FfmpegRuntime.wasm_alloc_bytes(payload)
+    }
     if payload.length() > 0 && ptr == 0 {
       @FfmpegRuntime.check(@FfmpegRuntime.averror_enomem())
     }
-    let rc = @FfmpegRuntime.wasm_call4("mbt_wasm_avcodec_encode_subtitle", self.handle, ptr, payload.length(), max_size)
+    let rc = @FfmpegRuntime.wasm_call4(
+      "mbt_wasm_avcodec_encode_subtitle",
+      self.handle,
+      ptr,
+      payload.length(),
+      max_size,
+    )
     if ptr != 0 {
       @FfmpegRuntime.wasm_free(ptr)
     }

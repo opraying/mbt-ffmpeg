@@ -1346,35 +1346,61 @@ extern "C" fn mbt_avformat_chapter_count(ctx : FormatContext) -> Int32 = "mbt_av
 
 ///|
 #borrow(ctx)
-extern "C" fn mbt_avformat_chapter_id(ctx : FormatContext, index : Int32) -> Int64 = "mbt_avformat_chapter_id"
+extern "C" fn mbt_avformat_chapter_id(
+  ctx : FormatContext,
+  index : Int32,
+) -> Int64 = "mbt_avformat_chapter_id"
 
 ///|
 #borrow(ctx)
-extern "C" fn mbt_avformat_chapter_tb_num(ctx : FormatContext, index : Int32) -> Int32 = "mbt_avformat_chapter_tb_num"
+extern "C" fn mbt_avformat_chapter_tb_num(
+  ctx : FormatContext,
+  index : Int32,
+) -> Int32 = "mbt_avformat_chapter_tb_num"
 
 ///|
 #borrow(ctx)
-extern "C" fn mbt_avformat_chapter_tb_den(ctx : FormatContext, index : Int32) -> Int32 = "mbt_avformat_chapter_tb_den"
+extern "C" fn mbt_avformat_chapter_tb_den(
+  ctx : FormatContext,
+  index : Int32,
+) -> Int32 = "mbt_avformat_chapter_tb_den"
 
 ///|
 #borrow(ctx)
-extern "C" fn mbt_avformat_chapter_start(ctx : FormatContext, index : Int32) -> Int64 = "mbt_avformat_chapter_start"
+extern "C" fn mbt_avformat_chapter_start(
+  ctx : FormatContext,
+  index : Int32,
+) -> Int64 = "mbt_avformat_chapter_start"
 
 ///|
 #borrow(ctx)
-extern "C" fn mbt_avformat_chapter_end(ctx : FormatContext, index : Int32) -> Int64 = "mbt_avformat_chapter_end"
+extern "C" fn mbt_avformat_chapter_end(
+  ctx : FormatContext,
+  index : Int32,
+) -> Int64 = "mbt_avformat_chapter_end"
 
 ///|
 #borrow(ctx)
-extern "C" fn mbt_avformat_chapter_metadata_count(ctx : FormatContext, index : Int32) -> Int32 = "mbt_avformat_chapter_metadata_count"
+extern "C" fn mbt_avformat_chapter_metadata_count(
+  ctx : FormatContext,
+  index : Int32,
+) -> Int32 = "mbt_avformat_chapter_metadata_count"
 
 ///|
 #borrow(ctx)
-extern "C" fn mbt_avformat_chapter_metadata_key(ctx : FormatContext, index : Int32, n : Int32) -> Bytes = "mbt_avformat_chapter_metadata_key"
+extern "C" fn mbt_avformat_chapter_metadata_key(
+  ctx : FormatContext,
+  index : Int32,
+  n : Int32,
+) -> Bytes = "mbt_avformat_chapter_metadata_key"
 
 ///|
 #borrow(ctx)
-extern "C" fn mbt_avformat_chapter_metadata_value(ctx : FormatContext, index : Int32, n : Int32) -> Bytes = "mbt_avformat_chapter_metadata_value"
+extern "C" fn mbt_avformat_chapter_metadata_value(
+  ctx : FormatContext,
+  index : Int32,
+  n : Int32,
+) -> Bytes = "mbt_avformat_chapter_metadata_value"
 
 ///|
 #borrow(ctx, title)
@@ -1403,10 +1429,18 @@ pub fn FormatContext::chapters(self : FormatContext) -> Array[Chapter] {
     let meta : Array[(String, String)] = []
     for j = 0; j < mcnt; j = j + 1 {
       let k = @utf8.decode_lossy(mbt_avformat_chapter_metadata_key(self, i, j))
-      let v = @utf8.decode_lossy(mbt_avformat_chapter_metadata_value(self, i, j))
+      let v = @utf8.decode_lossy(
+        mbt_avformat_chapter_metadata_value(self, i, j),
+      )
       meta.push((k, v))
     }
-    out.push({ id, time_base: @AvUtil.Rational::new(tb_num.to_int64(), tb_den.to_int64()), start, end, metadata: meta })
+    out.push({
+      id,
+      time_base: @AvUtil.Rational::new(tb_num.to_int64(), tb_den.to_int64()),
+      start,
+      end,
+      metadata: meta,
+    })
   }
   out
 }
@@ -1434,18 +1468,21 @@ pub fn FormatOutputContext::add_chapter(
   )
 }
 
-
+///|
 priv struct CustomIoEntry {
   read_cb : ((Int32) -> Bytes)?
   write_cb : ((Bytes) -> Int32)?
   seek_cb : ((Int64, Int32) -> Int64)?
 }
 
+///|
 let custom_io_table : Map[Int32, CustomIoEntry] = Map([])
 
-let custom_io_next_id : Ref[Int32] = { val: 1 }
+///|
+let custom_io_next_id : Ref[Int32] = { val: 1, }
 
-let custom_io_registered : Ref[Bool] = { val: false }
+///|
+let custom_io_registered : Ref[Bool] = { val: false, }
 
 ///|
 extern "C" fn mbt_avformat_register_io_callbacks(
@@ -1480,7 +1517,9 @@ extern "C" fn mbt_avformat_open_output_custom_io(
 
 ///|
 #borrow(ctx)
-extern "C" fn mbt_avformat_output_custom_io_id(ctx : FormatOutputContext) -> Int32 = "mbt_avformat_output_custom_io_id"
+extern "C" fn mbt_avformat_output_custom_io_id(
+  ctx : FormatOutputContext,
+) -> Int32 = "mbt_avformat_output_custom_io_id"
 
 ///|
 fn ensure_custom_io_registered() -> Unit {
@@ -1520,13 +1559,26 @@ pub fn FormatContext::open_custom_io(
   ensure_custom_io_registered()
   let io_id = custom_io_next_id.val
   custom_io_next_id.val = io_id + 1
-  custom_io_table[io_id] = { read_cb: Some(read_cb), write_cb: None, seek_cb }
+  custom_io_table[io_id] = { read_cb: Some(read_cb), write_cb: None, seek_cb, }
   let errbuf : FixedArray[Int32] = FixedArray::make(1, 0)
-  let has_seek = match seek_cb { Some(_) => 1; None => 0 }
-  let p = mbt_avformat_open_custom_io(io_id, has_seek, @utf8.encode(format_name), buffer_size, errbuf)
+  let has_seek = match seek_cb {
+    Some(_) => 1
+    None => 0
+  }
+  let p = mbt_avformat_open_custom_io(
+    io_id,
+    has_seek,
+    @utf8.encode(format_name),
+    buffer_size,
+    errbuf,
+  )
   if mbt_ffmpeg_is_null(p) != 0 {
     custom_io_table.remove(io_id)
-    let code = if errbuf[0] < 0 { errbuf[0] } else { @FfmpegRuntime.averror_einval() }
+    let code = if errbuf[0] < 0 {
+      errbuf[0]
+    } else {
+      @FfmpegRuntime.averror_einval()
+    }
     raise @FfmpegRuntime.FFmpegError(code~, message=@AvUtil.error_message(code))
   }
   mbt_ffmpeg_assume_format_context(p)
@@ -1543,13 +1595,26 @@ pub fn FormatOutputContext::open_custom_io(
   ensure_custom_io_registered()
   let io_id = custom_io_next_id.val
   custom_io_next_id.val = io_id + 1
-  custom_io_table[io_id] = { read_cb: None, write_cb: Some(write_cb), seek_cb }
+  custom_io_table[io_id] = { read_cb: None, write_cb: Some(write_cb), seek_cb, }
   let errbuf : FixedArray[Int32] = FixedArray::make(1, 0)
-  let has_seek = match seek_cb { Some(_) => 1; None => 0 }
-  let p = mbt_avformat_open_output_custom_io(@utf8.encode(format_name), io_id, has_seek, buffer_size, errbuf)
+  let has_seek = match seek_cb {
+    Some(_) => 1
+    None => 0
+  }
+  let p = mbt_avformat_open_output_custom_io(
+    @utf8.encode(format_name),
+    io_id,
+    has_seek,
+    buffer_size,
+    errbuf,
+  )
   if mbt_ffmpeg_output_is_null(p) != 0 {
     custom_io_table.remove(io_id)
-    let code = if errbuf[0] < 0 { errbuf[0] } else { @FfmpegRuntime.averror_einval() }
+    let code = if errbuf[0] < 0 {
+      errbuf[0]
+    } else {
+      @FfmpegRuntime.averror_einval()
+    }
     raise @FfmpegRuntime.FFmpegError(code~, message=@AvUtil.error_message(code))
   }
   mbt_ffmpeg_assume_output_context(p)

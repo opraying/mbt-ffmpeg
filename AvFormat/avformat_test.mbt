@@ -784,8 +784,20 @@ test "AvFormat: Matroska chapters round-trip" {
   let out = @AvFormat.open_output_bytes("matroska")
   let st = out.add_stream(@AvCodec.AV_CODEC_ID_PCM_S16LE)
   out.set_stream_audio(st, 44100, 1)
-  out.add_chapter(1L, @AvUtil.Rational::new(1L, 1000L), 0L, 5000L, title="Intro")
-  out.add_chapter(2L, @AvUtil.Rational::new(1L, 1000L), 5000L, 10000L, title="Main")
+  out.add_chapter(
+    1L,
+    @AvUtil.Rational::new(1L, 1000L),
+    0L,
+    5000L,
+    title="Intro",
+  )
+  out.add_chapter(
+    2L,
+    @AvUtil.Rational::new(1L, 1000L),
+    5000L,
+    10000L,
+    title="Main",
+  )
   out.write_header()
   let pkt = @AvCodec.Packet::with_data(Bytes::make(1024, b''))
   pkt.set_stream_index(st)
@@ -820,9 +832,9 @@ test "AvFormat: Matroska chapters round-trip" {
 test "AvFormat: streaming custom AVIOContext mux and demux round-trip" {
   // Growable byte buffer backed by user callbacks.
   let buf : Array[Byte] = []
-  let pos : Ref[Int] = { val: 0 }
-  let write_calls : Ref[Int] = { val: 0 }
-  let write_seeks : Ref[Int] = { val: 0 }
+  let pos : Ref[Int32] = { val: 0, }
+  let write_calls : Ref[Int32] = { val: 0, }
+  let write_seeks : Ref[Int32] = { val: 0, }
 
   let write_cb = fn(chunk : Bytes) -> Int32 {
     write_calls.val = write_calls.val + 1
@@ -881,9 +893,9 @@ test "AvFormat: streaming custom AVIOContext mux and demux round-trip" {
   assert_true(buf.length() > 1000)
 
   // Demux the streamed buffer in small <= 256-byte chunks via read + seek callbacks.
-  let rpos : Ref[Int] = { val: 0 }
-  let read_calls : Ref[Int] = { val: 0 }
-  let read_seeks : Ref[Int] = { val: 0 }
+  let rpos : Ref[Int32] = { val: 0, }
+  let read_calls : Ref[Int32] = { val: 0, }
+  let read_seeks : Ref[Int32] = { val: 0, }
   let read_cb = fn(max_bytes : Int32) -> Bytes {
     read_calls.val = read_calls.val + 1
     let rem = buf.length() - rpos.val
@@ -944,14 +956,18 @@ test "AvFormat: streaming custom AVIOContext mux and demux round-trip" {
   inp.close()
 
   // Also verify non-seekable streaming demux (seek_cb omitted).
-  let rpos2 : Ref[Int] = { val: 0 }
+  let rpos2 : Ref[Int32] = { val: 0, }
   let inp2 = @AvFormat.FormatContext::open_custom_io(
     fn(max_bytes) {
       let rem = buf.length() - rpos2.val
-      if rem <= 0 { return b"" }
+      if rem <= 0 {
+        return b""
+      }
       let n = if rem < max_bytes { rem } else { max_bytes }
       let chunk : Array[Byte] = []
-      for i = 0; i < n; i = i + 1 { chunk.push(buf[rpos2.val + i]) }
+      for i = 0; i < n; i = i + 1 {
+        chunk.push(buf[rpos2.val + i])
+      }
       rpos2.val = rpos2.val + n
       Bytes::from_array(chunk)
     },

@@ -258,7 +258,7 @@ pub struct Frame {
   priv mut channels : Int32
   priv mut ch_layout_mask : UInt64
   priv mut wasm_handle : Int32
-  priv mut wasm_gen : Int
+  priv mut wasm_gen : Int32
   priv mut wasm_dirty : Bool
   priv mut js_dirty : Bool
 }
@@ -681,7 +681,11 @@ pub fn Frame::has_plane(self : Frame, index : Int32) -> Bool {
     if v >= 0 {
       return v != 0
     }
-    return js_wasm_call2_opt("mbt_wasm_frame_plane_size", self.wasm_handle, index) >
+    return js_wasm_call2_opt(
+        "mbt_wasm_frame_plane_size",
+        self.wasm_handle,
+        index,
+      ) >
       0
   }
   self.planes[index.to_int()] is Some(_)
@@ -768,8 +772,8 @@ pub fn Frame::plane_linesize(self : Frame, index : Int32) -> Int32 {
 /// range, or the plane has no allocated data buffer.
 pub fn Frame::plane_size(
   self : Frame,
-  plane : Int,
-) -> Int raise @FfmpegRuntime.FFmpegError {
+  plane : Int32,
+) -> Int32 raise @FfmpegRuntime.FFmpegError {
   if self.closed || plane < 0 || plane >= AV_NUM_DATA_POINTERS {
     @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
   }
@@ -800,9 +804,9 @@ pub fn Frame::plane_size(
 /// without materializing JS plane buffers.
 pub fn Frame::read_plane_into(
   self : Frame,
-  plane : Int,
+  plane : Int32,
   dst : FixedArray[Byte],
-) -> Int raise @FfmpegRuntime.FFmpegError {
+) -> Int32 raise @FfmpegRuntime.FFmpegError {
   if self.closed || plane < 0 || plane >= AV_NUM_DATA_POINTERS {
     @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
   }
@@ -1003,7 +1007,6 @@ pub fn Frame::set_key_frame(self : Frame, v : Bool) -> Unit {
     self.key_frame = v
   }
 }
-
 
 ///|
 pub fn Frame::channels(self : Frame) -> Int32 {
@@ -1446,7 +1449,7 @@ pub fn HwDeviceContext::close(self : HwDeviceContext) -> Unit {
 }
 
 ///|
-extern "js" fn js_bytes_slice(b : Bytes, start : Int, end_ : Int) -> Bytes =
+extern "js" fn js_bytes_slice(b : Bytes, start : Int32, end_ : Int32) -> Bytes =
   #| (b, s, e) => b.slice(s, e)
 
 ///|
@@ -1486,7 +1489,11 @@ extern "js" fn js_wasm_call1_opt(name : String, a0 : Int32) -> Int32 =
   #| }
 
 ///|
-extern "js" fn js_wasm_call2_opt(name : String, a0 : Int32, a1 : Int32) -> Int32 =
+extern "js" fn js_wasm_call2_opt(
+  name : String,
+  a0 : Int32,
+  a1 : Int32,
+) -> Int32 =
   #| (name, a0, a1) => {
   #|   const b = globalThis.__mbt_ffmpeg_wasm;
   #|   if (!b || !b.ready) return 0;
@@ -1538,33 +1545,53 @@ pub fn wasm_prepare_frame_shell(
     @FfmpegRuntime.check(@FfmpegRuntime.averror_enomem())
   }
   if frame.width > 0 {
-    let rc = @FfmpegRuntime.wasm_call2("mbt_wasm_frame_set_width", h, frame.width)
+    let rc = @FfmpegRuntime.wasm_call2(
+      "mbt_wasm_frame_set_width",
+      h,
+      frame.width,
+    )
     if rc < 0 {
       wasm_frame_close(h)
       @FfmpegRuntime.check(rc)
     }
   }
   if frame.height > 0 {
-    let rc = @FfmpegRuntime.wasm_call2("mbt_wasm_frame_set_height", h, frame.height)
+    let rc = @FfmpegRuntime.wasm_call2(
+      "mbt_wasm_frame_set_height",
+      h,
+      frame.height,
+    )
     if rc < 0 {
       wasm_frame_close(h)
       @FfmpegRuntime.check(rc)
     }
   }
-  let frc = @FfmpegRuntime.wasm_call2("mbt_wasm_frame_set_format", h, frame.format)
+  let frc = @FfmpegRuntime.wasm_call2(
+    "mbt_wasm_frame_set_format",
+    h,
+    frame.format,
+  )
   if frc < 0 {
     wasm_frame_close(h)
     @FfmpegRuntime.check(frc)
   }
   if frame.nb_samples > 0 {
-    let nrc = @FfmpegRuntime.wasm_call2("mbt_wasm_frame_set_nb_samples", h, frame.nb_samples)
+    let nrc = @FfmpegRuntime.wasm_call2(
+      "mbt_wasm_frame_set_nb_samples",
+      h,
+      frame.nb_samples,
+    )
     if nrc < 0 {
       wasm_frame_close(h)
       @FfmpegRuntime.check(nrc)
     }
   }
   if frame.sample_rate > 0 {
-    let rrc = @FfmpegRuntime.wasm_call2("mbt_wasm_frame_set_sample_rate", h, frame.sample_rate)
+    let rrc = @FfmpegRuntime.wasm_call2(
+      "mbt_wasm_frame_set_sample_rate",
+      h,
+      frame.sample_rate,
+    )
     if rrc < 0 {
       wasm_frame_close(h)
       @FfmpegRuntime.check(rrc)
@@ -1632,7 +1659,9 @@ fn wasm_download_frame_planes_raw(
         if want <= 0 {
           continue
         }
-        let raw_n = @FfmpegRuntime.wasm_call2("mbt_wasm_frame_plane_size", handle, i)
+        let raw_n = @FfmpegRuntime.wasm_call2(
+          "mbt_wasm_frame_plane_size", handle, i,
+        )
         if raw_n <= 0 {
           continue
         }
@@ -1642,11 +1671,7 @@ fn wasm_download_frame_planes_raw(
           @FfmpegRuntime.check(@FfmpegRuntime.averror_enomem())
         }
         let copied = @FfmpegRuntime.wasm_call4(
-          "mbt_wasm_frame_copy_plane_to",
-          handle,
-          i,
-          ptr,
-          n,
+          "mbt_wasm_frame_copy_plane_to", handle, i, ptr, n,
         )
         if copied < 0 {
           @FfmpegRuntime.wasm_scratch_release(ptr)
@@ -1827,6 +1852,7 @@ pub fn wasm_adopt_frame(
 }
 
 ///|
+
 ///|
 extern "js" fn js_avutil_call4(
   name : String,
@@ -1841,6 +1867,7 @@ extern "js" fn js_avutil_call4(
   #|   return b.call(name, a0, a1, a2, a3) | 0;
   #| }
 
+///|
 extern "js" fn js_avutil_call6(
   name : String,
   a0 : Int32,
@@ -1882,7 +1909,7 @@ pub fn wasm_hwframes_handle(frames : HwFramesContext) -> Int32 {
 
 ///|
 pub fn wasm_adopt_hwframes(handle : Int32) -> HwFramesContext {
-  { closed: handle <= 0, handle }
+  { closed: handle <= 0, handle, }
 }
 
 ///|
@@ -1899,8 +1926,13 @@ pub fn HwFramesContext::create(
       "AvUtil::HwFramesContext::create",
     )
   }
-  if dev.closed || dev.handle <= 0 || format < 0 || sw_format < 0 || width <= 0 ||
-    height <= 0 || initial_pool_size < 0 {
+  if dev.closed ||
+    dev.handle <= 0 ||
+    format < 0 ||
+    sw_format < 0 ||
+    width <= 0 ||
+    height <= 0 ||
+    initial_pool_size < 0 {
     @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
   }
   let rc = js_avutil_call6(
@@ -1916,7 +1948,7 @@ pub fn HwFramesContext::create(
     let code = if rc < 0 { rc } else { @FfmpegRuntime.averror_enomem() }
     @FfmpegRuntime.check(code)
   }
-  { closed: false, handle: rc }
+  { closed: false, handle: rc, }
 }
 
 ///|
@@ -2005,7 +2037,9 @@ pub fn Frame::hw_transfer_data(
   }
   let (src_h, src_fresh) = wasm_borrow_frame(src)
   let (dst_h, dst_fresh) = wasm_acquire_dst_frame(dst)
-  let rc = js_avutil_call3("mbt_wasm_frame_hw_transfer_data", dst_h, src_h, flags)
+  let rc = js_avutil_call3(
+    "mbt_wasm_frame_hw_transfer_data", dst_h, src_h, flags,
+  )
   if src_fresh {
     wasm_frame_close(src_h)
   }
@@ -2039,7 +2073,11 @@ pub fn Frame::side_data_types(self : Frame) -> Array[Int32] {
     let n = js_avutil_call1("mbt_wasm_frame_side_data_count", self.wasm_handle)
     let out : Array[Int32] = []
     for i = 0; i < n; i = i + 1 {
-      let t = js_avutil_call2("mbt_wasm_frame_side_data_type_at", self.wasm_handle, i)
+      let t = js_avutil_call2(
+        "mbt_wasm_frame_side_data_type_at",
+        self.wasm_handle,
+        i,
+      )
       if t >= 0 {
         out.push(t)
       }
@@ -2059,7 +2097,11 @@ pub fn Frame::side_data(self : Frame, data_type : Int32) -> Bytes? {
     return None
   }
   if self.has_live_wasm() && @FfmpegRuntime.is_wasm_ready() {
-    let rc = js_avutil_call2("mbt_wasm_frame_side_data_get", self.wasm_handle, data_type)
+    let rc = js_avutil_call2(
+      "mbt_wasm_frame_side_data_get",
+      self.wasm_handle,
+      data_type,
+    )
     if rc <= 0 {
       return None
     }
@@ -2091,11 +2133,21 @@ pub fn Frame::add_side_data(
     @FfmpegRuntime.check(@FfmpegRuntime.averror_einval())
   }
   if self.has_live_wasm() && @FfmpegRuntime.is_wasm_ready() {
-    let ptr = if data.length() == 0 { 0 } else { @FfmpegRuntime.wasm_alloc_bytes(data) }
+    let ptr = if data.length() == 0 {
+      0
+    } else {
+      @FfmpegRuntime.wasm_alloc_bytes(data)
+    }
     if data.length() > 0 && ptr == 0 {
       @FfmpegRuntime.check(@FfmpegRuntime.averror_enomem())
     }
-    let rc = js_avutil_call4("mbt_wasm_frame_add_side_data", self.wasm_handle, data_type, ptr, data.length())
+    let rc = js_avutil_call4(
+      "mbt_wasm_frame_add_side_data",
+      self.wasm_handle,
+      data_type,
+      ptr,
+      data.length(),
+    )
     if ptr != 0 {
       @FfmpegRuntime.wasm_free(ptr)
     }

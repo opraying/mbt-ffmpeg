@@ -805,7 +805,17 @@ test "packet side_data and subtitle js parity" {
     start_display_time: 0U,
     end_display_time: 1000U,
     pts: 500L,
-    rects: [{ rect_type: @AvCodec.SUBTITLE_TEXT, text: "JS Subtitle", ass: "", x: 0, y: 0, w: 0, h: 0 }],
+    rects: [
+      {
+        rect_type: @AvCodec.SUBTITLE_TEXT,
+        text: "JS Subtitle",
+        ass: "",
+        x: 0,
+        y: 0,
+        w: 0,
+        h: 0,
+      },
+    ],
   }
   let encoded = ctx.encode_subtitle(sub)
   let spkt = @AvCodec.Packet::with_data(encoded)

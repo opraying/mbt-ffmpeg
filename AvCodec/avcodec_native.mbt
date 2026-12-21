@@ -1604,7 +1604,6 @@ extern "C" fn mbt_ffmpeg_assume_hwframes(
   p : NullableHwFramesContext,
 ) -> @AvUtil.HwFramesContext = "mbt_ffmpeg_assume_hwframes"
 
-
 ///|
 #borrow(ctx, dev)
 extern "C" fn mbt_avcodec_context_set_hw_device_ctx(
@@ -1624,7 +1623,6 @@ extern "C" fn mbt_avcodec_context_set_hw_frames_ctx(
 extern "C" fn mbt_avcodec_context_hw_frames_ctx(
   ctx : CodecContext,
 ) -> NullableHwFramesContext = "mbt_avcodec_context_hw_frames_ctx"
-
 
 ///|
 /// Attach an AVHWDeviceContext to this codec context before open (av_buffer_ref).

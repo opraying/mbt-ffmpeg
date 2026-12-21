@@ -293,7 +293,6 @@ test "AvUtil (js): HwDeviceContext mock iterate and name round-trip" {
   assert_eq(leaks, 0)
 }
 
-
 ///|
 extern "js" fn js_install_resident_frame_mock() -> Int32 =
   #| () => {
@@ -362,11 +361,11 @@ extern "js" fn js_install_resident_frame_mock() -> Int32 =
   #| }
 
 ///|
-extern "js" fn js_resident_copy_to_calls() -> Int =
+extern "js" fn js_resident_copy_to_calls() -> Int32 =
   #| () => (globalThis.__mbt_res_stats ? globalThis.__mbt_res_stats().copyToCalls : -1)
 
 ///|
-extern "js" fn js_resident_copy_from_calls() -> Int =
+extern "js" fn js_resident_copy_from_calls() -> Int32 =
   #| () => (globalThis.__mbt_res_stats ? globalThis.__mbt_res_stats().copyFromCalls : -1)
 
 ///|

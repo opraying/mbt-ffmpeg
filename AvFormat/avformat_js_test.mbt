@@ -762,20 +762,25 @@ test "AvFormat (js): open_path and set_timeout_ms via mock MEMFS" {
 test "AvFormat (js): custom IO callbacks and chapters via mock Wasm" {
   js_reset_ffmpeg_wasm()
   js_install_avformat_handle_mock()
-  let written : Ref[Int] = { val: 0 }
-  let out = @AvFormat.FormatOutputContext::open_custom_io(
-    "matroska",
-    fn(chunk) {
-      written.val = written.val + chunk.length()
-      chunk.length()
-    },
+  let written : Ref[Int32] = { val: 0, }
+  let out = @AvFormat.FormatOutputContext::open_custom_io("matroska", fn(
+    chunk,
+  ) {
+    written.val = written.val + chunk.length()
+    chunk.length()
+  })
+  out.add_chapter(
+    1L,
+    @AvUtil.Rational::new(1L, 1000L),
+    0L,
+    5000L,
+    title="Intro",
   )
-  out.add_chapter(1L, @AvUtil.Rational::new(1L, 1000L), 0L, 5000L, title="Intro")
   out.close()
   assert_eq(written.val, 4)
 
-  let reads : Ref[Int] = { val: 0 }
-  let seeks : Ref[Int] = { val: 0 }
+  let reads : Ref[Int32] = { val: 0, }
+  let seeks : Ref[Int32] = { val: 0, }
   let inp = @AvFormat.FormatContext::open_custom_io(
     fn(_max) {
       reads.val = reads.val + 1

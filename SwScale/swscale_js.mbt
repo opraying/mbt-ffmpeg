@@ -141,11 +141,7 @@ fn scale_via_wasm(
   }
   ensure_dst_meta(target, dst)
   let (src_h, src_temp) = @AvUtil.wasm_borrow_frame(src)
-  errdefer {
-    if src_temp {
-      @AvUtil.wasm_frame_close(src_h)
-    }
-  }
+  errdefer (if src_temp { @AvUtil.wasm_frame_close(src_h) })
   let (dst_h, dst_fresh) = @AvUtil.wasm_acquire_dst_frame(dst)
   let rc = @FfmpegRuntime.wasm_call3(
     "mbt_wasm_sws_scale",
@@ -184,11 +180,7 @@ fn scale_slice_via_wasm(
     ensure_dst_buffer(target, dst)
   }
   let (src_h, src_temp) = @AvUtil.wasm_borrow_frame(src)
-  errdefer {
-    if src_temp {
-      @AvUtil.wasm_frame_close(src_h)
-    }
-  }
+  errdefer (if src_temp { @AvUtil.wasm_frame_close(src_h) })
   let (dst_h, dst_temp) = @AvUtil.wasm_borrow_frame(dst)
   let rc = @FfmpegRuntime.wasm_call5(
     "mbt_wasm_sws_scale_slice",

@@ -259,12 +259,7 @@ pub fn FilterContext::buffersrc_add_frame_flags(
   flags : Int32,
 ) -> Unit raise @FfmpegRuntime.FFmpegError {
   @FfmpegRuntime.check(
-    filter_buffersrc_add_frame(
-      self.graph,
-      self.name_utf8,
-      frame,
-      flags,
-    ),
+    filter_buffersrc_add_frame(self.graph, self.name_utf8, frame, flags),
   )
 }
 
@@ -273,9 +268,7 @@ pub fn FilterContext::buffersrc_add_frame_flags(
 pub fn FilterContext::buffersrc_close(
   self : FilterContext,
 ) -> Unit raise @FfmpegRuntime.FFmpegError {
-  @FfmpegRuntime.check(
-    filter_buffersrc_close(self.graph, self.name_utf8),
-  )
+  @FfmpegRuntime.check(filter_buffersrc_close(self.graph, self.name_utf8))
 }
 
 ///|
@@ -285,11 +278,7 @@ pub fn FilterContext::buffersink_get_frame(
   self : FilterContext,
   frame : @AvUtil.Frame,
 ) -> ReceiveFrameOutcome raise @FfmpegRuntime.FFmpegError {
-  let rc = filter_buffersink_get_frame(
-    self.graph,
-    self.name_utf8,
-    frame,
-  )
+  let rc = filter_buffersink_get_frame(self.graph, self.name_utf8, frame)
   if rc >= 0 {
     Ready
   } else if @FfmpegRuntime.is_again(rc) {
@@ -325,9 +314,7 @@ pub fn FilterContext::buffersink_get_time_base(
   self : FilterContext,
 ) -> @AvUtil.Rational {
   let num_den : FixedArray[Int32] = FixedArray::make(2, 0)
-  ignore(
-    filter_buffersink_time_base(self.graph, self.name_utf8, num_den),
-  )
+  ignore(filter_buffersink_time_base(self.graph, self.name_utf8, num_den))
   @AvUtil.Rational::new(num_den[0].to_int64(), num_den[1].to_int64())
 }
 

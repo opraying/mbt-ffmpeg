@@ -595,7 +595,10 @@ test "codec context threading and hw contexts" {
   ctx.set_thread_count(2)
   assert_eq(ctx.thread_count(), 2)
   ctx.set_thread_type(@AvCodec.FF_THREAD_FRAME | @AvCodec.FF_THREAD_SLICE)
-  assert_eq(ctx.thread_type(), @AvCodec.FF_THREAD_FRAME | @AvCodec.FF_THREAD_SLICE)
+  assert_eq(
+    ctx.thread_type(),
+    @AvCodec.FF_THREAD_FRAME | @AvCodec.FF_THREAD_SLICE,
+  )
   assert_true(ctx.hw_frames_ctx() is None)
 
   let neg_err : @FfmpegRuntime.FFmpegError? = try {
@@ -630,18 +633,27 @@ test "codec context threading and hw contexts" {
     None => @AvUtil.PIX_FMT_NONE
   }
   let nv12 = @AvUtil.PIX_FMT_NV12
-  if vt != @AvUtil.HWDEVICE_TYPE_NONE && vt_fmt != @AvUtil.PIX_FMT_NONE && nv12 != @AvUtil.PIX_FMT_NONE {
-    let dev_opt : @AvUtil.HwDeviceContext? = try {
-      Some(@AvUtil.HwDeviceContext::create(vt))
-    } catch {
+  if vt != @AvUtil.HWDEVICE_TYPE_NONE &&
+    vt_fmt != @AvUtil.PIX_FMT_NONE &&
+    nv12 != @AvUtil.PIX_FMT_NONE {
+    let dev_opt : @AvUtil.HwDeviceContext? = Some(
+      @AvUtil.HwDeviceContext::create(vt),
+    ) catch {
       _ => None
     }
     match dev_opt {
       None => ()
       Some(dev) => {
-        let frames_opt : @AvUtil.HwFramesContext? = try {
-          Some(@AvUtil.HwFramesContext::create(dev, vt_fmt, nv12, 64, 64, initial_pool_size=2))
-        } catch {
+        let frames_opt : @AvUtil.HwFramesContext? = Some(
+          @AvUtil.HwFramesContext::create(
+            dev,
+            vt_fmt,
+            nv12,
+            64,
+            64,
+            initial_pool_size=2,
+          ),
+        ) catch {
           _ => None
         }
         match frames_opt {

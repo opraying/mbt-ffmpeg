@@ -223,7 +223,7 @@ fn sub_push_i64_le(buf : Array[Byte], v : Int64) -> Unit {
 }
 
 ///|
-fn sub_read_i32_le(b : Bytes, off : Int) -> Int32 {
+fn sub_read_i32_le(b : Bytes, off : Int32) -> Int32 {
   let b0 = b[off].to_int()
   let b1 = b[off + 1].to_int()
   let b2 = b[off + 2].to_int()
@@ -232,14 +232,14 @@ fn sub_read_i32_le(b : Bytes, off : Int) -> Int32 {
 }
 
 ///|
-fn sub_read_i64_le(b : Bytes, off : Int) -> Int64 {
+fn sub_read_i64_le(b : Bytes, off : Int32) -> Int64 {
   let lo = sub_read_i32_le(b, off).to_int64() & 0xFFFFFFFFL
   let hi = sub_read_i32_le(b, off + 4).to_int64()
   (hi << 32) | lo
 }
 
 ///|
-fn sub_slice_bytes(b : Bytes, off : Int, len : Int) -> Bytes {
+fn sub_slice_bytes(b : Bytes, off : Int32, len : Int32) -> Bytes {
   let out : Array[Byte] = []
   for i = 0; i < len; i = i + 1 {
     out.push(b[off + i])
@@ -310,7 +310,7 @@ fn deserialize_subtitle(b : Bytes) -> Subtitle? {
     }
     let ass = @utf8.decode_lossy(sub_slice_bytes(b, off, alen))
     off = off + alen
-    rects.push({ rect_type, text, ass, x, y, w, h })
+    rects.push({ rect_type, text, ass, x, y, w, h, })
   }
-  Some({ format, start_display_time, end_display_time, pts, rects })
+  Some({ format, start_display_time, end_display_time, pts, rects, })
 }

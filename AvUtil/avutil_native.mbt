@@ -364,16 +364,19 @@ extern "C" fn mbt_avutil_frame_last_plane_ok(frame : Frame) -> Int32 = "mbt_avut
 
 ///|
 #borrow(frame)
-extern "C" fn mbt_avutil_frame_plane_size(frame : Frame, plane : Int) -> Int = "mbt_avutil_frame_plane_size"
+extern "C" fn mbt_avutil_frame_plane_size(
+  frame : Frame,
+  plane : Int32,
+) -> Int32 = "mbt_avutil_frame_plane_size"
 
 ///|
 #borrow(frame, dst)
 extern "C" fn mbt_avutil_frame_read_plane_into(
   frame : Frame,
-  plane : Int,
+  plane : Int32,
   dst : FixedArray[Byte],
-  dst_len : Int,
-) -> Int = "mbt_avutil_frame_read_plane_into"
+  dst_len : Int32,
+) -> Int32 = "mbt_avutil_frame_read_plane_into"
 
 ///|
 #borrow(frame, src)
@@ -441,8 +444,8 @@ pub fn Frame::plane_linesize(self : Frame, index : Int32) -> Int32 {
 /// range, or the plane has no allocated data buffer.
 pub fn Frame::plane_size(
   self : Frame,
-  plane : Int,
-) -> Int raise @FfmpegRuntime.FFmpegError {
+  plane : Int32,
+) -> Int32 raise @FfmpegRuntime.FFmpegError {
   let n = mbt_avutil_frame_plane_size(self, plane)
   if n < 0 {
     @FfmpegRuntime.check(n)
@@ -457,9 +460,9 @@ pub fn Frame::plane_size(
 /// or unallocated, or dst.length() < plane_size(plane).
 pub fn Frame::read_plane_into(
   self : Frame,
-  plane : Int,
+  plane : Int32,
   dst : FixedArray[Byte],
-) -> Int raise @FfmpegRuntime.FFmpegError {
+) -> Int32 raise @FfmpegRuntime.FFmpegError {
   let n = mbt_avutil_frame_read_plane_into(self, plane, dst, dst.length())
   if n < 0 {
     @FfmpegRuntime.check(n)
@@ -637,7 +640,6 @@ extern "C" fn mbt_avutil_frame_key_frame(frame : Frame) -> Int32 = "mbt_avutil_f
 #borrow(frame)
 extern "C" fn mbt_avutil_frame_set_key_frame(frame : Frame, v : Int32) -> Unit = "mbt_avutil_frame_set_key_frame"
 
-
 ///|
 #borrow(frame)
 extern "C" fn mbt_avutil_frame_channels(frame : Frame) -> Int32 = "mbt_avutil_frame_channels"
@@ -715,7 +717,6 @@ pub fn Frame::key_frame(self : Frame) -> Bool {
 pub fn Frame::set_key_frame(self : Frame, v : Bool) -> Unit {
   mbt_avutil_frame_set_key_frame(self, if v { 1 } else { 0 })
 }
-
 
 ///|
 /// Audio channel count (`AVChannelLayout.nb_channels`; 0 if unset/closed).

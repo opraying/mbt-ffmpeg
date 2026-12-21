@@ -52,7 +52,7 @@ pub extern "js" fn wasm_read_bytes(ptr : Int32, len : Int32) -> Bytes =
 /// Monotonic generation ID of the active Wasm bridge (0 when not ready).
 /// Changes whenever the bridge is re-initialized or handles are reset,
 /// allowing resident Frame/Packet handles to detect stale slots safely.
-pub extern "js" fn wasm_generation() -> Int =
+pub extern "js" fn wasm_generation() -> Int32 =
   #| () => {
   #|   const b = globalThis.__mbt_ffmpeg_wasm;
   #|   if (!b || !b.ready) return 0;

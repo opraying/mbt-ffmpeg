@@ -289,7 +289,7 @@ pub fn open_input_bytes(
   )
   wasm_free_ptr(ptr)
   wasm_free_ptr(hptr)
-  { closed: false, handle: wasm_check_handle(rc), custom_io_id: 0 }
+  { closed: false, handle: wasm_check_handle(rc), custom_io_id: 0, }
 }
 
 ///|
@@ -1227,7 +1227,7 @@ pub fn FormatContext::open_path(
   }
   let rc = @FfmpegRuntime.wasm_call2("mbt_wasm_open_input_path", ptr, len)
   wasm_free_ptr(ptr)
-  { closed: false, handle: wasm_check_handle(rc), custom_io_id: 0 }
+  { closed: false, handle: wasm_check_handle(rc), custom_io_id: 0, }
 }
 
 ///|
@@ -1456,20 +1456,52 @@ pub fn FormatContext::chapters(self : FormatContext) -> Array[Chapter] {
   for i = 0; i < n; i = i + 1 {
     ignore(@FfmpegRuntime.wasm_call2("mbt_wasm_fmt_chapter_id", self.handle, i))
     let id = wasm_last_i64()
-    let tb_num = @FfmpegRuntime.wasm_call2("mbt_wasm_fmt_chapter_tb_num", self.handle, i)
-    let tb_den = @FfmpegRuntime.wasm_call2("mbt_wasm_fmt_chapter_tb_den", self.handle, i)
-    ignore(@FfmpegRuntime.wasm_call2("mbt_wasm_fmt_chapter_start", self.handle, i))
+    let tb_num = @FfmpegRuntime.wasm_call2(
+      "mbt_wasm_fmt_chapter_tb_num",
+      self.handle,
+      i,
+    )
+    let tb_den = @FfmpegRuntime.wasm_call2(
+      "mbt_wasm_fmt_chapter_tb_den",
+      self.handle,
+      i,
+    )
+    ignore(
+      @FfmpegRuntime.wasm_call2("mbt_wasm_fmt_chapter_start", self.handle, i),
+    )
     let start = wasm_last_i64()
-    ignore(@FfmpegRuntime.wasm_call2("mbt_wasm_fmt_chapter_end", self.handle, i))
+    ignore(
+      @FfmpegRuntime.wasm_call2("mbt_wasm_fmt_chapter_end", self.handle, i),
+    )
     let end = wasm_last_i64()
-    let mcnt = @FfmpegRuntime.wasm_call2("mbt_wasm_fmt_chapter_metadata_count", self.handle, i)
+    let mcnt = @FfmpegRuntime.wasm_call2(
+      "mbt_wasm_fmt_chapter_metadata_count",
+      self.handle,
+      i,
+    )
     let meta : Array[(String, String)] = []
     for j = 0; j < mcnt; j = j + 1 {
-      let k = js_wasm_call_string3("mbt_wasm_fmt_chapter_metadata_key", self.handle, i, j)
-      let v = js_wasm_call_string3("mbt_wasm_fmt_chapter_metadata_value", self.handle, i, j)
+      let k = js_wasm_call_string3(
+        "mbt_wasm_fmt_chapter_metadata_key",
+        self.handle,
+        i,
+        j,
+      )
+      let v = js_wasm_call_string3(
+        "mbt_wasm_fmt_chapter_metadata_value",
+        self.handle,
+        i,
+        j,
+      )
       meta.push((k, v))
     }
-    out.push({ id, time_base: @AvUtil.Rational::new(tb_num.to_int64(), tb_den.to_int64()), start, end, metadata: meta })
+    out.push({
+      id,
+      time_base: @AvUtil.Rational::new(tb_num.to_int64(), tb_den.to_int64()),
+      start,
+      end,
+      metadata: meta,
+    })
   }
   out
 }
@@ -1506,8 +1538,8 @@ pub fn FormatOutputContext::add_chapter(
   @FfmpegRuntime.check(rc)
 }
 
-
-let js_custom_io_next_id : Ref[Int32] = { val: 1 }
+///|
+let js_custom_io_next_id : Ref[Int32] = { val: 1, }
 
 ///|
 extern "js" fn js_register_custom_io_read(
@@ -1553,7 +1585,10 @@ pub fn FormatContext::open_custom_io(
   }
   let io_id = js_custom_io_next_id.val
   js_custom_io_next_id.val = io_id + 1
-  let has_seek = match seek_cb { Some(_) => true; None => false }
+  let has_seek = match seek_cb {
+    Some(_) => true
+    None => false
+  }
   let sfn = match seek_cb {
     Some(f) => f
     None => fn(_off, _whence) { @FfmpegRuntime.averror_enosys().to_int64() }
@@ -1563,7 +1598,11 @@ pub fn FormatContext::open_custom_io(
   let rc = @FfmpegRuntime.wasm_call5(
     "mbt_wasm_open_input_custom_io",
     io_id,
-    if has_seek { 1 } else { 0 },
+    if has_seek {
+      1
+    } else {
+      0
+    },
     fptr,
     flen,
     buffer_size,
@@ -1571,9 +1610,15 @@ pub fn FormatContext::open_custom_io(
   wasm_free_ptr(fptr)
   if rc <= 0 {
     js_unregister_custom_io(io_id)
-    @FfmpegRuntime.check(if rc < 0 { rc } else { @FfmpegRuntime.averror_enomem() })
+    @FfmpegRuntime.check(
+      if rc < 0 {
+        rc
+      } else {
+        @FfmpegRuntime.averror_enomem()
+      },
+    )
   }
-  { closed: false, handle: rc, custom_io_id: io_id }
+  { closed: false, handle: rc, custom_io_id: io_id, }
 }
 
 ///|
@@ -1589,7 +1634,10 @@ pub fn FormatOutputContext::open_custom_io(
   }
   let io_id = js_custom_io_next_id.val
   js_custom_io_next_id.val = io_id + 1
-  let has_seek = match seek_cb { Some(_) => true; None => false }
+  let has_seek = match seek_cb {
+    Some(_) => true
+    None => false
+  }
   let sfn = match seek_cb {
     Some(f) => f
     None => fn(_off, _whence) { @FfmpegRuntime.averror_enosys().to_int64() }
@@ -1601,13 +1649,29 @@ pub fn FormatOutputContext::open_custom_io(
     fptr,
     flen,
     io_id,
-    if has_seek { 1 } else { 0 },
+    if has_seek {
+      1
+    } else {
+      0
+    },
     buffer_size,
   )
   wasm_free_ptr(fptr)
   if rc <= 0 {
     js_unregister_custom_io(io_id)
-    @FfmpegRuntime.check(if rc < 0 { rc } else { @FfmpegRuntime.averror_enomem() })
+    @FfmpegRuntime.check(
+      if rc < 0 {
+        rc
+      } else {
+        @FfmpegRuntime.averror_enomem()
+      },
+    )
   }
-  { closed: false, handle: rc, custom_io_id: io_id, scratch_pkt: 0, video: empty_video_slots() }
+  {
+    closed: false,
+    handle: rc,
+    custom_io_id: io_id,
+    scratch_pkt: 0,
+    video: empty_video_slots(),
+  }
 }
