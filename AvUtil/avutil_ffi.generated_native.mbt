@@ -7,10 +7,7 @@ extern "C" fn mbt_avutil_frame_pict_type(frame : Frame) -> Int32 = "mbt_avutil_f
 
 ///|
 #borrow(frame)
-extern "C" fn mbt_avutil_frame_set_pict_type(
-  frame : Frame,
-  v : Int32,
-) -> Unit = "mbt_avutil_frame_set_pict_type"
+extern "C" fn mbt_avutil_frame_set_pict_type(frame : Frame, v : Int32) -> Unit = "mbt_avutil_frame_set_pict_type"
 
 ///|
 #borrow(frame)
@@ -40,10 +37,7 @@ extern "C" fn mbt_avutil_frame_color_trc(frame : Frame) -> Int32 = "mbt_avutil_f
 
 ///|
 #borrow(frame)
-extern "C" fn mbt_avutil_frame_set_color_trc(
-  frame : Frame,
-  v : Int32,
-) -> Unit = "mbt_avutil_frame_set_color_trc"
+extern "C" fn mbt_avutil_frame_set_color_trc(frame : Frame, v : Int32) -> Unit = "mbt_avutil_frame_set_color_trc"
 
 ///|
 #borrow(frame)
@@ -51,10 +45,7 @@ extern "C" fn mbt_avutil_frame_colorspace(frame : Frame) -> Int32 = "mbt_avutil_
 
 ///|
 #borrow(frame)
-extern "C" fn mbt_avutil_frame_set_colorspace(
-  frame : Frame,
-  v : Int32,
-) -> Unit = "mbt_avutil_frame_set_colorspace"
+extern "C" fn mbt_avutil_frame_set_colorspace(frame : Frame, v : Int32) -> Unit = "mbt_avutil_frame_set_colorspace"
 
 ///|
 /// Picture type (`AV_PICTURE_TYPE_*`).
